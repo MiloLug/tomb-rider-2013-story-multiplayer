@@ -1,0 +1,33 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+// The flat C API of the game's own steam_api.dll; the game initialises Steam and pumps callbacks.
+// Every call belongs on the thread that runs SteamAPI_RunCallbacks.
+namespace steam {
+
+struct Friend {
+    uint64_t id;
+    wchar_t name[64];
+    bool inGame;  // false also when the friend hides game details
+};
+
+struct Session {
+    uint8_t active, connecting, error, relay;
+    int32_t bytesQueued, packetsQueued;
+    uint32_t remoteIp;
+    uint16_t remotePort;
+};
+
+// Safe to repeat until it returns true.
+bool Init();
+int ListFriends(Friend* out, int max);  // friends in this game first, then other online friends
+bool IsFriend(uint64_t id);
+void Name(uint64_t id, wchar_t* out, size_t chars);
+void Send(uint64_t to, const void* data, uint32_t size, bool reliable);
+bool Read(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size);
+void Accept(uint64_t id);
+bool GetSession(uint64_t id, Session* out);
+uint64_t TakeRequest();  // 0 if nobody asked for a session since the last call
+
+}  // namespace steam

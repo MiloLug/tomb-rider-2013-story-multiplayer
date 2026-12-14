@@ -1,0 +1,62 @@
+# Connectivity mod: how it works
+
+How the code in `src/` attaches to the game, which thread runs what, and why each choice was made. Player install and keys: [src/README.md](../../src/README.md). Game facts behind the offsets: [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md). Test state: [progress](../progress/README.md).
+
+## Attach points
+
+No game code is patched. The mod attaches through an import, two method tables and guarded memory reads.
+
+| Point | How | Why |
+|---|---|---|
+| Load | The DLL is named `faultrep.dll` and sits beside `TombRaider.exe`. The game imports `faultrep.dll` statically, so Windows maps the game-folder copy. `proxy.cpp` loads the system `faultrep.dll` from the system directory and forwards its 18 exports (2 by ordinal) with a bare jump, which needs no signatures. | Windows applies the `AcGenral` compatibility shim to `TombRaider.exe`; it loads the system `version.dll`, `winmm.dll` and `msacm32.dll` before the game's imports bind, so proxies with those names are never loaded. `faultrep.dll` is a static import the shim does not take. |
+| Tick | `DllMain` swaps the game's import-table entry for `SteamAPI_RunCallbacks`. The replacement calls the original, then `mod::Tick`. | The tick runs on the thread the game pumps Steam callbacks on, so every Steam call is on the right thread, and it starts only after the game has initialised Steam. |
+| Drawing | `overlay.cpp` creates a throwaway Direct3D 11 device and swap chain on a hidden window and replaces slot 8 (`Present`) of the `IDXGISwapChain` method table. The table is shared by the swap chains of the process, so the game's `Present` calls go through the hook. | No inline detour. The back buffer is taken and released on each call, so a resolution change needs no extra hook. |
+| Game state | `game.cpp` reads the local player's shot counter with `ReadProcessMemory` on its own process. An exe check (PE timestamp, image size, the 6 bytes of the counter increment) gates it. | Game pointers go stale across level loads; a failed read means "not firing" instead of a crash. On another exe build only shot detection switches off. |
+
+## Threads and data flow
+
+- Game thread (`SteamAPI_RunCallbacks`): keys, Steam reads and sends, link state, shot detection, panel text. Keys are polled with `GetAsyncKeyState`, only while the game window is in the foreground.
+- Render thread (`Present`): draws the panel. It is a different thread from the tick (seen in the log).
+- The tick publishes a panel snapshot under a lock with a version number; `Present` copies it only when the version changes. GDI renders the text into a small bitmap (so any Steam name draws with the system font fallback), which is converted to the back buffer format and copied onto the back buffer at 16, 16. RGBA8, BGRA8 (and their sRGB forms) and R10G10B10A2 are converted; a multisampled or other back buffer is logged and gets no panel.
+
+## Steam
+
+- The mod calls the flat C exports of the game's own `steam_api.dll`, resolved with `GetProcAddress`; no SDK files are vendored. Interface versions: `SteamUser019`, `SteamUtils009`, `SteamFriends015`, `SteamNetworking005`. Signatures and struct layouts follow Steamworks SDK 1.42.
+- Incoming session requests (`P2PSessionRequest_t`, callback id 1202) arrive through a callback object built by hand for `SteamAPI_RegisterCallback`: method table at offset 0, `uint8` flags at 4, `int` id at 8, and a table of 3 `__thiscall` slots with `Run(param)` in slot 1. MSVC, which built `steam_api.dll`, orders the two `Run` overloads the reverse of their declaration; a C++ class compiled by Zig would not match.
+- Transport: the old `ISteamNetworking` P2P API on channel 7. The game reads no Steam P2P channel and registers no session-request callback ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)). Call and state packets go unreliable; hang-up goes reliable. Relay stays allowed: Steam picks direct or relay, and `GetP2PSessionState` reports which.
+- Only Steam friends can ring: session requests and packets from anyone else are dropped.
+- The game's `steam_api.dll` exports no `ISteamNetworkingMessages` functions; reaching that interface through the client is unprobed ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)).
+
+## Link protocol
+
+`link.cpp` holds the packet format and connection states and makes no Windows or Steam calls, so `tools/link_test.cpp` runs it with two in-memory peers.
+
+- Packet, 24 bytes: magic, protocol version, type (call, state, hang up), firing flag, sequence, timestamp, echo of the peer's last timestamp, and how long that echo waited here (so the peer's tick interval does not inflate the ping).
+- States: idle, calling, ringing, connected, lost, no answer. One side calls, the other accepts.
+- Timing: a packet every 100 ms and on each change of the firing flag; lost after 3 s without packets, recovering when packets resume; a call gives up after 60 s. A dismissed caller stays muted until 60 s after its calls stop.
+- A packet with a wrong magic, size or sender is dropped. A different protocol version from the chosen friend shows as "friend runs another mod version". Any layout change bumps `kProtocol`; the build id does not take part in the check, so two builds of the same protocol interoperate.
+
+## Shot detection
+
+The local player's combat manager holds a fire counter (pointer chain and offsets in `game.cpp`, sourced from [player-and-instances.md](../tr2013-modding-knowledge/player-and-instances.md), [types.md](../tr2013-modding-knowledge/types.md) and [animation-camera-input.md](../tr2013-modding-knowledge/animation-camera-input.md)). A rise on the same combat manager is a shot; the counter restarts at 0 on level load, which is not a shot. The square stays blue 300 ms after a shot. Your own shot turns your square blue before any connection, which allows testing alone.
+
+## Rejected designs
+
+| Option | Why not |
+|---|---|
+| `version.dll` or `winmm.dll` proxy | ignored under the game's compatibility shim (above) |
+| Steam lobby and overlay invite | depends on the Steam overlay rendering in the game and needs more asynchronous callbacks |
+| Pairing through rich presence | one player picks and the other accepts instead; rich presence stays the pairing fallback |
+| Companion app drawing its own window over the game | two programs, hidden in exclusive fullscreen, a second Steam init in another process is unproven |
+| Launcher with a Steam launch option | more setup for the friend than copying one file |
+| The game's own text drawing | no matching rectangle call is known, and its visibility in menus is unverified |
+| Networking on the mod's own thread | it would poll Steam beside the game's own callback pump |
+| DirectX 9 drawing | DirectX 11 is the game's default on current hardware |
+
+## Risks
+
+- A game update changes the exe: shot detection switches off, the rest keeps working, and the RVAs in the notes need re-checking with `check-addresses.py`.
+- Steam may relay all traffic of the old `ISteamNetworking` API, so the status may never read `direct` (**unverified**).
+- Antivirus may flag an unsigned proxy DLL on a player's machine (**unverified**).
+- A player who already has a `faultrep.dll` from another mod must not overwrite it; the two cannot coexist under one name.
+- The publisher's usage policy does not allow modifying the game ([community-and-legal.md](../tr2013-modding-knowledge/community-and-legal.md)); the mod ships only its own file.

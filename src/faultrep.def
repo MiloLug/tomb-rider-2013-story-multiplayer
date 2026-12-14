@@ -1,0 +1,20 @@
+LIBRARY faultrep.dll
+EXPORTS
+    ordinal1 = forward_ordinal1 @1 NONAME
+    ordinal2 = forward_ordinal2 @2 NONAME
+    BasepReportFault = forward_BasepReportFault @3
+    CheckForReadOnlyResourceFilter = forward_CheckForReadOnlyResourceFilter @4
+    CheckPerUserCrossProcessThrottle = forward_CheckPerUserCrossProcessThrottle @5
+    DllCanUnloadNow = forward_DllCanUnloadNow @6
+    DllGetClassObject = forward_DllGetClassObject @7
+    UpdatePerUserLastCrossProcessCollectionTime = forward_UpdatePerUserLastCrossProcessCollectionTime @8
+    AddERExcludedApplicationA = forward_AddERExcludedApplicationA @9
+    AddERExcludedApplicationW = forward_AddERExcludedApplicationW @10
+    CancelHangReporting = forward_CancelHangReporting @11
+    ReportCoreHang = forward_ReportCoreHang @12
+    ReportFault = forward_ReportFault @13
+    ReportHang = forward_ReportHang @14
+    WerReportHang = forward_WerReportHang @15
+    WerpGetDebugger = forward_WerpGetDebugger @16
+    WerpInitiateCrashReporting = forward_WerpInitiateCrashReporting @17
+    WerpLaunchAeDebug = forward_WerpLaunchAeDebug @18

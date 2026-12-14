@@ -1,6 +1,6 @@
 # Tomb Raider (2013) modding knowledge
 
-Research snapshot taken 2026-12-14 for the story co-op mod project. It covers the PC game (Steam GOTY edition, appid 203160) and how other storefront builds differ. Everything here comes from reading the local install, static analysis of its exe, the source of public tools, and web pages; nothing was run against the game.
+Research snapshot taken 2026-12-14 for the story co-op mod project. It covers the PC game (Steam GOTY edition, appid 203160) and how other storefront builds differ. Everything here comes from reading the local install, static analysis of its exe, the source of public tools, and web pages; nothing was run against the game. Later in-game observations are marked **local** with their date.
 
 ## Files
 

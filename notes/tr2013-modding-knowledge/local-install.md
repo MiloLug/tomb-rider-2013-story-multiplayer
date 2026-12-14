@@ -26,7 +26,7 @@ All facts in this file are **local**, read on 2026-12-14.
 
 - Static imports: `KERNEL32`, `USER32`, `GDI32`, `ADVAPI32`, `ole32`, `OLEAUT32`, `WS2_32`, `binkw32.dll`, `steam_api.dll` (15 functions), `EOSSDK-Win32-Shipping.dll` (108 functions: Lobby, LobbySearch, LobbyDetails, P2P), `WINMM`, `dbghelp`, `faultrep`, `WININET`, `SHELL32`, `SHLWAPI`, `VERSION`, `CRYPT32`, `COMDLG32`, `MSACM32`, CRT.
 - Loaded by name at runtime: `d3d11.dll`, `dxgi.dll`, `d3d9.dll`, XInput.
-- Proxy-DLL candidates, none tested: `winmm.dll` and `version.dll` (static imports), `binkw32.dll` (game-local). Load routes: [ui-render-loader.md](ui-render-loader.md#loading-the-dll).
+- Proxy-DLL candidates: `faultrep.dll` (static import, used by the mod in `src/`), `binkw32.dll` (game-local, untested). Windows applies a built-in compatibility shim to `TombRaider.exe` (`apphelp.dll`, `AcGenral.DLL`) that loads the system `version.dll`, `winmm.dll` and `msacm32.dll` before the exe's imports are bound, so local copies of those are ignored (**local**, module list of the running game, 2026-12-14). Load routes: [ui-render-loader.md](ui-render-loader.md#loading-the-dll).
 
 ### Strings of interest
 

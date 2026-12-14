@@ -26,7 +26,7 @@ What a co-op DLL needs around the game logic: showing text, menus and markers, d
 
 | Route | Writes to game folder | Status |
 |---|---|---|
-| Proxy `winmm.dll` or `version.dll` beside the exe | yes | standard, **unverified** on this game |
+| Proxy `faultrep.dll` beside the exe | yes | used by the mod in `src/`; `version.dll` and `winmm.dll` do not work. Windows applies a built-in compatibility shim to `TombRaider.exe` (`apphelp.dll`, `AcGenral.DLL`) that loads the system `version.dll`, `winmm.dll` and `msacm32.dll` before the exe's imports are bound, so local copies of those are ignored (**local**, module list of the running game, 2026-12-14). |
 | Own launcher: `CreateProcess` suspended, remote `LoadLibrary`, resume | no | **unverified**; Steam relaunch applies (below) |
 | Inject into the running process | no | **unverified** |
 | Proxy of an absent bare name (`atiadlxx.dll` on a non-AMD machine) from a folder on `PATH` or the working directory | no | **unverified**; fragile, breaks on AMD |
@@ -333,7 +333,7 @@ How a mod would do it (**unverified**): before `MAIN_Init` runs, write the unit 
 
 | Question | Runtime test that settles it |
 |---|---|
-| Does a `winmm` or `version` proxy load and survive startup? | Copy the game elsewhere, add a forwarding proxy that logs from `DllMain`, start via Steam |
+| Does the `faultrep` proxy load and survive startup? | Yes (**local**, 2026-12-14): `trcoop.log` written, `Present` hooked, DirectX 11 back buffer 2560x1440 format 28 |
 | Does a suspended-process injector survive the Steam restart check? | Inject into `TombRaider.exe` started with and without `steam_appid.txt`; log the process id at first `13F1D0` call |
 | Which thread calls `Present`? | Log `GetCurrentThreadId` in `Present` and compare with `107CBEC`, on this CPU and with affinity limited to 4 cores |
 | Does `UIDRAW_Text` show in a campaign level? | Call it each frame from the `13F1D0` hook; screenshot |

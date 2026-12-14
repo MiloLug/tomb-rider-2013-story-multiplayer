@@ -1,6 +1,6 @@
 # Co-op requirement map
 
-What story co-op needs from the game, where each need hooks in, and what blocks it. Details, signatures and structures are in the linked notes. Everything here is static analysis of the exe or inference from it: nothing has run in the game.
+What story co-op needs from the game, where each need hooks in, and what blocks it. Details, signatures and structures are in the linked notes. Everything here is static analysis of the exe or inference from it, except where a row says it ran (the connectivity mod in `src/`, 2026-12-14).
 
 ## Shape of the design
 
@@ -19,7 +19,7 @@ Transport options are in [../p2p-knowledge/](../p2p-knowledge/README.md); the ga
 
 | Need | Hook points | State |
 |---|---|---|
-| Load the DLL | proxy `winmm.dll` or `version.dll`, or a suspended-process injector ([ui-render-loader.md](ui-render-loader.md#loading-the-dll)) | found, untested |
+| Load the DLL | proxy `faultrep.dll` (not `version.dll` or `winmm.dll`), or a suspended-process injector ([ui-render-loader.md](ui-render-loader.md#loading-the-dll)) | `faultrep.dll` proxy loads and draws (**local**); injector untested |
 | Game-thread tick | `_ProcessModeRunning` `0x3462C0`, `cdc::GameShell::UpdateLoop` `0x13F1D0`, `cdc::UpdateLoopCallback::Register` `0x13FF90` ([world-and-saves.md](world-and-saves.md#frame-loop-and-states)) | found |
 | Spawn a second Lara | `PlayerSpawnManager::IntroducePlayer` `0x5764F0` with controller ID -1 ([player-and-instances.md](player-and-instances.md#player-spawn-path)) | found; -1 writes out of bounds unless she is marked remote, her control disabled and `DoScreenRelative` detoured |
 | Keep player 1 intact | restore `PlayerInfo+0x38`; block logout on her removal; `UpdateViewports` | found, untested |

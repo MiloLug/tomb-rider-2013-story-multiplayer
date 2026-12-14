@@ -1,0 +1,122 @@
+# Development context
+
+What a developer or agent needs to continue this project on a fresh Windows machine with nothing installed. Read in this order:
+
+1. [CLAUDE.md](../../CLAUDE.md): layout and project rules.
+2. [progress](../progress/README.md): what has run, what is next.
+3. This file: machine setup, build, checks, running the mod in the game.
+4. [architecture.md](architecture.md): how the mod attaches to the game and why.
+5. [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md) (start at `coop-map.md`) and [p2p-knowledge](../p2p-knowledge/README.md): research on the game and on connecting players.
+
+Player install and keys: [src/README.md](../../src/README.md).
+
+## What travels with the repo
+
+Code (`src/`, `tools/`) and notes. `local-tmp/` is gitignored and belongs to one machine: the build expects the compiler in `local-tmp/tools/zig/` and writes to `local-tmp/out/`; nothing else in it is needed or carried over. The names, layouts and RVAs in [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md) (`types.md`, `addresses.csv`) are the reference; paths in its `local` claims are those of the original machine.
+
+## Machine
+
+| Need | Tested with | Why |
+|---|---|---|
+| Windows x64 | Windows 11 Pro build 26300; other versions untested | the game; `load_test` needs the Windows compatibility shim engine |
+| Steam and Tomb Raider (2013), Steam copy (appid 203160) | buildid 9573671 | the mod drives the game's own `steam_api.dll`; the exe check and the RVAs in the notes fit this build |
+| GPU with Direct3D 11 | | the panel draws only under DirectX 11; `overlay_test` creates a hardware Direct3D 11 device |
+| PowerShell 7 (`pwsh`) | 7.6.11 | `tools/build.ps1` |
+| Zig, portable | 0.17.1 | C++ compiler for 32-bit Windows; carries the Windows and Direct3D headers |
+| Python 3, standard library only | 3.14.10 | `check-addresses.py` |
+| Git | | the repo |
+
+PowerShell 7, Python and Git are system installs; Windows ships only Windows PowerShell 5.1, under which `build.ps1` is untested. The package ids below were checked with `winget show`; the installs were not run here:
+
+```powershell
+winget install --id Microsoft.PowerShell --exact
+winget install --id Python.Python.3.14 --exact
+winget install --id Git.Git --exact
+```
+
+Compilers and libraries for the build go into `local-tmp/`, not onto the system. The two-player test also needs a Steam friend with their own Steam copy on another machine.
+
+### Game
+
+1. Install Tomb Raider from Steam. Game folder: Steam, right-click Tomb Raider, Manage, Browse local files.
+2. Check the build from the repo root; build 9573671 prints `4765/4765 rows match`:
+
+   ```powershell
+   python notes/tr2013-modding-knowledge/tools/check-addresses.py '<game folder>\TombRaider.exe'
+   ```
+
+   The exe's SHA-256 is in [local-install.md](../tr2013-modding-knowledge/local-install.md). On another build the mod still loads, links and draws, but shot detection is off and the RVAs in the notes need re-checking.
+3. Before running experimental builds, back up `<Steam folder>\userdata\<account id>\203160\`: `remote\save1.dat`, `remote\profile.dat`, `remote\lastcamp.dat`, `remotecache.vdf`. Steam Cloud syncs these files; turn Steam Cloud off for the game before restoring a backup.
+
+### Zig
+
+From the repo root:
+
+```powershell
+$zip = "$env:TEMP\zig-0.17.1.zip"
+Invoke-WebRequest https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip -OutFile $zip
+(Get-FileHash $zip).Hash   # B03F477A1943673E02ACA0F570E8030DFFD536CE1F45CBC4D3326EC31159562E
+New-Item -ItemType Directory -Force local-tmp\tools | Out-Null
+Expand-Archive $zip local-tmp\tools
+Rename-Item local-tmp\tools\zig-x86_64-windows-0.17.1 zig
+& .\local-tmp\tools\zig\zig.exe version   # 0.17.1
+```
+
+The hash is the one `https://ziglang.org/download/index.json` lists. The download line is untested; the rest ran on a copy of that zip. `Expand-Archive` takes about a minute. A bare `tar` in a shell that has Git's tools on `PATH` is GNU tar, which cannot read the zip.
+
+Optional reference: Steamworks SDK 1.42 headers (`steam_api_flat.h`, `isteamfriends.h`, `isteamnetworking.h`) give the signatures `src/steam.cpp` declares by hand; the build does not need them. The copy used came from GitHub `rlabrecque/SteamworksSDK` at commit `a13c63e0fc`.
+
+## Build and checks
+
+```powershell
+pwsh tools/build.ps1 -Test -Game '<game folder>\TombRaider.exe'
+```
+
+`-Game` defaults to the game path of the original development machine; pass it on any other. Without `-Test` the script only builds. Output in `local-tmp\out\`: `faultrep.dll` and the four check programs. The last line is `built <path>\faultrep.dll (<build id>)`; the build id (`yyyyMMdd-HHmm`) shows on the panel's last line as `trcoop v<protocol> <build id>`. The first run with an empty Zig cache took about 30 s.
+
+| Check | Proves | Needs |
+|---|---|---|
+| `link_test` | packet protocol and connection states, with two links joined by in-memory queues; the shot detector | nothing |
+| `overlay_test` | the panel lands on real Direct3D 11 swap chains in RGBA8, BGRA8 and R10G10B10A2, read back by pixel | a hardware Direct3D 11 device |
+| `dll_test <dll> <exe>` | the DLL has every export of the system `faultrep.dll` and a forwarded call returns what the real one returns; the exe check accepts the game exe and rejects it with one byte changed | the exe of build 9573671 at `-Game` |
+| `load_test` | under the compatibility shim the game gets (forced with `__COMPAT_LAYER=256Color`), a program importing `faultrep.dll` loads the copy from its own folder | Windows applying the `AcGenral` shim |
+
+A wrong `-Game` path prints `cannot map the game exe` and `dll_test: FAILED`, and the script stops with `dll_test failed`. `dll_test` loads the DLL outside the game, which leaves a `local-tmp\out\trcoop.log` reading `load: no SteamAPI_RunCallbacks import, mod idle`; that line is expected there.
+
+## Running in the game
+
+1. Close the game: Windows locks a loaded DLL.
+2. Copy `local-tmp\out\faultrep.dll` into the game folder. A `faultrep.dll` already there belongs to another mod: do not overwrite it.
+3. Start the game from Steam. The panel shows top left from the main menu on.
+4. Read `<game folder>\trcoop.log`, rewritten at each game start.
+
+Remove: delete `faultrep.dll` and `trcoop.log` from the game folder.
+
+An agent cannot see the screen: the person at the machine runs the game and reports what the panel shows, and the agent reads the log. To list the DLLs the running game loaded:
+
+```powershell
+(Get-Process TombRaider).Modules | Select-Object ModuleName, FileName
+```
+
+Log of a healthy start, ids replaced:
+
+```
+load: tick hooked
+tick: first, thread <id>
+steam: ready, app 203160, self <SteamID64>, <n> friends
+game: known build, shot detection on
+game: renderer DirectX 11
+present: first frame, thread <id>
+present: back buffer 2560x1440 format 28 samples 1
+```
+
+| Log | Meaning |
+|---|---|
+| no `trcoop.log` | the DLL did not load, or could not write to the game folder |
+| `load: no SteamAPI_RunCallbacks import, mod idle` | the host process is not the game |
+| `game: unknown build, shot detection off` | the exe is not build 9573671 |
+| `game: renderer DirectX 9` | no panel: it draws under DirectX 11 only |
+| `present: back buffer ... (unsupported, panel not drawn)` | multisampled or other back buffer format |
+| `steam: missing export ...`, `steam: missing interface ...` | the game's `steam_api.dll` differs from the one the code was written against |
+| `link: steam route direct`, `link: steam route relay` | how Steam carries the session |
+| `keys: ...`, `link: <state>` | key presses and connection state changes |

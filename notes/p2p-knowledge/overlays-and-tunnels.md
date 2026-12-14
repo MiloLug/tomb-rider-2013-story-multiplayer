@@ -63,16 +63,16 @@ The public address has the form `tcp://1.tcp.ngrok.io:12345` (regional hosts suc
 
 ### Free plan limits
 
-| Limit | Free plan |
-|---|---|
-| TCP addresses | random, only after adding a payment method (not charged) |
-| Fixed TCP addresses | not available |
-| Online endpoints | 3 |
-| TCP/TLS connections | 5,000 per month |
-| TCP connection rate | 100 per minute |
-| Data transfer out | 1 GB |
-| Concurrent agents | 3 |
-| TCP idle timeout | 5 minutes, client and server side |
+| Limit               | Free plan                                                |
+| ------------------- | -------------------------------------------------------- |
+| TCP addresses       | random, only after adding a payment method (not charged) |
+| Fixed TCP addresses | not available                                            |
+| Online endpoints    | 3                                                        |
+| TCP/TLS connections | 5,000 per month                                          |
+| TCP connection rate | 100 per minute                                           |
+| Data transfer out   | 1 GB                                                     |
+| Concurrent agents   | 3                                                        |
+| TCP idle timeout    | 5 minutes, client and server side                        |
 
 1 GB of outbound data is enough for signaling and too little to relay a whole co-op session. The 5-minute idle timeout means a signaling connection kept open during play needs periodic traffic.
 
