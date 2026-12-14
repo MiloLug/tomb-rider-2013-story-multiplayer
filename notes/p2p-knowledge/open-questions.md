@@ -5,10 +5,8 @@
 | Question | How to settle it |
 |---|---|
 | Does `GetISteamGenericInterface` on the game's `SteamClient017` return `ISteamNetworkingMessages`, and with which version string? | From an injected DLL, call `SteamClient()->GetISteamGenericInterface(SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), "<version>")` with version strings from a current Steamworks SDK header; non-null means available |
-| Which Steam P2P channels does the game's RakNet layer read, and does it reject sessions it did not start? | Hook `ISteamNetworking::ReadP2PPacket`, `IsP2PPacketAvailable` and `AcceptP2PSessionWithUser` in the game's `SteamNetworking005` vtable and log the channel arguments during a multiplayer match |
 | Does old `ISteamNetworking` traffic use Steam Datagram Relay on current Steam clients? | `GetP2PSessionState`'s relay flag is set for any relay, so it cannot tell; compare the remote address it reports with Valve relay (SDR point of presence) addresses during a relayed session |
-| Does the game log in to EOS during a story session, with or without `-noepic`, and with which credential type? | Hook `EOS_Connect_Login` and log the options and result |
-| Does the game's EOS peer-connection handler filter by socket ID? | Hook `EOS_P2P_AddNotifyPeerConnectionRequest` and read its options |
+| Does a story session really stay logged out of EOS, with and without `-noepic`? Static reading says login is requested from one main menu selection only | Hook `EOS_Connect_Login` and log calls through a story session |
 | Can a second EOS platform with another product's IDs run in the game process? | Test from an injected DLL with a registered test product |
 | EOS 1.14.2 struct fields, `EOS_P2P_MAX_PACKET_SIZE`, `EOS_ERelayControl` values, `bDisableAutoAcceptConnection` | Read the SDK 1.14.2 headers (`eos_p2p_types.h`, `eos_connect_types.h`) |
 | EOS relay bandwidth limits and terms for a mod of another publisher's game | Epic developer portal and EOS terms (pages are client-rendered or behind login) |

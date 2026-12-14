@@ -20,4 +20,4 @@ No active TR2013 or TR Reboot Discord server was found. A "Tomb Raider Modding" 
 - Square Enix West Material Usage Policy (updated 2024-07-11) forbids modifying games without permission, reverse engineering, and extracting or redistributing game files. It does not mention mods by name. https://square-enix-games.com/documents/materialusagepolicy
 - The Steam store page requires a third-party EULA; its text was not read.
 - No anti-cheat files ship with the game (**local**). No ban policy for multiplayer was found.
-- Mod packages that include extracted game files or a leaked PDB carry redistribution risk under the policy above.
+- Mod packages that include extracted game files carry redistribution risk under the policy above.

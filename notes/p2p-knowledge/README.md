@@ -32,7 +32,7 @@ Claims without a label are **source**.
 - "Connect through ngrok, then switch to P2P" is signaling plus hole punching. ngrok has no UDP, so it can carry only the signaling (or a TCP fallback). A pasted join code does the same job without ngrok.
 - Hole punching succeeded in about 70% of attempts in libp2p measurements, conditional on earlier setup stages (**snippet**). The notes plan for roughly 30% of pairs needing a relay (estimate).
 - The game is 32-bit (**local**, [local-install.md](../tr2013-modding-knowledge/local-install.md)), so every library the mod links needs an x86 build.
-- The game's `steam_api.dll` exports only the old `ISteamNetworking` P2P API (**local**). The game also ships EOS SDK 1.14.2 and runs its own multiplayer as RakNet over EOS P2P or Steam (**local**, [code-modding.md](../tr2013-modding-knowledge/code-modding.md#networking-in-the-exe)).
+- The game's `steam_api.dll` exports only the old `ISteamNetworking` P2P API (**local**). The game also ships EOS SDK 1.14.2 and runs its own multiplayer as RakNet over EOS P2P; it has no Steam P2P transport (**analysis**, one access to the Steam context not classified; [networking.md](../tr2013-modding-knowledge/networking.md#transport)).
 
 ## Terms
 
@@ -82,7 +82,7 @@ Derived from the local facts above and the per-option files.
 1. **Development:** plain UDP to an IP over LAN or Tailscale (D). The transport sits behind one interface in the mod so the options below swap in without touching game code.
 2. **Release, no infrastructure:** libjuice ICE (C, no dependencies, x86 build via CMake) with Cloudflare STUN and a two-paste join code (B). libjuice gathers IPv6 host candidates itself. A UPnP mapping would need the agent pinned to the mapped port (`local_port_range_begin`/`end`) and a hand-written candidate line in the join code (**unverified**). An estimated 70% of pairs connect. libjuice gives raw datagrams, so the mod adds its own reliability layer.
 3. **Release, everyone connects:** add Cloudflare TURN to the same libjuice setup (C1). This needs one small server or Cloudflare Worker that holds the TURN key and hands out short-lived credentials; the key must never ship in the mod.
-4. **Steam-only alternative:** the old `ISteamNetworking` through the game's own Steam session (C3). No infrastructure and Valve relays included, but only Steam copies, a deprecated API, and an unknown interaction with the game's own RakNet-over-Steam layer. Settle with the checks in [open-questions.md](open-questions.md) before choosing it.
+4. **Steam-only alternative:** the old `ISteamNetworking` through the game's own Steam session (C3). No infrastructure and Valve relays included, but only Steam copies, a deprecated API, and the game itself reads no Steam P2P packets, so there is no channel to collide with. Settle with the checks in [open-questions.md](open-questions.md) before choosing it.
 5. iroh (C2) replaces 2 and 3 with one dependency, at the cost of a Rust component and unchecked 32-bit Windows support. GameNetworkingSockets needs a live signaling channel and an x86 build with a crypto backend and protobuf, so it ranks below libjuice for this mod.
 
 ## Not researched

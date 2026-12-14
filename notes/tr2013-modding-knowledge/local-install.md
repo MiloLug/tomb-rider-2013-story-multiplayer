@@ -22,19 +22,11 @@ All facts in this file are **local**, read on 2026-12-14.
 | `.text` | RVA `0x1000`, virtual size `0x9531FB`, raw size `0x953200` |
 | Sections | `.text .rdata .data .shad .tls .gfids _RDATA CPADinfo .rsrc .reloc` |
 
-### Debug info
-
-- PDB path: `d:\tr9\GeneratedData\GameOutput\win32_gm\game\TombRaider.pdb`
-- RSDS GUID `6184ff4b-f74f-48b1-8709-34914aed73fc`, age `1`
-- Symbol-store key: `6184FF4BF74F48B1870934914AED73FC1`
-
-A PDB matches this exe only if its GUID and age equal these values.
-
 ### Imports and dynamic loads
 
 - Static imports: `KERNEL32`, `USER32`, `GDI32`, `ADVAPI32`, `ole32`, `OLEAUT32`, `WS2_32`, `binkw32.dll`, `steam_api.dll` (15 functions), `EOSSDK-Win32-Shipping.dll` (108 functions: Lobby, LobbySearch, LobbyDetails, P2P), `WINMM`, `dbghelp`, `faultrep`, `WININET`, `SHELL32`, `SHLWAPI`, `VERSION`, `CRYPT32`, `COMDLG32`, `MSACM32`, CRT.
 - Loaded by name at runtime: `d3d11.dll`, `dxgi.dll`, `d3d9.dll`, XInput.
-- Possible proxy-DLL names, none tested: `winmm.dll`, `version.dll`, `dinput8.dll`/`d3d11.dll`/`dxgi.dll`, and `binkw32.dll` (game-local DLL).
+- Proxy-DLL candidates, none tested: `winmm.dll` and `version.dll` (static imports), `binkw32.dll` (game-local). Load routes: [ui-render-loader.md](ui-render-loader.md#loading-the-dll).
 
 ### Strings of interest
 

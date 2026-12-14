@@ -23,7 +23,7 @@
 
 ### Version pinning
 
-Current-build tools (TrRebootModTools HookTool, TombRaiderVR, HUD-Fix-Plus) and the PDB dated 2022-09-22 target the current exe. IGCS freecam and 2013 trainers target 743-748. One install cannot serve both. Steam updates can change the exe and break RVA-based hooks; a backup of `TombRaider.exe` with its SHA-256 lets a hook detect the build.
+Current-build tools (TrRebootModTools HookTool, TombRaiderVR, HUD-Fix-Plus) target the current exe. IGCS freecam and 2013 trainers target 743-748. One install cannot serve both. Steam updates can change the exe and break RVA-based hooks; a backup of `TombRaider.exe` with its SHA-256 lets a hook detect the build.
 
 ## Other PC storefronts
 

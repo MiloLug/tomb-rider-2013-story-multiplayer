@@ -1,6 +1,6 @@
 # Code modding and reverse engineering
 
-Exe facts (imports, RTTI, PDB GUID) are in [local-install.md](local-install.md).
+Exe facts (imports, RTTI) are in [local-install.md](local-install.md).
 
 ## Hooking the current Steam exe
 
@@ -14,7 +14,7 @@ RVAs from `Tr2013Hook.cpp`, `Tr/Game.cpp`, `Tr/MultiFileSystem.cpp`:
 
 | RVA | Use |
 |---|---|
-| `0x227D60` | GameLoopStart (per-frame hook) |
+| `0x227D60` | named GameLoopStart by the tool; it is the loop top of the render flush thread, not the game loop ([world-and-saves.md](world-and-saves.md#frame-loop-and-states)) |
 | `0x137C25` | RequestFile (archive entry + path) |
 | `0x2F37AD` | GetAnimation (`AnimLibItem*`) |
 | `0x28C76A` | ParseMaterial |
@@ -49,17 +49,15 @@ https://github.com/farmerarmor/TombRaiderVR (C++, LGPL 2.1, 14 stars, last push 
 | [ruoxi3450/TR2013-Assist](https://github.com/ruoxi3450/TR2013-Assist) | Single-player assist tool: infinite ammo, autofire |
 | Spectator15/Tomb-raider-2013-camera-fix, TpRedNinja/TR2013-Autosplitter-and-load-remover | camera fix, speedrun autosplitter |
 
-## Symbols and engine references
+## Engine references
 
-- PDB archive listing: https://debugging.games/Windows/Tomb%20Raider%20(2013)/ lists `[WIN] Tomb Raider [<date>] (PDB).7z` for 2013-04-04 to 2013-05-15 builds plus `2021-10-15`, `2021-11-15`, `2022-09-22`. The last date equals the local exe's PE timestamp. Provenance is not stated; nothing was downloaded. Compare the RSDS GUID before use. Using it is a legal decision for the project owner.
-- [rrika/cdcEngineDXHR](https://github.com/rrika/cdcEngineDXHR) (336 stars, last push 2026-10-28): IDA decompilation of Deus Ex: Human Revolution Director's Cut, same engine family. Its README states a debug info leak for Tomb Raider (2013) with file names, line numbers, function and class names, signatures and struct layouts, used as reference since 14 July 2022. RTTI tree in `objtree.txt`; folders `cdcScript`, `cdcObjects`, `cdcWorld`, `cdcScene`, `cdcAnim`, `cdcGameShell`. Its `camera`, `input` and `postprocessing` code has no TR2013 counterpart.
+- [rrika/cdcEngineDXHR](https://github.com/rrika/cdcEngineDXHR) (336 stars, last push 2026-10-28): IDA decompilation of Deus Ex: Human Revolution Director's Cut, same engine family. RTTI tree in `objtree.txt`; folders `cdcScript`, `cdcObjects`, `cdcWorld`, `cdcScene`, `cdcAnim`, `cdcGameShell`. Its `camera`, `input` and `postprocessing` code has no TR2013 counterpart.
 - [TheIndra55/cdcResearch](https://github.com/TheIndra55/cdcResearch): cdc engine research, last push 2022-10-16; TR2013 coverage **unverified**.
-- Xbox 360 TR2013 prototypes (Jun 17 and Oct 16, 2011) with PDB and map files on Hidden Palace: https://hiddenpalace.org/Tomb_Raider_2013_(Oct_16,_2011_prototype).
 - No public Ghidra or IDA database for TR2013 was found.
 
 ## Networking in the exe
 
-From RTTI and imports (**local**): game networking is RakNet (`RakPeer`) with a `SocketLayerOverride` that carries traffic over EOS P2P (`EpicSocketLayer`) or Steam (`SteamNetworking005`). Lobbies use EOS (`EOS_Lobby_*`). No community write-up of this netcode, private server or revival project was found. The official multiplayer (Survivors vs Solarii, by Eidos Montreal) is separate from the campaign levels.
+Game networking is RakNet (`RakPeer`) with a `SocketLayerOverride` that carries traffic over EOS P2P (`EpicSocketLayer`). The exe fetches `SteamNetworking005` and has no Steam P2P transport (**analysis**, one access to the Steam context not classified; [networking.md](networking.md#transport)). Lobbies use EOS (`EOS_Lobby_*`). No community write-up of this netcode, private server or revival project was found. The official multiplayer (Survivors vs Solarii, by Eidos Montreal) is separate from the campaign levels.
 
 ## Older runtime tools (do not match the current exe)
 
@@ -72,9 +70,13 @@ From RTTI and imports (**local**): game networking is RakNet (`RakPeer`) with a 
 
 Design templates from older cdc games: [TheIndra55/TRLAU-menu-hook](https://github.com/TheIndra55/TRLAU-menu-hook) (Ultimate ASI Loader as `binkw32.dll`/`dinput8.dll`, MinHook, freecam, spawn instance, level select, instance viewer) and [TombRaiderModding/ModLoader](https://github.com/TombRaiderModding/ModLoader). Both cover Legend, Anniversary, Underworld only.
 
+## Public addresses against this exe
+
+The function RVAs and patch sites from `Tr2013Hook` and TombRaiderVR listed above and in their camera and render sources match this exe (**analysis**), with two exceptions: `0x227D60` is a render-thread loop, and the weapon and skinning addresses that TombRaiderVR mentions only in comments (`0x35313C`, `0x2DF718`, `0x350DC0`, `0x363370`, `0x362E80`, `0x138160`) land in unrelated functions.
+
 ## Scripting layer
 
-The exe contains a script system (`ScriptManager`, `cdcScriptSection`, `Design\Runnables\*.drm`, `actiongraphscriptnode`, `evScriptRequestPlayLaraAnim`). No source found documents driving it from a mod, and no published code found calls TR2013 functions to spawn an entity, play an animation or teleport. `.tr9script` is unexplored in TrRebootModTools.
+The exe contains a script system (`ScriptManager`, `cdcScriptSection`, `Design\Runnables\*.drm`, `actiongraphscriptnode`, `evScriptRequestPlayLaraAnim`). No public source found documents driving it from a mod. Spawn, animation and teleport entry points are in [player-and-instances.md](player-and-instances.md) and [animation-camera-input.md](animation-camera-input.md), scripts in [scripting-ai-debug.md](scripting-ai-debug.md). `.tr9script` is unexplored in TrRebootModTools.
 
 ## Co-op prior art
 
