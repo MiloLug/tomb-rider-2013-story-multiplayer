@@ -21,6 +21,7 @@ Research snapshot taken 2026-12-14 for the story co-op mod project. It covers th
 | [addresses.csv](addresses.csv) | Function RVAs, signatures and first bytes: the functions the notes cite and the other methods of their classes; [tools/check-addresses.py](tools/check-addresses.py) verifies them against an exe |
 | [versions-and-storefronts.md](versions-and-storefronts.md) | Patch history, version pinning, Steam/Epic/GOG/MS Store/Mac/Linux |
 | [community-and-legal.md](community-and-legal.md) | Hubs, tutorials, publisher policy |
+| [placed-npcs-and-kills.md](placed-npcs-and-kills.md) | Live solo session: placed vs runtime NPC ids, listener coverage, XP per kill, reload rollback, a main-menu heap hang |
 | [open-questions.md](open-questions.md) | Unverified claims and the build choice for the co-op project |
 
 ## Evidence labels
@@ -30,6 +31,7 @@ Research snapshot taken 2026-12-14 for the story co-op mod project. It covers th
 - **snippet**: seen only in a search-engine snippet; the page itself returned 403 (Nexus Mods, Tomb Raider Forums, SteamDB, PCGamingWiki, ModDB, Reddit all blocked fetching).
 - **analysis**: read in the code of the local exe without running it.
 - **listed**: name, address or layout taken from the local exe's analysis; the body or the fields were not checked one by one.
+- **observed**: seen in a live run of the game on this machine (probe, self-test or dump of the running game).
 - **unverified**: no source confirmed it, or it is runtime behaviour nobody has observed.
 
 Claims without a label are **source**.
