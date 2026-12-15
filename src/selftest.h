@@ -1,0 +1,13 @@
+#pragma once
+#include <stdint.h>
+#include <windows.h>
+
+// Autotest build only: runs once per game start and writes trcoop-selftest.txt next to the DLL.
+namespace selftest {
+
+// Writes "RESULT RUNNING", so a crash never leaves a stale verdict.
+void Open(HMODULE module);
+// Called every mod tick; starts once the local player state reads ok.
+void Tick(uint32_t now, bool captureOk, bool slot0Busy);
+
+}  // namespace selftest

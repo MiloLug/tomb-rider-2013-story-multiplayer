@@ -10,5 +10,9 @@ bool LocalPose(uint32_t now, animation::Frame& out);
 bool Matches(const uint8_t* base);
 int Visible();
 int Animated();
+// Draw-side pose applications, created actors and finished removals since load.
+uint32_t Drawn();
+uint32_t Spawned();
+uint32_t Removed();
 const char* Status();
 } // namespace models

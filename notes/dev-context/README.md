@@ -14,7 +14,7 @@ Current prototype: [remote models and skeletal animation, protocol v3](../progre
 
 ## What travels with the repo
 
-Code (`src/`, `tools/`) and notes. `local-tmp/` is gitignored and belongs to one machine: the build expects the compiler in `local-tmp/tools/zig/` and writes to `local-tmp/out/`; nothing else in it is needed or carried over. The names, layouts and RVAs in [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md) (`types.md`, `addresses.csv`) are the reference; paths in its `local` claims are those of the original machine.
+Code (`src/`, `tests/`, `tools/`) and notes. `local-tmp/` is gitignored and belongs to one machine: the build expects the compiler in `local-tmp/tools/zig/` and writes to `local-tmp/out/` (the DLL per mode in `local-tmp/out/<mode>/`); nothing else in it is needed or carried over. The names, layouts and RVAs in [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md) (`types.md`, `addresses.csv`) are the reference; paths in its `local` claims are those of the original machine.
 
 ## Machine
 
@@ -71,16 +71,21 @@ Optional reference: Steamworks SDK 1.42 headers (`steam_api_flat.h`, `isteamfrie
 ## Build and checks
 
 ```powershell
-pwsh tools/build.ps1 -Test -Game '<game folder>\TombRaider.exe'
+pwsh tools/build.ps1 [-Mode Release|Dev|Autotest] -Test -Game '<game folder>\TombRaider.exe'
 ```
 
-`-Game` defaults to the game path of the original development machine; pass it on any other. Without `-Test` the script only builds. Output in `local-tmp\out\`: `faultrep.dll` and the four check programs. The last line is `built <path>\faultrep.dll (<build id>)`; the build id (`yyyyMMdd-HHmm`) shows on the panel's last line as `trcoop v<protocol> <build id>`. The first run with an empty Zig cache took about 30 s.
+Modes (each a superset of the previous): `Release` (default) is what players get; `Dev` adds the F10 models and F11 preview keys; `Autotest` adds the self-test that runs by itself once per game start and writes `trcoop-selftest.txt`. Play with the Release or Dev DLL, not Autotest.
+
+`-Game` defaults to the game path of the original development machine; pass it on any other. Without `-Test` the script only builds. Output: `local-tmp\out\<mode>\faultrep.dll` and `load_test.exe`, the other check programs in `local-tmp\out\`. The last line is `built <path>\faultrep.dll (<mode>, <build id>)`; the build id (`yyyyMMdd-HHmm`) shows on the panel's last line as `trcoop v<protocol> <build id>`. The first run with an empty Zig cache took about 30 s.
 
 | Check | Proves | Needs |
 |---|---|---|
 | `link_test` | packet protocol and connection states, with two links joined by in-memory queues; the shot detector | nothing |
 | `peers_test` | four endpoints and six pairwise links, capacity, disconnect/recovery, invitation isolation, malformed packets and request queue | nothing |
 | `capture_test` | guarded snapshot reads against fake game memory, teardown and read failures; does not prove live offsets | nothing |
+| `model_state_test`, `animation_test` | model pose policy; animation codec, reassembly and capture | nothing |
+| `selftest_test` | the in-game self-test's step logic against a simulated game: pass, no draw, no pose, orphaned actor, stalled draw, occupied slot, capture wait | nothing |
+| `capture_probe` (built, not run by `-Test`) | the production reader, read-only, against a running game | the game running in a level |
 | `overlay_test` | the panel lands on real Direct3D 11 swap chains in RGBA8, BGRA8 and R10G10B10A2, read back by pixel | a hardware Direct3D 11 device |
 | `dll_test <dll> <exe>` | the DLL has every export of the system `faultrep.dll` and a forwarded call returns what the real one returns; the exe check accepts the game exe and rejects it with one byte changed | the exe of build 9573671 at `-Game` |
 | `load_test` | under the compatibility shim the game gets (forced with `__COMPAT_LAYER=256Color`), a program importing `faultrep.dll` loads the copy from its own folder | Windows applying the `AcGenral` shim |
@@ -90,13 +95,27 @@ A wrong `-Game` path prints `cannot map the game exe` and `dll_test: FAILED`, an
 ## Running in the game
 
 1. Close the game: Windows locks a loaded DLL.
-2. Copy `local-tmp\out\faultrep.dll` into the game folder. A `faultrep.dll` already there belongs to another mod: do not overwrite it.
+2. Copy `local-tmp\out\<mode>\faultrep.dll` into the game folder. A `faultrep.dll` already there belongs to another mod: do not overwrite it.
 3. Start the game from Steam. The panel shows top left from the main menu on.
 4. Read `<game folder>\trcoop.log`, rewritten at each game start.
 
 Remove: delete `faultrep.dll` and `trcoop.log` from the game folder.
 
-An agent cannot see the screen: the person at the machine runs the game and reports what the panel shows, and the agent reads the log. To list the DLLs the running game loaded:
+### Automatic run
+
+```powershell
+pwsh tests/ingame/run.ps1
+```
+
+Builds the Autotest DLL, ends a running `TombRaider.exe` (unsaved progress is lost), deletes the old log and result, installs the DLL (it stays installed: switch back to a Release or Dev DLL for normal play), starts the game through `steam://rungameid/203160`, presses Enter on the launcher window and waits for `trcoop-selftest.txt` (default timeout 240 s; run it in the background and poll). From the main menu the DLL does the rest: it calls the menu's own select handler for Continue, then for the least complete save in the save list (lowest `percentComplete`), which also sets that save as the profile's current slot. Keys are sent only while the game window is foreground, otherwise the run aborts. It copies the log (Steam ids redacted), the result and new crash dumps to `local-tmp\runs\<time>\`, ends the game it started. It copies the Steam save files to `local-tmp\backups\runs\<time>\` first and does not restore them. The Autotest DLL stays in the game folder and would run the test (and press Continue) on every game start: copy the Dev or Release DLL back for normal play.
+
+| Exit | Meaning |
+|---|---|
+| 0 | `RESULT PASS` |
+| 1 | `RESULT FAIL`, or the game vanished after a step was logged |
+| 2 | timeout, `RESULT SKIP` (for example slot 0 occupied, no save), foreground lost, game vanished before the test started, stale result from another build |
+
+A pass shows the local preview lifecycle ran without a crash, the puppet was drawn and every created actor was removed; it does not show the model looks right. An agent can read the log and the result file; it cannot see the screen unless it captures the game window. To list the DLLs the running game loaded:
 
 ```powershell
 (Get-Process TombRaider).Modules | Select-Object ModuleName, FileName

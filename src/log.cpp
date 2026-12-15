@@ -9,15 +9,17 @@ HANDLE g_file = INVALID_HANDLE_VALUE;
 SRWLOCK g_lock = SRWLOCK_INIT;
 }  // namespace
 
-void LogOpen(HMODULE module) {
+HANDLE CreateBeside(HMODULE module, const wchar_t* name) {
     wchar_t path[MAX_PATH];
     const DWORD n = GetModuleFileNameW(module, path, MAX_PATH);
-    if (!n || n >= MAX_PATH) return;
+    if (!n || n >= MAX_PATH) return INVALID_HANDLE_VALUE;
     wchar_t* slash = wcsrchr(path, L'\\');
-    if (!slash || slash + 12 >= path + MAX_PATH) return;
-    wcscpy(slash + 1, L"trcoop.log");
-    g_file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!slash || slash + 1 + wcslen(name) >= path + MAX_PATH) return INVALID_HANDLE_VALUE;
+    wcscpy(slash + 1, name);
+    return CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 }
+
+void LogOpen(HMODULE module) { g_file = CreateBeside(module, L"trcoop.log"); }
 
 void Log(const char* format, ...) {
     if (g_file == INVALID_HANDLE_VALUE) return;

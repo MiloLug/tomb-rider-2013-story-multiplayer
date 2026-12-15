@@ -37,7 +37,7 @@ Puppets use independent DX11 render instances of the source's selected outfit me
 
 ## Link protocol
 
-`link.cpp` holds the packet format and connection states and makes no Windows or Steam calls, so `tools/link_test.cpp` runs it with two in-memory peers.
+`link.cpp` holds the packet format and connection states and makes no Windows or Steam calls, so `tests/link_test.cpp` runs it with two in-memory peers.
 
 - Packet, 24 bytes: magic, protocol version, type (call, state, hang up), firing flag, sequence, timestamp, echo of the peer's last timestamp, and how long that echo waited here (so the peer's tick interval does not inflate the ping).
 - States: idle, calling, ringing, connected, lost, no answer. One side calls, the other accepts.

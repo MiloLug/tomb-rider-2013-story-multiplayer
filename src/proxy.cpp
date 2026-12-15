@@ -7,6 +7,9 @@
 
 #include "log.h"
 #include "mod.h"
+#ifdef TRCOOP_AUTOTEST
+#include "selftest.h"
+#endif
 
 // Index, stub name, name in the system DLL. The first column is the FORWARD index.
 #define FAULTREP_EXPORTS(X)                                                                          \
@@ -94,6 +97,9 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(module);
         LoadReal();
         LogOpen(module);
+#ifdef TRCOOP_AUTOTEST
+        selftest::Open(module);
+#endif
         const bool hooked = HookImport("steam_api.dll", "SteamAPI_RunCallbacks",
                                        reinterpret_cast<void*>(&TickedRunCallbacks),
                                        reinterpret_cast<void**>(&g_runCallbacks));

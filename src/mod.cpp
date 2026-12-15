@@ -11,12 +11,10 @@
 #include "models.h"
 #include "overlay.h"
 #include "steam.h"
-
-#ifndef BUILD_ID
-#define BUILD_ID dev
+#include "build_id.h"
+#ifdef TRCOOP_AUTOTEST
+#include "selftest.h"
 #endif
-#define TEXT_OF(x) #x
-#define EXPANDED_TEXT_OF(x) TEXT_OF(x)
 
 namespace mod {
 namespace {
@@ -49,14 +47,13 @@ bool Pressed(int key, bool* down) {
 }
 
 void Keys(uint32_t now) {
-    static bool f6, f7, f8, f9, f10, f11;
+    static bool f6, f7, f8, f9;
     if (Pressed(VK_F9, &f9)) g_details = !g_details;
-    if (Pressed(VK_F10, &f10)) { g_models = !g_models; Log("keys: models %s", g_models ? "on" : "off"); }
-    if (Pressed(VK_F11, &f11)) {
-        g_preview = !g_preview;
-        if (g_preview) g_models = true;
-        Log("keys: local model preview %s", g_preview ? "on" : "off");
-    }
+#ifdef TRCOOP_DEV
+    static bool f10, f11;
+    if (Pressed(VK_F10, &f10)) SetModels(!g_models);
+    if (Pressed(VK_F11, &f11)) SetPreview(!g_preview);
+#endif
     if (Pressed(VK_F6, &f6)) {
         if (g_selected < 0) {
             g_friendCount = steam::ListFriends(g_friends, kMaxFriends);
@@ -242,7 +239,11 @@ void Status(Text& text, bool ready, uint32_t now) {
 }
 void FriendList(Text& text) {
     if (g_selected < 0) {
-        text.Add(L"F6 friends F8 hang up F9 details F10 models");
+#ifdef TRCOOP_DEV
+        text.Add(L"F6 friends F8 hang up F9 details F10 models F11 preview");
+#else
+        text.Add(L"F6 friends F8 hang up F9 details");
+#endif
         return;
     }
     if (!g_friendCount) {
@@ -298,6 +299,19 @@ void LogRate(uint32_t now) {
 
 }  // namespace
 
+#ifdef TRCOOP_DEV
+void SetModels(bool on) {
+    g_models = on;
+    Log("keys: models %s", on ? "on" : "off");
+}
+
+void SetPreview(bool on) {
+    g_preview = on;
+    if (on) g_models = true;
+    Log("keys: local model preview %s", on ? "on" : "off");
+}
+#endif
+
 void Tick() {
     static const bool installed = overlay::Install();
     const uint32_t now = GetTickCount();
@@ -309,6 +323,9 @@ void Tick() {
         Receive(now);
     }
     const bool shooting = Shooting(now);
+#ifdef TRCOOP_AUTOTEST
+    selftest::Tick(now, (g_local.flags & coop::Playing) && !strcmp(g_capture.reason, "ok"), g_peers.at(0).peer() != 0);
+#endif
     if (ready) g_peers.Tick(now, shooting, g_local);
     models::Publish(g_peers, now, g_models, g_preview);
     if (ready) SendPose(now);
