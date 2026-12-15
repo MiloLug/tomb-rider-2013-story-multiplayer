@@ -10,6 +10,8 @@ What a developer or agent needs to continue this project on a fresh Windows mach
 
 Player install and keys: [src/README.md](../../src/README.md).
 
+Current prototype: [remote models and skeletal animation, protocol v3](../progress/remote-models-animation.md). Build tests include model pose policy and animation codec/reassembly/capture. The read-only probe checks both state and skeleton matrices. Build 20261215-0124 passed local F11 and two-player model/animation/reconnect tests; connected checkpoint reload and larger parties remain to be tested.
+
 ## What travels with the repo
 
 Code (`src/`, `tools/`) and notes. `local-tmp/` is gitignored and belongs to one machine: the build expects the compiler in `local-tmp/tools/zig/` and writes to `local-tmp/out/`; nothing else in it is needed or carried over. The names, layouts and RVAs in [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md) (`types.md`, `addresses.csv`) are the reference; paths in its `local` claims are those of the original machine.
@@ -77,6 +79,8 @@ pwsh tools/build.ps1 -Test -Game '<game folder>\TombRaider.exe'
 | Check | Proves | Needs |
 |---|---|---|
 | `link_test` | packet protocol and connection states, with two links joined by in-memory queues; the shot detector | nothing |
+| `peers_test` | four endpoints and six pairwise links, capacity, disconnect/recovery, invitation isolation, malformed packets and request queue | nothing |
+| `capture_test` | guarded snapshot reads against fake game memory, teardown and read failures; does not prove live offsets | nothing |
 | `overlay_test` | the panel lands on real Direct3D 11 swap chains in RGBA8, BGRA8 and R10G10B10A2, read back by pixel | a hardware Direct3D 11 device |
 | `dll_test <dll> <exe>` | the DLL has every export of the system `faultrep.dll` and a forwarded call returns what the real one returns; the exe check accepts the game exe and rejects it with one byte changed | the exe of build 9573671 at `-Game` |
 | `load_test` | under the compatibility shim the game gets (forced with `__COMPAT_LAYER=256Color`), a program importing `faultrep.dll` loads the copy from its own folder | Windows applying the `AcGenral` shim |

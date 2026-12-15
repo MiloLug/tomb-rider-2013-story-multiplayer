@@ -1,10 +1,14 @@
-# Connectivity mod: how it works
+# Co-op prototype: how it works
+
+Latest extension: [remote models and animation](../progress/remote-models-animation.md). `kProtocol = 3`: control/state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. The older link description below covers the original header. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Remote visual instances are implemented; world authority and shared save application remain unimplemented.
+
+Current transport extension: `peers.cpp` owns three independent links per local player. It routes packets by Steam ID, refuses additional peers at capacity and retains invitation rejection history across slot reuse. The UI lists each link and accepts/dismisses the first displayed invitation; F8 without an invitation disconnects all links. `steam.cpp` queues up to 16 distinct friend requests per callback burst. There is no host, common roster or forwarding: a four-player transport test requires six pairwise connections. See [multi-peer progress](../progress/multi-peer.md) for checks and the remaining story-co-op work. The link wire format below remains unchanged.
 
 How the code in `src/` attaches to the game, which thread runs what, and why each choice was made. Player install and keys: [src/README.md](../../src/README.md). Game facts behind the offsets: [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md). Test state: [progress](../progress/README.md).
 
 ## Attach points
 
-No game code is patched. The mod attaches through an import, two method tables and guarded memory reads.
+No executable instructions are patched. The mod attaches through an import, method tables, guarded memory reads and a native engine update callback. Only mod-created visual instances receive model/pose writes.
 
 | Point | How | Why |
 |---|---|---|
@@ -14,6 +18,10 @@ No game code is patched. The mod attaches through an import, two method tables a
 | Game state | `game.cpp` reads the local player's shot counter with `ReadProcessMemory` on its own process. An exe check (PE timestamp, image size, the 6 bytes of the counter increment) gates it. | Game pointers go stale across level loads; a failed read means "not firing" instead of a crash. On another exe build only shot detection switches off. |
 
 ## Threads and data flow
+
+Current extension (2026-12-15): protocol v3 adds `models.cpp`, `animation.cpp` and `animation_capture.cpp`. A native GameShell callback creates/removes visual instances; a locked mailbox separates it from Steam callbacks. Puppet-only drawable vtables apply received skeletal matrices before rendering, without running a remote Player state machine. Channel 8 streams bounded pose chunks at up to 20 Hz, independently of control/state packets on channel 7. See [remote models and animation](../progress/remote-models-animation.md) for verified layouts, live capture evidence and remaining runtime tests.
+
+Puppets use independent DX11 render instances of the source's selected outfit mesh; Lara's default Object mesh alone produced placeholder geometry. Bone constants are copied by value into native allocations. Skeleton preparation is synchronous for puppets. Legacy physics initialization adds these assets to the trigger tracker, so the mod detaches them. A verified game removal callback table entry also filters only mod-owned salted handles, because that callback otherwise assumes every Lara asset has a Player controller even after component teardown. Both failure paths were identified in crash dumps. Build 0124 passed the user's local appearance/animation/removal test; this does not establish synchronized gameplay or saves.
 
 - Game thread (`SteamAPI_RunCallbacks`): keys, Steam reads and sends, link state, shot detection, panel text. Keys are polled with `GetAsyncKeyState`, only while the game window is in the foreground.
 - Render thread (`Present`): draws the panel. It is a different thread from the tick (seen in the log).

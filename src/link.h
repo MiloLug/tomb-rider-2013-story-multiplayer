@@ -1,11 +1,13 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "snapshot.h"
 
 namespace coop {
 
 constexpr uint32_t kMagic = 0x50435254;
-constexpr uint8_t kProtocol = 1;
+constexpr uint8_t kProtocol = 3;
+constexpr uint32_t kSnapshotFreshMs = 500;
 constexpr uint32_t kSendEveryMs = 100;
 constexpr uint32_t kLostAfterMs = 3000;
 constexpr uint32_t kGiveUpAfterMs = 60000;
@@ -23,8 +25,9 @@ struct Packet {
     uint32_t stamp;
     uint32_t echo;  // peer's last stamp, 0 if none
     uint32_t held;  // ms the echoed stamp waited here
+    Snapshot snapshot;
 };
-static_assert(sizeof(Packet) == 24, "wire size; bump kProtocol on change");
+static_assert(sizeof(Packet) == 184 && offsetof(Packet, snapshot) == 24, "wire size; bump kProtocol on change");
 
 using SendFn = void (*)(void* ctx, uint64_t to, const Packet& packet);
 
@@ -38,7 +41,11 @@ public:
     void Accept(uint32_t now);
     void HangUp(uint32_t now);
     void Receive(uint64_t from, const void* data, size_t size, uint32_t now);
-    void Tick(uint32_t now, bool firing);
+    void Tick(uint32_t now, bool firing, const Snapshot& snapshot = {});
+    const Snapshot* peerSnapshot(uint32_t now) const {
+        return state_ == State::connected && !peerProtocol_ && now - heard_ <= kSnapshotFreshMs &&
+               (remote_.flags & Playing) ? &remote_ : nullptr;
+    }
 
     State state() const { return state_; }
     uint64_t peer() const { return peer_; }
@@ -69,6 +76,7 @@ private:
     uint32_t peerSeq_ = 0;
     uint32_t peerStamp_ = 0;
     uint32_t peerStampAt_ = 0;
+    Snapshot local_{}, remote_{};
 };
 
 }  // namespace coop

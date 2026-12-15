@@ -6,7 +6,9 @@
 
 #include "game.h"
 #include "link.h"
+#include "peers.h"
 #include "log.h"
+#include "models.h"
 #include "overlay.h"
 #include "steam.h"
 
@@ -26,7 +28,12 @@ void SendPacket(void*, uint64_t to, const coop::Packet& packet) {
     steam::Send(to, &packet, sizeof packet, packet.type == coop::Msg::hangup);
 }
 
-coop::Link g_link(SendPacket, nullptr);
+coop::Peers g_peers(SendPacket, nullptr);
+bool g_full;
+bool g_details = true;
+bool g_models = true, g_preview = false;
+coop::Snapshot g_local;
+game::CaptureInfo g_capture;
 game::ShotDetector g_shots;
 steam::Friend g_friends[kMaxFriends];
 int g_friendCount;
@@ -42,7 +49,14 @@ bool Pressed(int key, bool* down) {
 }
 
 void Keys(uint32_t now) {
-    static bool f6, f7, f8;
+    static bool f6, f7, f8, f9, f10, f11;
+    if (Pressed(VK_F9, &f9)) g_details = !g_details;
+    if (Pressed(VK_F10, &f10)) { g_models = !g_models; Log("keys: models %s", g_models ? "on" : "off"); }
+    if (Pressed(VK_F11, &f11)) {
+        g_preview = !g_preview;
+        if (g_preview) g_models = true;
+        Log("keys: local model preview %s", g_preview ? "on" : "off");
+    }
     if (Pressed(VK_F6, &f6)) {
         if (g_selected < 0) {
             g_friendCount = steam::ListFriends(g_friends, kMaxFriends);
@@ -53,39 +67,64 @@ void Keys(uint32_t now) {
         }
     }
     if (Pressed(VK_F7, &f7)) {
-        if (g_link.state() == coop::State::ringing) {
+        if (auto* link = g_peers.Ringing()) {
             Log("keys: accept");
-            steam::Accept(g_link.peer());
-            g_link.Accept(now);
+            steam::Accept(link->peer());
+            link->Accept(now);
             g_selected = -1;
         } else if (g_selected >= 0 && g_selected < g_friendCount) {
             Log("keys: call %llu", static_cast<unsigned long long>(g_friends[g_selected].id));
-            g_link.Call(g_friends[g_selected].id, now);
+            g_full = !g_peers.Call(g_friends[g_selected].id, now);
             g_selected = -1;
         }
     }
     if (Pressed(VK_F8, &f8)) {
         Log("keys: hang up");
-        g_link.HangUp(now);
+        g_peers.HangUp(now);
+        g_full = false;
         g_selected = -1;
     }
 }
 
 void Receive(uint32_t now) {
-    const uint64_t caller = steam::TakeRequest();
-    if (caller) {
+    for (uint64_t caller; (caller = steam::TakeRequest()) != 0;) {
         Log("link: session request from %llu", static_cast<unsigned long long>(caller));
         if (steam::IsFriend(caller)) {
-            g_link.Incoming(caller, now);
+            auto* link = g_peers.Incoming(caller, now);
             // The peer we are already talking to needs no second confirmation.
-            if (caller == g_link.peer() && g_link.state() != coop::State::ringing) steam::Accept(caller);
+            if (link && link->state() != coop::State::ringing) steam::Accept(caller);
         }
     }
-    unsigned char buffer[64];
+    unsigned char buffer[sizeof(coop::Packet)];
     uint64_t from = 0;
     uint32_t size = 0;
     for (int i = 0; i < kReadsPerTick && steam::Read(&from, buffer, sizeof buffer, &size); i++)
-        if (steam::IsFriend(from)) g_link.Receive(from, buffer, size, now);
+        if (steam::IsFriend(from)) g_peers.Receive(from, buffer, size, now);
+    unsigned char pose[sizeof(animation::Chunk)];
+    for (int i = 0; i < 64 && steam::ReadPose(&from, pose, sizeof pose, &size); ++i)
+        if (steam::IsFriend(from)) models::ReceivePose(g_peers, from, pose, size, now);
+}
+
+void SendPose(uint32_t now) {
+    static uint32_t sentAt = now - animation::kEveryMs, sequence = 0;
+    if (now - sentAt < animation::kEveryMs || !g_peers.connected()) return;
+    sentAt = now;
+    animation::Frame frame;
+    if (!models::LocalPose(now, frame) || !animation::SameActor(frame.state, g_local)) return;
+    ++sequence;
+    for (int i = 0; i < coop::kMaxPeers; ++i) {
+        const auto& link = g_peers.at(i);
+        const auto* remote = link.peerSnapshot(now);
+        if (!remote || !coop::SameArea(frame.state, *remote)) continue;
+        float distance = 0;
+        for (int axis = 0; axis < 3; ++axis) {
+            const float d = remote->position[axis] - frame.state.position[axis]; distance += d*d;
+        }
+        if (distance > 2000.f*2000.f) continue;
+        animation::Chunk chunk;
+        for (int part = 0; part < animation::Parts(frame.count); ++part)
+            if (animation::MakeChunk(frame, sequence, part, chunk)) steam::SendPose(link.peer(), &chunk, sizeof chunk);
+    }
 }
 
 bool Shooting(uint32_t now) {
@@ -95,7 +134,32 @@ bool Shooting(uint32_t now) {
         Log("game: %s", ok ? "known build, shot detection on" : "unknown build, shot detection off");
         return ok;
     }();
-    if (!supported) return false;
+    if (!supported) { g_local = {}; g_capture.reason = "unsupported-build"; return false; }
+    static uint32_t sampledAt = now - coop::kSendEveryMs;
+    if (now - sampledAt >= coop::kSendEveryMs) {
+        sampledAt = now;
+        game::ReadSnapshot(base, &g_local, &g_capture);
+        static game::CaptureInfo lastCapture;
+        if (strcmp(lastCapture.reason, g_capture.reason) || lastCapture.failedAddress != g_capture.failedAddress ||
+            lastCapture.mainState != g_capture.mainState || lastCapture.levelDone != g_capture.levelDone ||
+            lastCapture.mode != g_capture.mode) {
+            Log("capture: %s read-failure 0x%08x main %u levelDone %u mode %u", g_capture.reason,
+                g_capture.failedAddress, g_capture.mainState, g_capture.levelDone, g_capture.mode);
+            lastCapture = g_capture;
+        }
+        static coop::Snapshot last;
+        static uint32_t loggedAt;
+        static bool first = true;
+        if (first || last.flags != g_local.flags || last.instance != g_local.instance ||
+            last.checkpoint != g_local.checkpoint || last.checkpointUnit != g_local.checkpointUnit ||
+            strcmp(last.area, g_local.area) != 0 ||
+            ((g_local.flags & coop::Playing) && now - loggedAt >= 5000)) {
+            Log("snapshot: flags %u area %s instance %u pos %.1f %.1f %.1f yaw %.3f checkpoint %d:%d",
+                g_local.flags, g_local.area, g_local.instance, g_local.position[0], g_local.position[1],
+                g_local.position[2], g_local.yaw, g_local.checkpointUnit, g_local.checkpoint);
+            first = false; last = g_local; loggedAt = now;
+        }
+    }
 
     static int renderer = -2;
     const int current = game::Renderer(base);
@@ -124,39 +188,61 @@ struct Text {
     }
 };
 
-void Status(Text& text, bool ready) {
+void Status(Text& text, bool ready, uint32_t now) {
     if (!ready) {
         text.Add(L"offline (Steam not ready)");
         return;
     }
-    const coop::State state = g_link.state();
-    wchar_t name[64] = L"";
-    if (g_link.peer()) steam::Name(g_link.peer(), name, 64);
-    steam::Session session{};
-    const bool known = g_link.peer() && steam::GetSession(g_link.peer(), &session);
-    const wchar_t* route = !known || !session.active ? L"" : session.relay ? L"relay" : L"direct";
-
-    switch (state) {
-        case coop::State::idle: text.Add(L"not connected"); break;
-        case coop::State::calling:
-            text.Add(g_link.isCaller() ? L"calling %ls" : L"connecting to %ls", name);
-            break;
-        case coop::State::ringing: text.Add(L"%ls wants to connect: F7 (F8 dismiss)", name); break;
-        case coop::State::connected:
-            if (g_link.pingMs() < 0) text.Add(L"connected: %ls", route);
-            else text.Add(L"connected: %ls, %d ms", route, g_link.pingMs());
-            text.Add(L"with %ls", name);
-            break;
-        case coop::State::lost: text.Add(L"connection lost: %ls", name); break;
-        case coop::State::noAnswer: text.Add(L"no answer from %ls", name); break;
+    text.Add(L"%d/4 connected | Models %d, animated %d (%ls)", g_peers.connected() + 1, models::Visible(), models::Animated(),
+             g_models ? (g_preview ? L"preview" : L"on") : L"off");
+    const bool details = g_details && g_selected < 0;
+    if (details) {
+        if (g_local.flags & coop::Playing) {
+            text.Add(L"You: %hs  XYZ %.0f %.0f %.0f", g_local.area,
+                     g_local.position[0], g_local.position[1], g_local.position[2]);
+            if (g_local.flags & coop::Checkpoint)
+                text.Add(L"CP %d:%d | %hs", g_local.checkpointUnit, g_local.checkpoint, models::Status());
+            else text.Add(L"Checkpoint unavailable | %hs", models::Status());
+        } else text.Add(L"You: unavailable (%hs)", g_capture.reason);
     }
-    if (g_link.peerProtocol()) text.Add(L"friend runs another mod version (%u)", g_link.peerProtocol());
-    if (known && session.error) text.Add(L"Steam P2P error %u", session.error);
+    if (g_full) text.Add(L"All 3 peer slots occupied; F8 disconnect");
+    const auto* ringing = g_peers.Ringing();
+    const wchar_t* states[] = {L"idle", L"calling", L"F7 accept / F8 dismiss",
+                              L"connected", L"lost", L"no answer"};
+    // Put the invitation F7 will accept first, then every other occupied slot.
+    for (int pass = 0; pass < 2; ++pass) for (int i = 0; i < coop::kMaxPeers; ++i) {
+        const auto& link = g_peers.at(i);
+        if (!link.peer() || ((&link == ringing) != (pass == 0))) continue;
+        wchar_t name[64] = L"";
+        steam::Name(link.peer(), name, 64);
+        steam::Session session{};
+        const bool known = steam::GetSession(link.peer(), &session);
+        if (link.peerProtocol()) text.Add(L"%ls: incompatible v%u", name, link.peerProtocol());
+        else if (known && session.error) text.Add(L"%ls: Steam error %u", name, session.error);
+        else if (link.state() == coop::State::connected)
+            text.Add(L"%d %ls: %ls, %d ms", i + 1, name,
+                     known && session.active ? (session.relay ? L"relay" : L"direct") : L"connected",
+                     link.pingMs());
+        else text.Add(L"%ls: %ls", name, states[int(link.state())]);
+        if (details && link.state() == coop::State::connected) {
+            const auto* remote = link.peerSnapshot(now);
+            if (!remote) text.Add(L"  menu/loading or stale state");
+            else if (!coop::SameArea(g_local, *remote)) text.Add(L"  other area: %hs", remote->area);
+            else {
+                const float dx = remote->position[0] - g_local.position[0];
+                const float dy = remote->position[1] - g_local.position[1];
+                const float dz = remote->position[2] - g_local.position[2];
+                text.Add(L"  %.0f units, Z %+.0f | %ls | CP %d:%d", sqrtf(dx*dx + dy*dy + dz*dz), dz,
+                         remote->flags & coop::Dead ? L"dead" : remote->flags & coop::Paused ? L"paused" : L"alive",
+                         remote->flags & coop::Checkpoint ? remote->checkpointUnit : -1,
+                         remote->flags & coop::Checkpoint ? remote->checkpoint : -1);
+            }
+        }
+    }
 }
-
 void FriendList(Text& text) {
     if (g_selected < 0) {
-        text.Add(L"F6 friends, F8 hang up");
+        text.Add(L"F6 friends F8 hang up F9 details F10 models");
         return;
     }
     if (!g_friendCount) {
@@ -171,21 +257,26 @@ void FriendList(Text& text) {
 }
 
 void LogChanges(bool ready) {
-    static coop::State state = coop::State::idle;
-    static int relay = -1;
-    if (g_link.state() != state) {
-        state = g_link.state();
-        const char* names[] = {"idle", "calling", "ringing", "connected", "lost", "no answer"};
-        Log("link: %s", names[int(state)]);
-    }
-    steam::Session session{};
-    if (ready && g_link.peer() && steam::GetSession(g_link.peer(), &session) && session.active &&
-        session.relay != relay) {
-        relay = session.relay;
-        Log("link: steam route %s, error %u", relay ? "relay" : "direct", session.error);
+    static coop::State states[coop::kMaxPeers]{};
+    static uint64_t peers[coop::kMaxPeers]{};
+    static int routes[coop::kMaxPeers] = {-1, -1, -1};
+    const char* names[] = {"idle", "calling", "ringing", "connected", "lost", "no answer"};
+    for (int i = 0; i < coop::kMaxPeers; ++i) {
+        const auto& link = g_peers.at(i);
+        if (link.peer() != peers[i]) routes[i] = -1;
+        if (link.state() != states[i] || link.peer() != peers[i]) {
+            states[i] = link.state();
+            peers[i] = link.peer();
+            Log("link: slot %d peer %llu %s", i, static_cast<unsigned long long>(peers[i]), names[int(states[i])]);
+        }
+        steam::Session session{};
+        if (ready && link.peer() && steam::GetSession(link.peer(), &session) && session.active &&
+            session.relay != routes[i]) {
+            routes[i] = session.relay;
+            Log("link: slot %d steam route %s, error %u", i, routes[i] ? "relay" : "direct", session.error);
+        }
     }
 }
-
 // Shows whether ticks keep their rate, also while the window is unfocused.
 void LogRate(uint32_t now) {
     static uint32_t start, ticks, last = ~0u;
@@ -218,16 +309,27 @@ void Tick() {
         Receive(now);
     }
     const bool shooting = Shooting(now);
-    if (ready) g_link.Tick(now, shooting);
+    if (ready) g_peers.Tick(now, shooting, g_local);
+    models::Publish(g_peers, now, g_models, g_preview);
+    if (ready) SendPose(now);
     LogChanges(ready);
 
     if (!installed) return;
     overlay::Panel panel;
-    panel.color = shooting || g_link.peerFiring()             ? overlay::Color::blue
-                  : g_link.state() == coop::State::connected  ? overlay::Color::green
+    panel.color = shooting || g_peers.firing()             ? overlay::Color::blue
+                  : g_peers.connected() > 0  ? overlay::Color::green
                                                               : overlay::Color::grey;
     Text text{panel};
-    Status(text, ready);
+    Status(text, ready, now);
+    panel.radar = (g_local.flags & coop::Playing) != 0;
+    for (int i = 0; i < coop::kMaxPeers; ++i) {
+        const auto* remote = g_peers.at(i).peerSnapshot(now);
+        if (!remote || !coop::SameArea(g_local, *remote)) continue;
+        const float dx = (remote->position[0] - g_local.position[0]) / 2000.f;
+        const float dy = (remote->position[1] - g_local.position[1]) / 2000.f;
+        if (fabsf(dx) > 1 || fabsf(dy) > 1) continue;
+        panel.blips[i] = {int(dx * 1000), int(dy * 1000), true, (remote->flags & coop::Dead) != 0};
+    }
     if (ready) FriendList(text);
     text.Add(L"trcoop v%u %hs", coop::kProtocol, EXPANDED_TEXT_OF(BUILD_ID));
     overlay::Publish(panel);

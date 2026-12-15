@@ -94,7 +94,7 @@ Triggers and the script VM run in `UpdateLoop`, after the simulation tick, not i
 | `0x14` | uint | `frameCount` |
 | `0x1C` | int | `gameFlags` (`0x10000000`: time stopped by pause) |
 | `0x20` | int | `streamFlags` (`0x80000`: death pending) |
-| `0x24` | char[128] | `baseAreaName` |
+| `0x109` | char[128] | `baseAreaName`; corrected 2026-12-15 from the erroneous `0x24` in this table. `RequestLevelChangeByName` at RVA `0x33FAB0` adds `0x109` before copying the name; matches `types.md` and live `ac_forest` at the first camp. |
 | `0xA4` | schar | `levelChange` |
 | `0xA5` | schar | `gameMode`: 0 running; 1 set during player spawn; 2 paused; 4 world frozen (tutorials, script freeze); 5 menu open with world running (net game, end of round) |
 | `0xA8` | uint | `currentTime` (ms) |
@@ -104,7 +104,7 @@ Triggers and the script VM run in `UpdateLoop`, after the simulation tick, not i
 | `0xD4` | float | `actualTimeMult` |
 | `0xEC` | `CinematicHandler*` | `activeCinematic` |
 | `0x100` | bool | `playerDeathReset` |
-| `0x101` | schar | `levelDone`: 0 none; 1 end reached; 2 reload; 3 death; 4 unit transition. The meaning of 1 and of 5 (treated like 0 by the play state) is unverified |
+| `0x101` | schar | `levelDone`: 0 none; 1 end reached; 2 reload; 3 death; 4 unit transition. The play-state process explicitly runs the loop for both 0 and 5 (RVA `0x33C9D8`–`0x33C9E3`, rechecked 2026-12-15); the meaning of 5 remains unverified. |
 
 ### How a mod would do it (unverified)
 
