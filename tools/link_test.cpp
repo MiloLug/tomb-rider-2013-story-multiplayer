@@ -182,7 +182,48 @@ static void Shots() {
     CHECK(!d.Update(0x200, 9, 3100));  // another player object
 }
 
+static void Snapshots() {
+    Pair p;
+    p.Connect();
+    Snapshot s{};
+    s.flags = Playing; s.instance = 123; s.position[0] = 100; s.yaw = 1.25f;
+    strcpy(s.area, "village");
+    p.now += 100;
+    p.a.Tick(p.now, false, s);
+    CHECK(p.fromA.count == 1);
+    Packet packet = p.fromA.packets[0];
+    p.Deliver();
+    CHECK(p.b.peerSnapshot(p.now));
+    CHECK(p.b.peerSnapshot(p.now)->position[0] == 100);
+    CHECK(!p.b.peerSnapshot(p.now + kSnapshotFreshMs + 1));
+    // Replayed packets must not refresh stale coordinates, including while lost.
+    p.b.Receive(A, &packet, sizeof packet, p.now + 600);
+    CHECK(!p.b.peerSnapshot(p.now + 600));
+    p.b.Tick(p.now + 4000, false);
+    p.b.Receive(A, &packet, sizeof packet, p.now + 4000);
+    CHECK(p.b.state() == State::lost);
+    packet.seq++; packet.snapshot.position[0] = 200;
+    p.b.Receive(A, &packet, sizeof packet, p.now + 4001);
+    CHECK(p.b.peerSnapshot(p.now + 4001)->position[0] == 200);
+    // Reject invalid network floats and unterminated area names before updating state.
+    packet.seq++; packet.snapshot.position[0] = NAN;
+    p.b.Receive(A, &packet, sizeof packet, p.now + 4002);
+    CHECK(p.b.peerSnapshot(p.now + 4002)->position[0] == 200);
+    packet.snapshot.position[0] = 300; memset(packet.snapshot.area, 'a', 128);
+    p.b.Receive(A, &packet, sizeof packet, p.now + 4003);
+    CHECK(p.b.peerSnapshot(p.now + 4003)->position[0] == 200);
+    packet.snapshot = {}; packet.seq++;
+    p.b.Receive(A, &packet, sizeof packet, p.now + 4004);
+    CHECK(!p.b.peerSnapshot(p.now + 4004)); // menu clears the old sample
+    packet.protocol = 1;
+    p.b.Receive(A, &packet, 24, p.now + 4005);
+    CHECK(p.b.peerProtocol() == 1); // old wire size still diagnoses mismatch
+    CHECK(!p.b.peerSnapshot(p.now + 4005));
+    p.a.HangUp(p.now); CHECK(!p.a.peerSnapshot(p.now));
+}
+
 int main() {
+    Snapshots();
     CallAndAccept();
     PingExcludesHeldTime();
     ShotCrosses();

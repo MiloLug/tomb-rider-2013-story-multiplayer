@@ -1,4 +1,5 @@
 #include "game.h"
+#include "capture.h"
 
 #include <string.h>
 #include <windows.h>
@@ -28,13 +29,27 @@ uint32_t Address(const uint8_t* base, uint32_t rva) {
 
 }  // namespace
 
+bool ReadSnapshot(const uint8_t* base, coop::Snapshot* out, CaptureInfo* info) {
+    return Capture([](void*, uint32_t address, void* dst, size_t size) {
+        SIZE_T got = 0;
+        return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(uintptr_t(address)),
+                                 dst, size, &got) && got == size;
+    }, nullptr, uint32_t(reinterpret_cast<uintptr_t>(base)), out, info);
+}
+
 bool Matches(const uint8_t* base) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
     if (nt->FileHeader.TimeDateStamp != kTimeDateStamp || nt->OptionalHeader.SizeOfImage != kSizeOfImage)
         return false;
-    return memcmp(base + kShotIncrementRva, kShotIncrement, sizeof kShotIncrement) == 0;
+    // Independent check in the game's level-name writer: add edi, imm32.
+    // A wrong capture offset now fails against the EXE, not only a matching fake-memory fixture.
+    const uint8_t addEdi[] = {0x81, 0xc7};
+    uint32_t areaOffset;
+    memcpy(&areaOffset, base + 0x33fab2, sizeof areaOffset);
+    return memcmp(base + kShotIncrementRva, kShotIncrement, sizeof kShotIncrement) == 0 &&
+           memcmp(base + 0x33fab0, addEdi, sizeof addEdi) == 0 && areaOffset == kBaseAreaOffset;
 }
 
 int Renderer(const uint8_t* base) {

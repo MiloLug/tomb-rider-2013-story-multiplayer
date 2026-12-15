@@ -1,0 +1,14 @@
+#pragma once
+#include "peers.h"
+#include "animation.h"
+
+namespace models {
+// Publishes desired poses. Engine mutation happens only in GameShell's update callback.
+void Publish(const coop::Peers& peers, uint32_t now, bool enabled, bool preview);
+void ReceivePose(const coop::Peers& peers, uint64_t from, const void* data, size_t size, uint32_t now);
+bool LocalPose(uint32_t now, animation::Frame& out);
+bool Matches(const uint8_t* base);
+int Visible();
+int Animated();
+const char* Status();
+} // namespace models

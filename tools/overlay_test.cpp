@@ -75,6 +75,18 @@ int main() {
         const int x = overlay::kMargin + 20, y = overlay::kMargin + 20;
         Check(Pixel(device, context, chain, x, y) == c.blue, "square colour", c.format);
 
+        panel.radar = true;
+        panel.blips[0] = {1000, 0, true, false};
+        overlay::Publish(panel); overlay::Draw(chain);
+        Check(Pixel(device, context, chain, 44, 44) == 0xffffffffu, "radar local marker", c.format);
+        const unsigned yellow = c.format == DXGI_FORMAT_R8G8B8A8_UNORM ? 0xff1edcffu :
+                                c.format == DXGI_FORMAT_B8G8R8A8_UNORM ? 0xffffdc1eu :
+                                0xc0000000u | ((30u * 1023 / 255) << 20) | ((220u * 1023 / 255) << 10) | 1023u;
+        Check(Pixel(device, context, chain, 58, 44) == yellow, "radar peer marker", c.format);
+        panel.blips[0].visible = false;
+        overlay::Publish(panel); overlay::Draw(chain);
+        Check(Pixel(device, context, chain, 58, 44) != yellow, "stale marker not removed", c.format);
+
         const unsigned long before = overlay::Frames();
         chain->Present(0, 0);
         Check(overlay::Frames() == before + 1, "Present not hooked", c.format);

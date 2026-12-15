@@ -81,6 +81,23 @@ void Upload(ID3D11DeviceContext* context, const Panel& panel) {
 
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(235, 235, 235));
+    if (panel.radar) {
+        const int cx = pad + side / 2, cy = pad + side / 2, radius = side / 2 - 7;
+        MoveToEx(dc, cx, pad, nullptr); LineTo(dc, cx, pad + side);
+        MoveToEx(dc, pad, cy, nullptr); LineTo(dc, pad + side, cy);
+        RECT local{cx - 2, cy - 2, cx + 3, cy + 3};
+        FillRect(dc, &local, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        for (int i = 0; i < 3; ++i) {
+            const auto& b = panel.blips[i];
+            if (!b.visible) continue;
+            const int x = cx + b.x * radius / 1000, y = cy - b.y * radius / 1000;
+            HBRUSH dot = CreateSolidBrush(b.dead ? RGB(255, 75, 75) : RGB(255, 220, 30));
+            RECT rect{x - 3, y - 3, x + 4, y + 4};
+            FillRect(dc, &rect, dot); DeleteObject(dot);
+            wchar_t label[] = {wchar_t(L'1' + i), 0};
+            TextOutW(dc, x + 3, y - text, label, 1);
+        }
+    }
     for (int i = 0; i < kLines && panel.lines[i][0]; i++) {
         RECT line{square.right + pad, pad + i * (text + 4), w - pad, pad + (i + 1) * (text + 4)};
         DrawTextW(dc, panel.lines[i], -1, &line, DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -117,7 +134,12 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* chain, UINT sync, UINT f
 void Publish(const Panel& panel) {
     AcquireSRWLockExclusive(&g_lock);
     // Member by member: the padding after color holds whatever the stack had.
-    if (g_panel.color != panel.color || memcmp(g_panel.lines, panel.lines, sizeof panel.lines) != 0) {
+    bool changed = g_panel.radar != panel.radar;
+    for (int i = 0; i < 3; ++i) {
+        const auto& a = g_panel.blips[i]; const auto& b = panel.blips[i];
+        changed |= a.x != b.x || a.y != b.y || a.visible != b.visible || a.dead != b.dead;
+    }
+    if (changed || g_panel.color != panel.color || memcmp(g_panel.lines, panel.lines, sizeof panel.lines) != 0) {
         g_panel = panel;
         g_version++;
     }

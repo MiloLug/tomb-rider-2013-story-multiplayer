@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "log.h"
+#include "peers.h"
 
 // Signatures and layouts: Steamworks SDK 1.42, whose export list matches this steam_api.dll.
 namespace steam {
@@ -52,7 +53,7 @@ static_assert(sizeof(FriendGameInfo) == 24 && sizeof(Session) == 20, "Steam stru
 void* g_friends;
 void* g_networking;
 uint32_t g_appId;
-uint64_t g_request;
+coop::RequestQueue g_requests;
 bool g_ready;
 
 // The object steam_api.dll dispatches to. The table is filled by hand because MSVC, which built
@@ -65,7 +66,10 @@ struct Callback {
 static_assert(offsetof(Callback, flags) == 4 && offsetof(Callback, id) == 8, "CCallbackBase layout");
 
 void __thiscall RunCallResult(Callback*, void*, bool, uint64_t) {}
-void __thiscall Run(Callback*, void* param) { g_request = *static_cast<const uint64_t*>(param); }
+void __thiscall Run(Callback*, void* param) {
+    const uint64_t id = *static_cast<const uint64_t*>(param);
+    if (IsFriend(id) && !g_requests.Push(id)) Log("steam: session request queue full");
+}
 int __thiscall Size(Callback*) { return sizeof(uint64_t); }
 
 const void* const g_table[] = {reinterpret_cast<const void*>(&RunCallResult), reinterpret_cast<const void*>(&Run),
@@ -155,6 +159,15 @@ bool Read(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
     return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel);
 }
 
+void SendPose(uint64_t to, const void* data, uint32_t size) {
+    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, kSendUnreliable, kChannel + 1);
+}
+bool ReadPose(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
+    uint32_t waiting = 0;
+    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel + 1)) return false;
+    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 1);
+}
+
 void Accept(uint64_t id) { SteamAPI_ISteamNetworking_AcceptP2PSessionWithUser(g_networking, id); }
 
 bool GetSession(uint64_t id, Session* out) {
@@ -162,9 +175,7 @@ bool GetSession(uint64_t id, Session* out) {
 }
 
 uint64_t TakeRequest() {
-    const uint64_t id = g_request;
-    g_request = 0;
-    return id;
+    return g_requests.Pop();
 }
 
 }  // namespace steam

@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include "game.h"
+#include "models.h"
 
 static int failures;
 
@@ -60,7 +61,35 @@ static void BuildCheck(const char* exe) {
     if (!image) return;
     BYTE* base = reinterpret_cast<BYTE*>(image);
     Check(game::Matches(base), "installed exe not recognised");
+    Check(models::Matches(base), "installed exe model entry points not recognised");
     DWORD old;
+    VirtualProtect(base + 0x3203c0, 1, PAGE_EXECUTE_READWRITE, &old);
+    base[0x3203c0] ^= 1;
+    Check(!models::Matches(base), "changed model birth entry accepted");
+    base[0x3203c0] ^= 1;
+    DWORD restored;
+    VirtualProtect(base + 0x3203c0, 1, old, &restored);
+    Check(models::Matches(base), "restored model birth entry rejected");
+    VirtualProtect(base + 0x313d30, 1, PAGE_EXECUTE_READWRITE, &old);
+    base[0x313d30] ^= 1;
+    Check(!models::Matches(base), "changed trigger removal entry accepted");
+    base[0x313d30] ^= 1;
+    VirtualProtect(base + 0x313d30, 1, old, &restored);
+    VirtualProtect(base + 0x97c524, sizeof(uintptr_t), PAGE_READWRITE, &old);
+    auto* removal = reinterpret_cast<uintptr_t*>(base + 0x97c524);
+    const uintptr_t savedRemoval = *removal;
+    *removal = 0;
+    Check(!models::Matches(base), "changed removal callback table accepted");
+    *removal = savedRemoval;
+    VirtualProtect(base + 0x97c524, sizeof(uintptr_t), old, &restored);
+    Check(models::Matches(base), "restored removal callback table rejected");
+    VirtualProtect(base + 0x33fab2, 1, PAGE_EXECUTE_READWRITE, &old);
+    base[0x33fab2] ^= 1;
+    Check(!game::Matches(base), "changed base-area layout accepted");
+    base[0x33fab2] ^= 1;
+    DWORD unused;
+    VirtualProtect(base + 0x33fab2, 1, old, &unused);
+    Check(game::Matches(base), "restored base-area layout rejected");
     VirtualProtect(base + 0x43AE2F, 1, PAGE_EXECUTE_READWRITE, &old);
     base[0x43AE2F] ^= 1;
     Check(!game::Matches(base), "changed exe accepted");

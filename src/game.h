@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+#include "snapshot.h"
+#include "capture.h"
 
 namespace game {
 
@@ -31,5 +33,6 @@ int Renderer(const uint8_t* base);
 
 // The local player's combat manager and shot counter; false outside gameplay. Only valid after Matches.
 bool ReadShots(const uint8_t* base, uint32_t* owner, uint32_t* count);
+bool ReadSnapshot(const uint8_t* base, coop::Snapshot* out, CaptureInfo* info = nullptr); // only after Matches
 
 }  // namespace game
