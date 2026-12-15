@@ -1,8 +1,8 @@
-# trcoop models and animation prototype (protocol v3)
+# trcoop models, animation and shared kills prototype (protocol v4)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
-This build shares player coordinates, yaw, base-area name, alive/dead/paused state and checkpoint identifiers, and adds remote Lara instances with skeletal pose streaming. **All players must install this DLL: protocol v1/v2 is incompatible.**
+This build shares player coordinates, yaw, base-area name, alive/dead/paused state and checkpoint identifiers, and adds remote Lara instances with skeletal pose streaming. **All players must install this DLL: protocol v1 to v3 builds are incompatible.**
 
 The first-camp capture fix has been tested by two players: coordinates and alive/dead indicators work. Build 20261215-0124 passed local F11 testing and a two-player Steam test: both players confirmed full Lara models, 238-bone animation and disconnect/reconnect. Connected checkpoint reload, longer sessions and larger parties still need validation. Replace the test DLL on both machines while the game is closed, then continue your existing saves; no new game is needed.
 
@@ -15,6 +15,14 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - The puppet uses your locally loaded Lara outfit, with its own render instance and bone buffers. Animation requires a matching object ID, model index and bone count. Remote outfit selection and conversion between rigs are not implemented. Weapons as separate objects, hair simulation, muzzle flashes, projectiles, impacts and interaction targets are not replicated yet.
 - Only complete frames render. Missing parts, old frames, invalid data and incompatible skeletons are discarded. Models use native no-save flags; durable cooperative saves are not implemented.
 
+## Shared kills
+
+- Intended (**unverified** in the game): a kill of a level-placed enemy or animal by any connected player kills the same one on your machine with the game's own death path: you get kill credit and a carcass to loot, and your loot, resources and hunting XP are your own. Kills are remembered for the session and applied when that enemy loads in your area; after a checkpoint reload enemies killed by others die again.
+- Not shared yet: enemies and animals born at runtime (wave spawners, random hunting-zone prey), and kills not caused by a player. The panel shows `Kills: N shared, M replayed here, K not shared` once there is anything to count.
+- Only players you are directly connected to are heard; there is no forwarding. Connect every pair.
+- Developer builds only: F4 replays a kill of the nearest placed NPC within 3000 units on your machine (local; the record also stays in the session set and is sent to peers that connect later).
+- Status: written and unit-checked; the replay of runtime-born NPCs ran in the game, placed NPCs, sharing between players and loot did not. See `notes/progress/shared-kills.md`.
+
 ## Radar and player details
 
 - The white center is you. Yellow numbered dots are connected players in the same base area; red dots mean dead. Numbers match the peer rows. The radar uses world XY axes (Z is up), not camera direction; right is +X and up is +Y. It does not rotate when you turn.
@@ -23,9 +31,9 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - A different area is shown as `other area`. A menu, loading screen, unavailable read or sample older than 500 ms shows `menu/loading or stale state` and removes the dot. Network loss is reported after 3 seconds as before.
 - Your own unavailable state includes a reason such as `main-state` (normally menus), `level-transition`, `area-name` or `player-instance`. If it remains unavailable while standing in a loaded level, send `trcoop.log`; its `capture:` entries include the failed stage and state values.
 - `CP unit:id` reports the checkpoint identifiers observed in memory. It does **not** mean a save was transferred, committed to disk or applied to another player. Different world states can share an area name; the radar does not establish synchronized worlds.
-- Enemy/world synchronization and shared campaign persistence remain unimplemented.
+- World synchronization (beyond shared kills) and shared campaign persistence remain unimplemented.
 
-This is a visual co-op prototype, not playable story co-op yet. Enemies, puzzles, loot and campaign saves remain local to each game. Remote models have no local Player controller or gameplay state machine.
+This is a visual co-op prototype, not playable story co-op yet. Placed enemy kills are shared (above); puzzles, loot and campaign saves remain local to each game. Remote models have no local Player controller or gameplay state machine.
 
 Every player needs the Steam copy, DirectX 11 (the game's default on current hardware) and the same `faultrep.dll`.
 

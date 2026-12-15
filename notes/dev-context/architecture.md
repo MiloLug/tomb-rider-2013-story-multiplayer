@@ -1,6 +1,6 @@
 # Co-op prototype: how it works
 
-Latest extension: [remote models and animation](../progress/remote-models-animation.md). `kProtocol = 3`: control/state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. The older link description below covers the original header. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Remote visual instances are implemented; world authority and shared save application remain unimplemented.
+Latest extension: [shared kills of placed NPCs](../progress/shared-kills.md) (reliable Steam channel 9, `killlog.cpp`, `kills.cpp`). Before it: [remote models and animation](../progress/remote-models-animation.md). `kProtocol = 4`: control/state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. The older link description below covers the original header. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Remote visual instances are implemented; world authority and shared save application remain unimplemented.
 
 Current transport extension: `peers.cpp` owns three independent links per local player. It routes packets by Steam ID, refuses additional peers at capacity and retains invitation rejection history across slot reuse. The UI lists each link and accepts/dismisses the first displayed invitation; F8 without an invitation disconnects all links. `steam.cpp` queues up to 16 distinct friend requests per callback burst. There is no host, common roster or forwarding: a four-player transport test requires six pairwise connections. See [multi-peer progress](../progress/multi-peer.md) for checks and the remaining story-co-op work. The link wire format below remains unchanged.
 
@@ -31,7 +31,7 @@ Puppets use independent DX11 render instances of the source's selected outfit me
 
 - The mod calls the flat C exports of the game's own `steam_api.dll`, resolved with `GetProcAddress`; no SDK files are vendored. Interface versions: `SteamUser019`, `SteamUtils009`, `SteamFriends015`, `SteamNetworking005`. Signatures and struct layouts follow Steamworks SDK 1.42.
 - Incoming session requests (`P2PSessionRequest_t`, callback id 1202) arrive through a callback object built by hand for `SteamAPI_RegisterCallback`: method table at offset 0, `uint8` flags at 4, `int` id at 8, and a table of 3 `__thiscall` slots with `Run(param)` in slot 1. MSVC, which built `steam_api.dll`, orders the two `Run` overloads the reverse of their declaration; a C++ class compiled by Zig would not match.
-- Transport: the old `ISteamNetworking` P2P API on channel 7. The game reads no Steam P2P channel and registers no session-request callback ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)). Call and state packets go unreliable; hang-up goes reliable. Relay stays allowed: Steam picks direct or relay, and `GetP2PSessionState` reports which.
+- Transport: the old `ISteamNetworking` P2P API: channel 7 packets, channel 8 pose chunks (unreliable), channel 9 kill records (reliable). The game reads no Steam P2P channel and registers no session-request callback ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)). Call and state packets go unreliable; hang-up goes reliable. Relay stays allowed: Steam picks direct or relay, and `GetP2PSessionState` reports which.
 - Only Steam friends can ring: session requests and packets from anyone else are dropped.
 - The game's `steam_api.dll` exports no `ISteamNetworkingMessages` functions; reaching that interface through the client is unprobed ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)).
 
@@ -39,10 +39,20 @@ Puppets use independent DX11 render instances of the source's selected outfit me
 
 `link.cpp` holds the packet format and connection states and makes no Windows or Steam calls, so `tests/link_test.cpp` runs it with two in-memory peers.
 
-- Packet, 24 bytes: magic, protocol version, type (call, state, hang up), firing flag, sequence, timestamp, echo of the peer's last timestamp, and how long that echo waited here (so the peer's tick interval does not inflate the ping).
+- Packet, 184 bytes: a 24-byte header (magic, protocol version, type (call, state, hang up), firing flag, sequence, timestamp, echo of the peer's last timestamp, and how long that echo waited here, so the peer's tick interval does not inflate the ping) followed by the 160-byte player snapshot.
 - States: idle, calling, ringing, connected, lost, no answer. One side calls, the other accepts.
 - Timing: a packet every 100 ms and on each change of the firing flag; lost after 3 s without packets, recovering when packets resume; a call gives up after 60 s. A dismissed caller stays muted until 60 s after its calls stop.
 - A packet with a wrong magic, size or sender is dropped. A different protocol version from the chosen friend shows as "friend runs another mod version". Any layout change bumps `kProtocol`; the build id does not take part in the check, so two builds of the same protocol interoperate.
+
+## Kill sharing
+
+`killlog.cpp` (no Windows calls, tested by `tests/killlog_test.cpp`) holds the session set of kills and the wire format; `kills.cpp` is the game side. Details, limits and the experiment list: [shared-kills.md](../progress/shared-kills.md).
+
+- A kill is `{introUniqueID, area hash}`. Ids below `0x40000000` come from level data and are the same on every machine (**analysis**); runtime births are not shared.
+- Detection: a hand-built `PlayerActionListener` registered with the game's dispatcher; its slot 8 runs for every death blamed on a local `Player`. It only queues the victim id; the Steam thread sends it on channel 9 (reliable, `kProtocol` 4, at most 64 records of 8 bytes per message) to every connected link.
+- Replay (**unverified** in the game): the engine update callback in `kills.cpp` finds the instance, fills a `DamageData` that blames the local Lara and calls `SetDamageData` then `AdjustHealth(-hp)`. The game's own death path then grants the local kill credit and leaves a carcass to loot. Loot, region budgets and hunting XP stay per machine.
+- The set is bounded (1024), resent whole to a link that connects, kept for the whole game session (a restarted game starts with an empty set and receives it from a peer that is still running). A reload of a level or checkpoint reopens remote records so enemies that came back are killed again.
+- Only the replay of runtime-born NPCs has run in the game; placed NPCs, sending and loot are **unverified** (progress note).
 
 ## Shot detection
 

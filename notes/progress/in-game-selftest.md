@@ -8,6 +8,7 @@
 - Runner: builds Autotest, ends a running `TombRaider.exe`, installs the DLL, starts the game through `steam://rungameid/203160`, presses Enter on the launcher with `SendInput` (scancode, only while the game window is foreground).
 - DLL: at the main menu it calls the menu's select handler (`UiMenuStateMainMenu::OnUiSelect`, vtable slot 1) with Continue, then the save list's handler (`UiMenuStateSelectSaveSlot::OnUiSelect`) with the entry of the least complete save (`SAVE_GetProgressDataForSlot(slot).m_percentComplete`; list index = slot - 1 + last-camp entries). Layouts and RVAs fit Steam build 9573671; an unexpected vtable or handler gives `RESULT SKIP`.
 - Steps (pure logic in `src/selftest_steps.h`, covered by `tests/selftest_test.cpp`): preview on (visible 1, animated 1 and the draw counter in `ApplyBones` advancing), hold 4 s with the draw counter advancing, models off, models on, preview off, spawned == removed.
+- After the model steps it runs the shared-kills steps (listener registered, replay of a kill on a loaded NPC, kill credit, no echo, burst); results and what they leave open: [shared-kills.md](shared-kills.md). `run.ps1 -Slot N` continues from save slot N instead of the least complete one.
 - A pass shows the lifecycle runs without a crash, the puppet is drawn and every created actor is removed. It does not show the model looks right.
 
 ## Findings (spike, this machine)

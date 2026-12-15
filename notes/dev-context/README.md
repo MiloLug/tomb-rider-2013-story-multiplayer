@@ -10,7 +10,7 @@ What a developer or agent needs to continue this project on a fresh Windows mach
 
 Player install and keys: [src/README.md](../../src/README.md).
 
-Current prototype: [remote models and skeletal animation, protocol v3](../progress/remote-models-animation.md). Build tests include model pose policy and animation codec/reassembly/capture. The read-only probe checks both state and skeleton matrices. Build 20261215-0124 passed local F11 and two-player model/animation/reconnect tests; connected checkpoint reload and larger parties remain to be tested.
+Current prototype: [shared kills of placed NPCs, protocol v4](../progress/shared-kills.md) on top of [remote models and skeletal animation, protocol v3](../progress/remote-models-animation.md). Build tests include model pose policy and animation codec/reassembly/capture. The read-only probe checks both state and skeleton matrices. Build 20261215-0124 passed local F11 and two-player model/animation/reconnect tests; connected checkpoint reload and larger parties remain to be tested.
 
 ## What travels with the repo
 
@@ -104,10 +104,10 @@ Remove: delete `faultrep.dll` and `trcoop.log` from the game folder.
 ### Automatic run
 
 ```powershell
-pwsh tests/ingame/run.ps1
+pwsh tests/ingame/run.ps1 [-Slot N]
 ```
 
-Builds the Autotest DLL, ends a running `TombRaider.exe` (unsaved progress is lost), deletes the old log and result, installs the DLL (it stays installed: switch back to a Release or Dev DLL for normal play), starts the game through `steam://rungameid/203160`, presses Enter on the launcher window and waits for `trcoop-selftest.txt` (default timeout 240 s; run it in the background and poll). From the main menu the DLL does the rest: it calls the menu's own select handler for Continue, then for the least complete save in the save list (lowest `percentComplete`), which also sets that save as the profile's current slot. Keys are sent only while the game window is foreground, otherwise the run aborts. It copies the log (Steam ids redacted), the result and new crash dumps to `local-tmp\runs\<time>\`, ends the game it started. It copies the Steam save files to `local-tmp\backups\runs\<time>\` first and does not restore them. The Autotest DLL stays in the game folder and would run the test (and press Continue) on every game start: copy the Dev or Release DLL back for normal play.
+Builds the Autotest DLL, ends a running `TombRaider.exe` (unsaved progress is lost), deletes the old log and result, installs the DLL (it stays installed: switch back to a Release or Dev DLL for normal play), starts the game through `steam://rungameid/203160`, presses Enter on the launcher window and waits for `trcoop-selftest.txt` (default timeout 240 s; run it in the background and poll). From the main menu the DLL does the rest: it calls the menu's own select handler for Continue, then for the least complete save in the save list (lowest `percentComplete`), or for `-Slot N` (the DLL reads `trcoop-selftest-slot.txt` next to itself), which also sets that save as the profile's current slot. After the model steps it replays kills on NPCs found in the instance pool (shared-kills steps: [shared-kills.md](../progress/shared-kills.md)); `RESULT SKIP no NPC loaded` when the level has none. Keys are sent only while the game window is foreground, otherwise the run aborts. It copies the log (Steam ids redacted), the result and new crash dumps to `local-tmp\runs\<time>\`, ends the game it started. It copies the Steam save files to `local-tmp\backups\runs\<time>\` first and does not restore them. The Autotest DLL stays in the game folder and would run the test (and press Continue) on every game start: copy the Dev or Release DLL back for normal play.
 
 | Exit | Meaning |
 |---|---|
@@ -115,7 +115,7 @@ Builds the Autotest DLL, ends a running `TombRaider.exe` (unsaved progress is lo
 | 1 | `RESULT FAIL`, or the game vanished after a step was logged |
 | 2 | timeout, `RESULT SKIP` (for example slot 0 occupied, no save), foreground lost, game vanished before the test started, stale result from another build |
 
-A pass shows the local preview lifecycle ran without a crash, the puppet was drawn and every created actor was removed; it does not show the model looks right. An agent can read the log and the result file; it cannot see the screen unless it captures the game window. To list the DLLs the running game loaded:
+A pass shows the local preview lifecycle ran without a crash, the puppet was drawn and every created actor was removed, and the kill replay path works on the NPCs that were loaded; it does not show the model looks right. An agent can read the log and the result file; it cannot see the screen unless it captures the game window. To list the DLLs the running game loaded:
 
 ```powershell
 (Get-Process TombRaider).Modules | Select-Object ModuleName, FileName

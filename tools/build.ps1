@@ -29,13 +29,14 @@ $mod = Get-ChildItem "$root\src\*.cpp" | Where-Object { $Mode -eq 'Autotest' -or
 Invoke-Zig "$Mode\faultrep.dll" (@('-shared') + $mod + @("$root\src\faultrep.def", '-lgdi32', '-luser32'))
 Invoke-Zig 'link_test.exe' @("$root\tests\link_test.cpp", "$root\src\link.cpp")
 Invoke-Zig 'peers_test.exe' @("$root\tests\peers_test.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
+Invoke-Zig 'killlog_test.exe' @("$root\tests\killlog_test.cpp", "$root\src\killlog.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
 Invoke-Zig 'capture_test.exe' @("$root\tests\capture_test.cpp", "$root\src\capture.cpp")
 Invoke-Zig 'model_state_test.exe' @("$root\tests\model_state_test.cpp")
 Invoke-Zig 'selftest_test.exe' @("$root\tests\selftest_test.cpp")
 Invoke-Zig 'animation_test.exe' @("$root\tests\animation_test.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
 Invoke-Zig 'capture_probe.exe' @("$root\tests\capture_probe.cpp", "$root\src\capture.cpp", "$root\src\game.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
 Invoke-Zig 'overlay_test.exe' @("$root\tests\overlay_test.cpp", "$root\src\overlay.cpp", "$root\src\log.cpp", '-ld3d11', '-lgdi32', '-luser32')
-Invoke-Zig 'dll_test.exe' @("$root\tests\dll_test.cpp", "$root\src\game.cpp", "$root\src\capture.cpp", "$root\src\models.cpp", "$root\src\log.cpp", "$root\src\link.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
+Invoke-Zig 'dll_test.exe' @("$root\tests\dll_test.cpp", "$root\src\game.cpp", "$root\src\capture.cpp", "$root\src\models.cpp", "$root\src\log.cpp", "$root\src\link.cpp", "$root\src\peers.cpp", "$root\src\kills.cpp", "$root\src\killlog.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
 Invoke-Zig "$Mode\load_test.exe" @("$root\tests\load_test.cpp", '-lfaultrep')
 
 if ($Test) {
@@ -43,6 +44,8 @@ if ($Test) {
     if ($LASTEXITCODE) { throw 'link_test failed' }
     & "$out\peers_test.exe"
     if ($LASTEXITCODE) { throw 'peers_test failed' }
+    & "$out\killlog_test.exe"
+    if ($LASTEXITCODE) { throw 'killlog_test failed' }
     & "$out\capture_test.exe"
     if ($LASTEXITCODE) { throw 'capture_test failed' }
     & "$out\model_state_test.exe"

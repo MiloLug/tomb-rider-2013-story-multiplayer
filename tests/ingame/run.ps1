@@ -1,10 +1,11 @@
 # In-game self-test: builds the Autotest DLL, starts the game through Steam, waits for trcoop-selftest.txt.
-# A running TombRaider.exe is ended first (unsaved progress is lost).
+# A running TombRaider.exe is ended first (unsaved progress is lost). Afterwards the previous non-Autotest DLL (else the Release build) is put back.
 # Exit: 0 pass; 1 fail, or the game vanished after a step was logged; 2 timeout, skip, foreground lost,
 # or the game vanished before the test started.
 param(
     [string]$GameDir = 'D:\Games\Steam\steamapps\common\Tomb Raider',
     [int]$TimeoutSec = 240,
+    [int]$Slot = 0,   # save slot to continue from; 0 picks the least complete save
     [switch]$NoBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,7 @@ $logFile = Join-Path $GameDir 'trcoop.log'
 $resultFile = Join-Path $GameDir 'trcoop-selftest.txt'
 $code = 2
 $game = $null
+$autotestInstalled = $false
 
 function Say($text) { Write-Host ("{0:HH:mm:ss} {1}" -f (Get-Date), $text) }
 
@@ -58,7 +60,15 @@ try {
     New-Item -ItemType Directory -Force $runDir | Out-Null
     Remove-Item $logFile, $resultFile -ErrorAction SilentlyContinue
     if ((Test-Path $logFile) -or (Test-Path $resultFile)) { throw 'could not delete the old log or result' }
+    $installed = Join-Path $GameDir 'faultrep.dll'
+    $previousDll = Join-Path $runDir 'previous-faultrep.dll'
+    if ((Test-Path $installed) -and (Get-Content $installed -Raw -Encoding Latin1) -notmatch 'selftest: menu: ') {
+        Copy-Item $installed $previousDll
+    }
     Copy-Item $dllOut (Join-Path $GameDir 'faultrep.dll') -Force
+    $autotestInstalled = $true
+    $slotFile = Join-Path $GameDir 'trcoop-selftest-slot.txt'
+    if ($Slot) { Set-Content $slotFile "$Slot" -NoNewline } else { Remove-Item $slotFile -ErrorAction SilentlyContinue }
 
     # The DLL continues from the least complete save, which sets the profile's current slot: keep a copy.
     $saveDir = Get-SaveDir
@@ -127,6 +137,14 @@ finally {
     if ($game -and -not $game.HasExited) {
         Stop-Process -Id $game.Id -ErrorAction SilentlyContinue
         $game.WaitForExit(15000) | Out-Null
+    }
+    # The Autotest DLL replays kills and presses Continue on every game start: never leave it installed.
+    if ($autotestInstalled) {
+        Remove-Item (Join-Path $GameDir 'trcoop-selftest-slot.txt') -ErrorAction SilentlyContinue
+        $release = Join-Path $root 'local-tmp\out\Release\faultrep.dll'
+        $restore = if ($previousDll -and (Test-Path $previousDll)) { $previousDll } elseif (Test-Path $release) { $release }
+        if ($restore -and $game -and -not $game.HasExited) { Say 'game still running; the Autotest DLL stays installed' }
+        elseif ($restore) { try { Copy-Item $restore (Join-Path $GameDir 'faultrep.dll') -Force; Say "restored $restore" } catch { Say "restore failed: $($_.Exception.Message)" } }
     }
     Say "exit $code, artifacts in $runDir"
 }

@@ -168,6 +168,15 @@ bool ReadPose(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
     return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 1);
 }
 
+void SendKill(uint64_t to, const void* data, uint32_t size) {
+    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, kSendReliable, kChannel + 2);
+}
+bool ReadKill(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
+    uint32_t waiting = 0;
+    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel + 2)) return false;
+    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 2);
+}
+
 void Accept(uint64_t id) { SteamAPI_ISteamNetworking_AcceptP2PSessionWithUser(g_networking, id); }
 
 bool GetSession(uint64_t id, Session* out) {

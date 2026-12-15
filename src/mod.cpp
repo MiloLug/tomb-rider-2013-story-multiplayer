@@ -5,6 +5,8 @@
 #include <windows.h>
 
 #include "game.h"
+#include "killlog.h"
+#include "kills.h"
 #include "link.h"
 #include "peers.h"
 #include "log.h"
@@ -26,7 +28,12 @@ void SendPacket(void*, uint64_t to, const coop::Packet& packet) {
     steam::Send(to, &packet, sizeof packet, packet.type == coop::Msg::hangup);
 }
 
+void SendKillMessage(void*, uint64_t to, const void* data, size_t size) {
+    steam::SendKill(to, data, uint32_t(size));
+}
+
 coop::Peers g_peers(SendPacket, nullptr);
+coop::KillNet g_kills(SendKillMessage, nullptr);
 bool g_full;
 bool g_details = true;
 bool g_models = true, g_preview = false;
@@ -46,11 +53,28 @@ bool Pressed(int key, bool* down) {
     return pressed;
 }
 
+#ifdef TRCOOP_DEV
+// Replays a kill of the nearest NPC through the remote-kill path (the record also stays in the set).
+void KillNearest() {
+    static uint32_t tried[8];  // ids already replayed: a body may keep the NPC flag
+    static unsigned triedCount;
+    uint32_t id = 0, flags = 0;
+    if (!(g_local.flags & coop::Playing) || !kills::NearestNpc(&id, &flags, 3000.f, false, tried, triedCount < 8 ? triedCount : 8)) {
+        Log("keys: kill nearest: no NPC in range");
+        return;
+    }
+    Log("keys: kill nearest: id %u flags 0x%04x area %s", id, flags, g_local.area);
+    tried[triedCount++ % 8] = id;
+    ReplayKill(id);
+}
+#endif
+
 void Keys(uint32_t now) {
     static bool f6, f7, f8, f9;
     if (Pressed(VK_F9, &f9)) g_details = !g_details;
 #ifdef TRCOOP_DEV
-    static bool f10, f11;
+    static bool f4, f10, f11;
+    if (Pressed(VK_F4, &f4)) KillNearest();
     if (Pressed(VK_F10, &f10)) SetModels(!g_models);
     if (Pressed(VK_F11, &f11)) SetPreview(!g_preview);
 #endif
@@ -100,6 +124,22 @@ void Receive(uint32_t now) {
     unsigned char pose[sizeof(animation::Chunk)];
     for (int i = 0; i < 64 && steam::ReadPose(&from, pose, sizeof pose, &size); ++i)
         if (steam::IsFriend(from)) models::ReceivePose(g_peers, from, pose, size, now);
+    unsigned char kill[sizeof(coop::KillMessage)];
+    for (int i = 0; i < 16 && steam::ReadKill(&from, kill, sizeof kill, &size); ++i)
+        if (steam::IsFriend(from)) {
+            const size_t added = g_kills.Receive(g_peers, from, kill, size);
+            if (added) Log("kills: %u new from %llu", unsigned(added), static_cast<unsigned long long>(from));
+        }
+}
+
+void ShareKills() {
+    uint32_t ids[16];
+    for (size_t n = kills::Drain(ids, 16), i = 0; i < n; ++i) {
+        if (!(g_local.flags & coop::Playing)) { Log("kills: dropped local kill %u, no level state", ids[i]); continue; }
+        Log("kills: local kill id %u area %s", ids[i], g_local.area);
+        g_kills.Local(g_peers, {ids[i], coop::AreaHash(g_local.area)});
+    }
+    g_kills.Tick(g_peers);
 }
 
 void SendPose(uint32_t now) {
@@ -201,6 +241,9 @@ void Status(Text& text, bool ready, uint32_t now) {
                 text.Add(L"CP %d:%d | %hs", g_local.checkpointUnit, g_local.checkpoint, models::Status());
             else text.Add(L"Checkpoint unavailable | %hs", models::Status());
         } else text.Add(L"You: unavailable (%hs)", g_capture.reason);
+        if (g_kills.log().size() || kills::RuntimeBorn())
+            text.Add(L"Kills: %u shared, %u replayed here, %u not shared", unsigned(g_kills.log().size()), kills::Applied(),
+                     kills::RuntimeBorn());
     }
     if (g_full) text.Add(L"All 3 peer slots occupied; F8 disconnect");
     const auto* ringing = g_peers.Ringing();
@@ -240,7 +283,7 @@ void Status(Text& text, bool ready, uint32_t now) {
 void FriendList(Text& text) {
     if (g_selected < 0) {
 #ifdef TRCOOP_DEV
-        text.Add(L"F6 friends F8 hang up F9 details F10 models F11 preview");
+        text.Add(L"F4 kill F6 friends F8 hang up F9 details F10 models F11 preview");
 #else
         text.Add(L"F6 friends F8 hang up F9 details");
 #endif
@@ -310,6 +353,11 @@ void SetPreview(bool on) {
     if (on) g_models = true;
     Log("keys: local model preview %s", on ? "on" : "off");
 }
+
+bool ReplayKill(uint32_t id) {
+    if (!(g_local.flags & coop::Playing)) return false;
+    return g_kills.log().Add({id, coop::AreaHash(g_local.area)}, false);
+}
 #endif
 
 void Tick() {
@@ -327,6 +375,8 @@ void Tick() {
     selftest::Tick(now, (g_local.flags & coop::Playing) && !strcmp(g_capture.reason, "ok"), g_peers.at(0).peer() != 0);
 #endif
     if (ready) g_peers.Tick(now, shooting, g_local);
+    if (ready) ShareKills();
+    kills::Publish(g_kills.log(), g_local);
     models::Publish(g_peers, now, g_models, g_preview);
     if (ready) SendPose(now);
     LogChanges(ready);

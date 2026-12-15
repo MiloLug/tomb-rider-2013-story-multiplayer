@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include "game.h"
+#include "kills.h"
 #include "models.h"
 
 static int failures;
@@ -55,6 +56,17 @@ static void Forwarders(const char* path) {
     Check(FAILED(expected) && get(mod)(unknown, unknown, &mine) == expected, "forwarded call");
 }
 
+// Flips one byte the kill feature depends on and expects kills::Matches to notice.
+static void KillsRejects(BYTE* base, uint32_t rva, const char* what) {
+    DWORD old, restored;
+    VirtualProtect(base + rva, 1, PAGE_EXECUTE_READWRITE, &old);
+    base[rva] ^= 1;
+    Check(!kills::Matches(base), what);
+    base[rva] ^= 1;
+    VirtualProtect(base + rva, 1, old, &restored);
+    Check(kills::Matches(base), "restored kill entry rejected");
+}
+
 static void BuildCheck(const char* exe) {
     HMODULE image = LoadLibraryExA(exe, nullptr, DONT_RESOLVE_DLL_REFERENCES);
     Check(image != nullptr, "cannot map the game exe");
@@ -62,6 +74,13 @@ static void BuildCheck(const char* exe) {
     BYTE* base = reinterpret_cast<BYTE*>(image);
     Check(game::Matches(base), "installed exe not recognised");
     Check(models::Matches(base), "installed exe model entry points not recognised");
+    Check(kills::Matches(base), "installed exe kill entry points not recognised");
+    const uint32_t killRvas[] = {0x2f3240, 0xdd8d0, 0x33f340, 0x1d7270, 0x1c17c0, 0x13ff90,
+#ifdef TRCOOP_DEV
+                                 0x1d88f0,
+#endif
+                                 0x97c550, 0x97c554, 0x97c558, 0x97c55c};
+    for (uint32_t rva : killRvas) KillsRejects(base, rva, "changed kill entry accepted");
     DWORD old;
     VirtualProtect(base + 0x3203c0, 1, PAGE_EXECUTE_READWRITE, &old);
     base[0x3203c0] ^= 1;
