@@ -14,5 +14,8 @@ int Animated();
 uint32_t Drawn();
 uint32_t Spawned();
 uint32_t Removed();
+#ifdef TRCOOP_AUTOTEST
+uint32_t BoneFaults();  // deformed bones drawn on friend models since load
+#endif
 const char* Status();
 } // namespace models

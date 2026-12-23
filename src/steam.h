@@ -28,8 +28,13 @@ void Send(uint64_t to, const void* data, uint32_t size, bool reliable);
 bool Read(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size);
 void SendPose(uint64_t to, const void* data, uint32_t size);
 bool ReadPose(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size);
-void SendKill(uint64_t to, const void* data, uint32_t size);  // reliable
-bool ReadKill(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size);
+// Channel 9, reliable and in order: one event of the shared world per message.
+void SendEvent(uint64_t to, const void* data, uint32_t size);
+bool ReadEvent(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size);
+// Channel 10, unreliable: NPC lists.
+void SendNpcs(uint64_t to, const void* data, uint32_t size);
+bool ReadNpcs(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size);
+uint64_t Self();  // 0 until Init succeeded
 void Accept(uint64_t id);
 bool GetSession(uint64_t id, Session* out);
 uint64_t TakeRequest();  // pop next queued friend request; 0 when empty

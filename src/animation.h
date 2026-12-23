@@ -28,6 +28,18 @@ static_assert(sizeof(Chunk) <= 1200, "Steam unreliable packet limit");
 bool Pack(const float* matrix, const float* origin, Bone& out);
 void Unpack(const Bone& bone, const float* origin, float* matrix);
 bool Valid(const Frame& frame);
+// Eases a skeleton from pose to pose by turning its bones: averaging the matrices would shorten every bone that turns.
+class Smoother {
+public:
+    // Poses: 16 floats per bone. parents: a bone's parent comes before it; others follow no bone. amount 1 takes the pose.
+    void Step(const float* pose, const int* parents, int count, float amount, float* out);
+private:
+    float turn_[kMaxBones][4]{}, place_[kMaxBones][3]{};
+};
+struct Fault { int bone = -1; float stretch = 0, off = 0; };  // the worst one: share of the length, units
+// Bones that are not finite, more than 5% longer or shorter along an axis than in the pose they are blended towards, or
+// more than 5 units off its distance to their parent. Both poses: 16 floats per bone; parents may be null.
+int BoneFaults(const float* blended, const float* pose, const int* parents, int count, Fault* worst = nullptr);
 bool MakeChunk(const Frame& frame, uint32_t sequence, int part, Chunk& out);
 inline int Parts(int bones) { return (bones + kBonesPerChunk - 1) / kBonesPerChunk; }
 inline bool SameActor(const coop::Snapshot& a, const coop::Snapshot& b) {

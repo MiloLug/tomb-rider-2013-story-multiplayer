@@ -13,6 +13,9 @@ using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 
 PresentFn g_present;
 volatile LONG g_frames;
+#ifdef TRCOOP_AUTOTEST
+void (*g_afterDraw)(IDXGISwapChain*);
+#endif
 
 SRWLOCK g_lock = SRWLOCK_INIT;
 Panel g_panel;
@@ -125,6 +128,9 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* chain, UINT sync, UINT f
     if (!(flags & DXGI_PRESENT_TEST)) {
         if (InterlockedIncrement(&g_frames) == 1) Log("present: first frame, thread %lu", GetCurrentThreadId());
         Draw(chain);
+#ifdef TRCOOP_AUTOTEST
+        if (g_afterDraw) g_afterDraw(chain);
+#endif
     }
     return g_present(chain, sync, flags);
 }
@@ -147,6 +153,9 @@ void Publish(const Panel& panel) {
 }
 
 unsigned long Frames() { return g_frames; }
+#ifdef TRCOOP_AUTOTEST
+void AfterDraw(void (*visit)(IDXGISwapChain*)) { g_afterDraw = visit; }
+#endif
 
 void Draw(IDXGISwapChain* chain) {
     ID3D11Device* device = nullptr;

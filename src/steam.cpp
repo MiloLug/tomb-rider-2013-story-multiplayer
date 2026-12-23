@@ -53,6 +53,7 @@ static_assert(sizeof(FriendGameInfo) == 24 && sizeof(Session) == 20, "Steam stru
 void* g_friends;
 void* g_networking;
 uint32_t g_appId;
+uint64_t g_self;
 coop::RequestQueue g_requests;
 bool g_ready;
 
@@ -112,9 +113,10 @@ bool Init() {
 
     g_appId = SteamAPI_ISteamUtils_GetAppID(utils);
     SteamAPI_RegisterCallback(&g_onRequest, kSessionRequestId);
+    g_self = SteamAPI_ISteamUser_GetSteamID(self);
     g_ready = true;
     Log("steam: ready, app %u, self %llu, %d friends", g_appId,
-        static_cast<unsigned long long>(SteamAPI_ISteamUser_GetSteamID(self)),
+        static_cast<unsigned long long>(g_self),
         SteamAPI_ISteamFriends_GetFriendCount(g_friends, kFriendFlagImmediate));
     return true;
 }
@@ -168,14 +170,25 @@ bool ReadPose(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
     return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 1);
 }
 
-void SendKill(uint64_t to, const void* data, uint32_t size) {
+void SendEvent(uint64_t to, const void* data, uint32_t size) {
     SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, kSendReliable, kChannel + 2);
 }
-bool ReadKill(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
+bool ReadEvent(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
     uint32_t waiting = 0;
     if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel + 2)) return false;
     return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 2);
 }
+
+void SendNpcs(uint64_t to, const void* data, uint32_t size) {
+    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, kSendUnreliable, kChannel + 3);
+}
+bool ReadNpcs(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
+    uint32_t waiting = 0;
+    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel + 3)) return false;
+    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 3);
+}
+
+uint64_t Self() { return g_self; }
 
 void Accept(uint64_t id) { SteamAPI_ISteamNetworking_AcceptP2PSessionWithUser(g_networking, id); }
 

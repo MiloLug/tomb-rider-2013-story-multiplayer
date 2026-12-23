@@ -5,8 +5,10 @@
 #include <windows.h>
 
 #include "game.h"
-#include "kills.h"
+#include "items.h"
 #include "models.h"
+#include "npcs.h"
+#include "scenes.h"
 
 static int failures;
 
@@ -56,15 +58,18 @@ static void Forwarders(const char* path) {
     Check(FAILED(expected) && get(mod)(unknown, unknown, &mine) == expected, "forwarded call");
 }
 
-// Flips one byte the kill feature depends on and expects kills::Matches to notice.
-static void KillsRejects(BYTE* base, uint32_t rva, const char* what) {
+// Flips one byte a feature depends on and expects its build check to notice.
+static void Rejects(bool (*matches)(const uint8_t*), BYTE* base, uint32_t rva) {
     DWORD old, restored;
     VirtualProtect(base + rva, 1, PAGE_EXECUTE_READWRITE, &old);
     base[rva] ^= 1;
-    Check(!kills::Matches(base), what);
+    const bool accepted = matches(base);
     base[rva] ^= 1;
     VirtualProtect(base + rva, 1, old, &restored);
-    Check(kills::Matches(base), "restored kill entry rejected");
+    if (accepted || !matches(base)) {
+        printf("entry %08x: change accepted or original rejected\n", rva);
+        failures++;
+    }
 }
 
 static void BuildCheck(const char* exe) {
@@ -74,13 +79,20 @@ static void BuildCheck(const char* exe) {
     BYTE* base = reinterpret_cast<BYTE*>(image);
     Check(game::Matches(base), "installed exe not recognised");
     Check(models::Matches(base), "installed exe model entry points not recognised");
-    Check(kills::Matches(base), "installed exe kill entry points not recognised");
-    const uint32_t killRvas[] = {0x2f3240, 0xdd8d0, 0x33f340, 0x1d7270, 0x1c17c0, 0x13ff90,
-#ifdef TRCOOP_DEV
-                                 0x1d88f0,
-#endif
-                                 0x97c550, 0x97c554, 0x97c558, 0x97c55c};
-    for (uint32_t rva : killRvas) KillsRejects(base, rva, "changed kill entry accepted");
+    Check(npcs::Matches(base), "installed exe NPC entry points not recognised");
+    const uint32_t npcEntries[] = {0x2f3240, 0xdd8d0, 0x1d8770, 0x3ae370, 0x5393b0, 0x1d7270, 0x1c17c0, 0x1d7420, 0x2f96c0, 0x1c8f80,
+                                   0x1cfae0, 0x48ddc0, 0x2f5760, 0x2f50c0, 0x2f10d0, 0x1137d0, 0x13ff90};
+    for (uint32_t rva : npcEntries) Rejects(npcs::Matches, base, rva);
+    Check(scenes::Matches(base), "installed exe scene entry points not recognised");
+    const uint32_t sceneEntries[] = {0x6df160, 0x6f2c30, 0x2c4720, 0x195a90, 0x2f0b20, 0x190180, 0x196280, 0x342650, 0x342700,
+                                     0x342950, 0x32a0a0, 0x32aa10, 0x535350, 0x58e9c0, 0x4ba410, 0x4b5530, 0x4b8870,
+                                     0x9a1c98, 0x989094, 0x988344, 0x988fd8, 0x115be0, 0x117550, 0x2f7880, 0x2f97d0, 0x2f50c0,
+                                     0x322790, 0x322ba0, 0x323060, 0x322e90, 0x316ad0, 0x33fd30, 0x2f0d50, 0x2f3450,
+                                     0x2962b0, 0x1d55e0, 0x9646a8};
+    for (uint32_t rva : sceneEntries) Rejects(scenes::Matches, base, rva);
+    Check(items::Matches(base), "installed exe item entry points not recognised");
+    const uint32_t itemEntries[] = {0x43fcf0, 0x4474a0, 0x44d600, 0x56df00, 0x574730, 0x56fba0, 0x4aeb30, 0x987afc};
+    for (uint32_t rva : itemEntries) Rejects(items::Matches, base, rva);
     DWORD old;
     VirtualProtect(base + 0x3203c0, 1, PAGE_EXECUTE_READWRITE, &old);
     base[0x3203c0] ^= 1;

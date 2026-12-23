@@ -1,8 +1,8 @@
-# trcoop models, animation and shared kills prototype (protocol v4)
+# trcoop story co-op prototype (protocol v5)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
-This build shares player coordinates, yaw, base-area name, alive/dead/paused state and checkpoint identifiers, and adds remote Lara instances with skeletal pose streaming. **All players must install this DLL: protocol v1 to v3 builds are incompatible.**
+This build shares player coordinates, yaw, base-area name, alive/dead/paused state and checkpoint identifiers, shows remote Lara instances with skeletal poses, and shares enemies, scenes and story items. **All players must install the same DLL: builds with protocol v1 to v4 do not connect to it.** Enemies, scenes and items were tested on one computer with a simulated friend; no two-player test of them has run.
 
 The first-camp capture fix has been tested by two players: coordinates and alive/dead indicators work. Build 20261215-0124 passed local F11 testing and a two-player Steam test: both players confirmed full Lara models, 238-bone animation and disconnect/reconnect. Connected checkpoint reload, longer sessions and larger parties still need validation. Replace the test DLL on both machines while the game is closed, then continue your existing saves; no new game is needed.
 
@@ -15,13 +15,25 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - The puppet uses your locally loaded Lara outfit, with its own render instance and bone buffers. Animation requires a matching object ID, model index and bone count. Remote outfit selection and conversion between rigs are not implemented. Weapons as separate objects, hair simulation, muzzle flashes, projectiles, impacts and interaction targets are not replicated yet.
 - Only complete frames render. Missing parts, old frames, invalid data and incompatible skeletons are discarded. Models use native no-save flags; durable cooperative saves are not implemented.
 
-## Shared kills
+## Shared enemies
 
-- Intended (**unverified** in the game): a kill of a level-placed enemy or animal by any connected player kills the same one on your machine with the game's own death path: you get kill credit and a carcass to loot, and your loot, resources and hunting XP are your own. Kills are remembered for the session and applied when that enemy loads in your area; after a checkpoint reload enemies killed by others die again.
-- Not shared yet: enemies and animals born at runtime (wave spawners, random hunting-zone prey), and kills not caused by a player. The panel shows `Kills: N shared, M replayed here, K not shared` once there is anything to count.
-- Only players you are directly connected to are heard; there is no forwarding. Connect every pair.
-- Developer builds only: F4 replays a kill of the nearest placed NPC within 3000 units on your machine (local; the record also stays in the session set and is sent to peers that connect later).
-- Status: written and unit-checked; the replay of runtime-born NPCs ran in the game, placed NPCs, sharing between players and loot did not. See `notes/progress/shared-kills.md`.
+- In each area one connected game decides which enemies and animals exist, where they are and how much health they have. The others pair their own enemies with that list, move them to the same places, and create the missing ones. Panel: `Enemies: ...`.
+- Damage and deaths count for everyone. Each player gets their own experience and can loot every body once in their own game.
+- Each game's enemies attack that game's Lara. Between corrections an enemy can be up to about 1 m away from its place in the other game.
+- After a checkpoint reload, enemies that are dead for a connected friend in the same area die again. When you play alone they come back as usual.
+
+## Shared scenes
+
+- A cutscene starts when all connected, living players of the area are close together (half a metre). Until then the panel shows `<name> is too far: N m`, you keep full control, and Lara cannot walk past the spot where the scene waits. There is no key and no time limit. Hanging up (`F8`) ends the wait.
+- The first player who reached the scene plays it. The others see the same scene with their own Lara in the role, and their buttons do nothing until it ends (`Watching <name>`).
+- If the acting player dies in the scene, the watching players die too, and everyone restarts from their checkpoint.
+- A scene starts at once when no friend can come, while a level loads, right after another scene, and when a friend has already played it.
+- Struggles with animals in open space stay with the attacked player.
+
+## Shared story items
+
+- Weapons, climbing axe, rope and fire tools, and abilities given by the story go to every connected player, for as long as the friend who has them is connected.
+- Everything else stays separate: ammunition, salvage, relics, documents, weapon parts, experience and skills. Each player can take each of them once in their own game.
 
 ## Radar and player details
 
@@ -31,9 +43,9 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - A different area is shown as `other area`. A menu, loading screen, unavailable read or sample older than 500 ms shows `menu/loading or stale state` and removes the dot. Network loss is reported after 3 seconds as before.
 - Your own unavailable state includes a reason such as `main-state` (normally menus), `level-transition`, `area-name` or `player-instance`. If it remains unavailable while standing in a loaded level, send `trcoop.log`; its `capture:` entries include the failed stage and state values.
 - `CP unit:id` reports the checkpoint identifiers observed in memory. It does **not** mean a save was transferred, committed to disk or applied to another player. Different world states can share an area name; the radar does not establish synchronized worlds.
-- World synchronization (beyond shared kills) and shared campaign persistence remain unimplemented.
+- Puzzles, doors and other world objects are not synchronized, and there is no shared campaign save.
 
-This is a visual co-op prototype, not playable story co-op yet. Placed enemy kills are shared (above); puzzles, loot and campaign saves remain local to each game. Remote models have no local Player controller or gameplay state machine.
+This is a prototype. Puzzles, ordinary loot and campaign saves remain local to each game, so all players should start from the same story point.
 
 Every player needs the Steam copy, DirectX 11 (the game's default on current hardware) and the same `faultrep.dll`.
 

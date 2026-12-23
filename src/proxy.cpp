@@ -5,9 +5,12 @@
 #include <wchar.h>
 #include <windows.h>
 
+#include "items.h"
 #include "log.h"
 #include "mod.h"
+#include "scenes.h"
 #ifdef TRCOOP_AUTOTEST
+#include "background.h"
 #include "selftest.h"
 #endif
 
@@ -97,8 +100,11 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(module);
         LoadReal();
         LogOpen(module);
+        scenes::Install();
+        items::Install();
 #ifdef TRCOOP_AUTOTEST
         selftest::Open(module);
+        background::Install();
 #endif
         const bool hooked = HookImport("steam_api.dll", "SteamAPI_RunCallbacks",
                                        reinterpret_cast<void*>(&TickedRunCallbacks),

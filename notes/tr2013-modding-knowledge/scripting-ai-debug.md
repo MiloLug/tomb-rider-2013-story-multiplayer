@@ -100,90 +100,13 @@ The script native `NtMultiPlayerData` exposes `GetPlayer(int)`, `GetNumPlayers`,
 
 Scenarios (`NsScenario`) are a thin script wrapper over `cdc::Scenario` (`+0x8` active, `+0x9` load, `+0xA` completed, `+0xB` failed). `Activate` `0x18CAC0`, `Complete` `0x18DCF0`, `Deactivate` `0x18E540`, each followed by the matching script callback. `Complete` also notifies the scenario manager script.
 
-### How a mod would do it (unverified)
+### Holding and starting a scene (**local**, 2026-12-23)
 
-- Log level logic by hooking `OutputData`: graph ID at `this->m_agInstance + 0x70`, node index at `+0x18`, and the node vtable identifies the type.
-- Replicate script progress by sending (graph ID, node index, input mask) from the host and calling `ActionGraphInstance::AddMessage` (`0x49E580`) on the client. Instance IDs inside data values must be translated.
-- Redirect "the player" per graph by hooking the `ProcessMsg` of node 153. This changes every script that uses it, so most story graphs probably need the host player unchanged.
-
-## Triggers
-
-`TriggerManager::Process` (`0x30FC90`) runs volumes and planes each frame and loops over every entry of the player array (**analysis**).
-
-| RVA | Function | What it does |
-|---|---|---|
-| `0x30B930` | `VolumeResult __cdecl TriggerManager::InstanceHitVolume(Instance *, NsTriggerVolumeBase *, bool, bool, Vector3 *, Vector3 *)` | Result: 0 outside, 1 inside, 2 enter, 3 exit (body not read) |
-| `0x30B500` | `bool __cdecl TriggerManager::InstanceHitPlane(Instance *, NsTriggerPlaneBase *, bool *side, Vector3 *, float, bool)` | Plane crossing (name) |
-| `0x311B50` | `void __cdecl TriggerManager::ProcessPlayerGroups(NsTriggerVolumeBase *, bool *inside)` | Per team: are all of its players inside |
-| `0x311FC0` | `void __cdecl TriggerManager::PushTriggerEvent(EventType, NsInstance *volume, NsInstance *who, NtTriggerType, Array *nodes)` | Queues a script event (name) |
-| `0x6E7250` | `void __thiscall _NsTriggerVolumeBase::OnPlayerInNative(NsInstance *, NtTriggerType)` | Calls the script handler with the entering instance |
-| `0x302BB0` | `void __cdecl TriggerManager::AddTrackedObjectInstance(Instance *)` | Tracks a non-player object (name) |
-
-Globals: `s_planes` `0x1DC08A8`, `s_volumes` `0x1DC10A8`, `s_numPlanes` `0x1DC18A8`, `s_numVolumes` `0x1DC18AC`, event list `0xE57530`.
-
-Volume flags (`NsTriggerVolumeBase + 0x60`):
-
-| Bit | Meaning |
-|---|---|
-| `0x80000000` / `0x10000000` | enabled / was enabled for players |
-| `0x40000000` / `0x08000000` | enabled / was enabled for instances |
-| `0x20000000` / `0x04000000` | enabled / was enabled for duplicas (remote copies) |
-| `0x01000000` | enabled for dead players |
-
-Plane flags (`NsTriggerPlaneBase + 0x24`): `0x80000000` enabled, `0x40000000` for players, `0x20000000` for duplicas.
-
-Rules for a player against a volume (**analysis**):
-
-- A distance pre-cull, then `InstanceHitVolume`.
-- Dead players are skipped unless the volume has the dead-player flag. In a networked session hidden (no-draw) players are skipped the same way.
-- An instance without authority is skipped unless a duplica flag is set.
-- Each player entering raises its own `kOnPlayerIn` with that player's instance. Event types: 0 enter, 1 exit, 2/3 instance enter/exit, 4/5 player in/out, 6/7 dead player in/out, 8/9 instance in/out.
-- The all-players-inside test counts teams 1 to 12, read from the instance data; a team 0 player is ignored. It runs for a volume when a player entered or left it that frame, or when `s_bRefreshPlayerGroups` is set.
-
-`Process` keeps per-player work in fixed stack arrays of 8 entries with no bound check, and `ProcessPlayerGroups` returns early above 8 players.
-
-### How a mod would do it (unverified)
-
-- A second player added to the player array is seen by triggers with no hook.
-- One-shot script handlers may run again, or for the wrong player, when the second player enters. Filter at `OnPlayerInNative` (`0x6E7250`) and `void __thiscall OnPlayerOutNative(NsInstance *, NtTriggerType)` (`0x6E72E0`), for example pass only the host, or delay until both are inside.
-- A second player with a remote net handle will not fire ordinary volumes on the other machine. Either keep the event host-only and replicate its effect, or set the duplica bit on volumes.
-
-## Cinematics
-
-Scripts drive cinematics through `NtCinematic`, a handle to `_NtCineImpl` (`+0x0` cine index, `+0x4` stream handle, `+0x8` unit ID). One `cdc::CinematicHandler` plays the stream.
-
-| RVA | Function | What it does |
-|---|---|---|
-| `0x195A90` | `bool __thiscall _NtCineImpl::Play(bool loadIfNeeded)` | Creates and plays the stream |
-| `0x19DF90` | `void __thiscall _NtCineImpl::Stop()` | Stops it |
-| `0x115E70` | `void __thiscall cdc::CinematicHandlerImpl::NextFrame()` | Decodes a frame; calls `TakeControl` |
-| `0x118670` | `void __thiscall cdc::CinematicHandlerImpl::TakeControl()` | Claims actors: detaches players from markup, moving platforms and jump targets, adjusts collision, sets the in-cine flag |
-| `0x117680` | `void __thiscall cdc::CinematicHandlerImpl::ReleaseControl()` | Restores actors and places them (`kPlayerMoveType_CineEnd`) |
-| `0x116610` | `bool __thiscall cdc::CinematicHandler::OnStreamStop()` | Calls `ReleaseControl` |
-| `0x115C70` | `bool __thiscall cdc::CinematicHandler::IsCinematicPlaying(bool)` | Playing test |
-| `0x115BF0` | `bool __thiscall cdc::CinematicHandlerImpl::IsCinematicDirectingPlayer()` | True if any animated actor is a player |
-| `0x1137D0` | `bool __cdecl CDCCine_IsCinematicPlaying()` | Global playing test, no arguments |
-| `0x3C3CA0` | `Instance * __cdecl WORLD_GetCinematicInstance(int cineId, int inventoryId)` | Maps a cine actor ID to a player or its held item |
-
-Detection (**analysis**): the handler pointer is at `0x1DDBF7C` (`gameTrackerX + 0xEC`).
-
-| Offset in handler | Field |
-|---|---|
-| `+0x2C` | current frame, -1 when idle |
-| `+0x30` | frame count |
-| `+0x10C` | camera cut this frame |
-| `+0x10D` | playing flag |
-
-Playing means `[+0x10D] != 0 && [+0x2C] != -1`. The named value `PlayerStatus_IsInCine` (key at `0x1DDC448`) is written only by `TakeControl` and `ReleaseControl`.
-
-Skipping: no in-engine cinematic skip routine was found by name, and the pause menu only tests for a playing cinematic or movie to restrict its own entries in standalone. Bink movies have one (`cdc::MOVIE_AllowSkip` `0x1857B0`, flag `0xB0274A`, set from the script movie node). Cinematics also support loop points, and a channel in the cine data scales game time (`DirectTime` `0x1150B0`).
-
-Actors: a cine actor with a negative ID is resolved by player cine ID. `LocalPlayer` (-1) means array index 0; -2 to -5 are female and male players A and B, matched on `m_playerCineID` (**analysis**). Whether campaign cinematics use only -1 is **unverified**.
-
-### How a mod would do it (unverified)
-
-- Sync start by hooking `_NtCineImpl::Play`, sending (unit ID, cine index), and calling the same play path on the peer.
-- Treat `TakeControl` to `ReleaseControl` as the window in which to hide or freeze the second player, then place that player next to the host after `ReleaseControl`.
+- The script-facing `_Play` (`0x6F2C30`, `void __cdecl(void* self, int argc, DataValue* args, void* ret)`) is registered as function 1 of the script type by `InitType` (`0x6DF160`), whose pointer is in slot `0x9A1C98`. A DLL loaded with the exe can swap that slot in time and register its own function through `0x2C4720`.
+- A held start leaves the player free to walk. Releasing it with `_NtCineImpl::Play` 2.5 s later played the scene to its end and gave control back. The scene reference has to be kept while the call waits (count byte `+0xC`, `Release` `0x196280`).
+- `(unit ID, cine index)` comes from level data. `0x190180` (`__cdecl(unit, cine)`) returns the scene object.
+- A scene does not start until its actors are loaded. In a test the actors' stream layers had to be switched on first (`0x322790` on the object from `0x322E90`, layer at intro `+0xB8`, intro from `0x2F3450`).
+- A scene started without its level script can look wrong: a man's face was collapsed, also with every other mod feature switched off, and a dead man had no blood on him. Which preparation is missing is **unverified**.
 - A shared skip would need `_NtCineImpl::Stop` plus whatever the script waits on (`NtCinematic::WaitForEnd` `0x19EC00`). Stopping early may leave script state behind.
 
 ## Button-press sequences and scripted movement

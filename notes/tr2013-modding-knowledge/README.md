@@ -8,6 +8,7 @@ Research snapshot taken 2026-12-14 for the story co-op mod project. It covers th
 |---|---|
 | [local-install.md](local-install.md) | The Steam install on this machine: exe facts, hashes, archives, registry, saves |
 | [archive-format.md](archive-format.md) | `.tiger` archive layout and how the game finds resources |
+| [scene-format.md](scene-format.md) | Cutscene files, `.drm` collections, models and bone ids: layout, tools to read and write them, how the game applies a scene |
 | [asset-modding.md](asset-modding.md) | TrRebootModTools and older tools, mod packaging, what can and cannot be modded |
 | [code-modding.md](code-modding.md) | Hooking the current exe, known RVAs, networking stack, co-op prior art |
 | [coop-map.md](coop-map.md) | What co-op needs, where each need hooks in, what blocks it |

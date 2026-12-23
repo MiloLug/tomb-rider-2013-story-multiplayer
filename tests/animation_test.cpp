@@ -126,7 +126,84 @@ static void CaptureTests() {
     m.Init(); m.Put(0x7006c, uint32_t(0x90000)); m.Put(0x90000, uint32_t(2));
     CHECK(Capture(Fixture::Read, &m, 0, State(), out) && out.count == 2); // render skeleton overrides model count
 }
+// A model turning on the spot, drawn at 60 per second from poses 50 ms apart.
+static void Faults() {
+    const int parents[3]{-1, 0, 1};
+    auto turned = [](float degrees, float* m) {
+        const float a = degrees * 3.14159265f / 180, c = cosf(a), s = sinf(a);
+        for (int i = 0; i < 3; ++i) {
+            const float reach = 60.f * float(i);
+            const float bone[16]{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, c*reach, s*reach, 100, 1};
+            memcpy(m + i*16, bone, sizeof bone);
+        }
+    };
+    float a[48], b[48], mixed[48];
+    turned(0, a); turned(90, b);
+    CHECK(BoneFaults(a, a, parents, 3) == 0);
+    for (int i = 0; i < 48; ++i) mixed[i] = (a[i] + b[i]) / 2;
+    CHECK(BoneFaults(mixed, b, parents, 3) == 3);
+    memcpy(mixed, a, sizeof mixed); mixed[2*16 + 12] += 6;
+    CHECK(BoneFaults(mixed, a, parents, 3) == 1 && BoneFaults(mixed, a, nullptr, 3) == 0);
+    memcpy(mixed, a, sizeof mixed); mixed[16] = NAN;
+    CHECK(BoneFaults(mixed, a, parents, 3) == 1);
+    memcpy(mixed, a, sizeof mixed); mixed[12] = NAN;
+    CHECK(BoneFaults(mixed, a, nullptr, 3) == 1);
+}
+static void Smoothing() {
+    const int parents[3]{-1, 0, 1};
+    // One matrix per bone: turned about Z, stretched along X, mirrored in Z; an arm reaching along X.
+    auto turned = [](float degrees, float* m) {
+        const float a = degrees * 3.14159265f / 180, c = cosf(a), s = sinf(a);
+        for (int i = 0; i < 3; ++i) {
+            const float reach = 60.f * float(i);
+            const float bone[16]{2*c, 2*s, 0, 0, -s, c, 0, 0, 0, 0, -1, 0, c*reach, s*reach, 100, 1};
+            memcpy(m + i*16, bone, sizeof bone);
+        }
+    };
+    float a[48], b[48], out[48];
+    const float turns[]{20, 90, 150, -170};
+    for (float turn : turns) {
+        Smoother s;
+        turned(0, a); turned(turn, b);
+        s.Step(a, parents, 3, 1, out);
+        CHECK(!memcmp(out, a, sizeof a) || BoneFaults(out, a, parents, 3) == 0);
+        float last = 0;
+        for (int i = 0; i < 60; ++i) {
+            s.Step(b, parents, 3, .25f, out);
+            CHECK(BoneFaults(out, b, parents, 3) == 0);
+            const float at = atan2f(out[2*16 + 13], out[2*16 + 12]) * 180 / 3.14159265f;  // the hand goes round, the short way
+            CHECK(fabsf(at) >= fabsf(last) - .01f && at * turn >= 0);
+            last = at;
+        }
+        for (int i = 0; i < 48; ++i) CHECK(fabsf(out[i] - b[i]) < .05f);
+    }
+    {   // half a step is half the turn, for the axes and for the places
+        Smoother s;
+        float half[48];
+        turned(0, a); turned(90, b); turned(45, half);
+        s.Step(a, parents, 3, 1, out);
+        s.Step(b, parents, 3, .5f, out);
+        for (int i = 0; i < 48; ++i) CHECK(fabsf(out[i] - half[i]) < .05f);
+    }
+    {   // the body moves on while it turns
+        Smoother s;
+        turned(0, a); turned(0, b);
+        for (int i = 0; i < 3; ++i) b[i*16 + 12] += 10;
+        s.Step(a, parents, 3, 1, out);
+        s.Step(b, parents, 3, .5f, out);
+        CHECK(fabsf(out[12] - 5) < .01f && fabsf(out[2*16 + 12] - 125) < .01f);
+    }
+    {   // a pose without parents still arrives
+        const int none[3]{-1, -1, -1};
+        Smoother s;
+        turned(0, a); turned(90, b);
+        s.Step(a, none, 3, 1, out);
+        for (int i = 0; i < 60; ++i) s.Step(b, none, 3, .25f, out);
+        for (int i = 0; i < 48; ++i) CHECK(fabsf(out[i] - b[i]) < .05f);
+    }
+}
 int main() {
+    Faults(); Smoothing();
     Codec(); Transport(); CaptureTests();
     printf("animation_test: %s\n", failures ? "FAILED" : "ok");
     return failures != 0;

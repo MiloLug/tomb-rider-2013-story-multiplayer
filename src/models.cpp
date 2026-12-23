@@ -1,6 +1,7 @@
 #include "models.h"
 #include "model_state.h"
 #include "animation_capture.h"
+#include "engine.h"
 #include "game.h"
 #include "log.h"
 #include <windows.h>
@@ -23,6 +24,9 @@ struct Mailbox {
 volatile LONG g_visible;
 volatile LONG g_animated;
 volatile LONG g_drawn, g_spawned, g_removed;
+#ifdef TRCOOP_AUTOTEST
+volatile LONG g_boneFaults;
+#endif
 std::atomic<const char*> g_status{"waiting"};
 std::atomic<bool> g_faulted{false};
 bool g_registered;
@@ -37,13 +41,7 @@ bool ReadBytes(void*, uint32_t address, void* out, size_t size) {
     return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(uintptr_t(address)), out, size, &got) && got == size;
 }
 
-template<class Fn> Fn Function(uint32_t rva) { return reinterpret_cast<Fn>(const_cast<uint8_t*>(g_base + rva)); }
-template<class T> bool Read(uintptr_t address, T& out) {
-    SIZE_T got = 0;
-    return address && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address), &out, sizeof out,
-                                       &got) && got == sizeof out;
-}
-template<class T> T Get(uintptr_t address) { T out{}; Read(address, out); return out; }
+using namespace engine;
 using ThisVoid = void (__thiscall*)(void*);
 using GetComponent = void* (__thiscall*)(void*);
 using FamilyFn = void (__cdecl*)(void*, void*);
@@ -68,7 +66,6 @@ uint32_t __cdecl Query(void*, uint32_t) { return 0; }
 void __cdecl Message(void*, uint32_t, uint32_t) {}
 
 // InstanceBirthParams layout verified at BirthObjectInstance and InstanceBirth_SetComponents.
-struct alignas(16) Vector { float x, y, z, w; };
 struct Birth {
     void* parent = nullptr;
     void* object = nullptr;
@@ -197,16 +194,8 @@ void __thiscall OnInstanceRemoved(void* context, void* instance) {
 }
 bool InstallRemovalFilter() {
     if (g_originalRemoved) return true;
-    auto* entry = reinterpret_cast<void* volatile*>(const_cast<uint8_t*>(g_base) + 0x97c524);
-    void* expected = const_cast<uint8_t*>(g_base) + 0x33f910;
-    if (*entry != expected) return false;
-    DWORD protection;
-    if (!VirtualProtect(const_cast<void**>(entry), sizeof(void*), PAGE_READWRITE, &protection)) return false;
-    g_originalRemoved = reinterpret_cast<RemovedFn>(expected);
-    void* previous = InterlockedCompareExchangePointer(entry, reinterpret_cast<void*>(&OnInstanceRemoved), expected);
-    DWORD ignored;
-    VirtualProtect(const_cast<void**>(entry), sizeof(void*), protection, &ignored);
-    if (previous != expected) { g_originalRemoved = nullptr; return false; }
+    g_originalRemoved = Function<RemovedFn>(0x33f910);
+    if (!SwapSlot(0x97c524, 0x33f910, reinterpret_cast<void*>(&OnInstanceRemoved))) { g_originalRemoved = nullptr; return false; }
     return true;
 }
 
@@ -219,10 +208,34 @@ struct RenderPose {
     uint32_t sourceInstance = 0, sourceSalt = 0, sourceMesh = 0;
     animation::Frame frame;
     float origin[3]{};
-    alignas(16) float blended[animation::kMaxBones][16]{};
+    alignas(16) float shown[animation::kMaxBones][16]{};
+    animation::Smoother smoother;
+    int parents[animation::kMaxBones]{};
+    uint32_t parentsOf = 0;  // the model
     uint32_t at = 0, appliedAt = 0;
     bool initialized = false;
 } g_render[coop::kMaxPeers];
+
+void ReadParents(RenderPose& pose, uint32_t model) {
+    if (pose.parentsOf == model) return;
+    pose.parentsOf = model;
+    const uint32_t segments = Get<uint32_t>(model + 0x6c), first = segments ? Get<uint32_t>(segments + 4) : 0;
+    for (int i = 0; i < animation::kMaxBones; ++i) pose.parents[i] = first && i < pose.frame.count ? Get<int>(first + uint32_t(i)*0x40 + 0x38) : -1;
+}
+
+#ifdef TRCOOP_AUTOTEST
+void CheckBones(const RenderPose& pose, const float* wanted) {
+    static animation::Fault worst;
+    animation::Fault now = worst;
+    const int faults = animation::BoneFaults(pose.shown[0], wanted, pose.parents, pose.frame.count, &now);
+    if (faults && (now.stretch > worst.stretch * 1.2f || now.off > worst.off * 1.2f)) {
+        worst = now;
+        Log("models: %d deformed bones on a friend model, bone %d of parent %d stretched %.0f%%, %.1f units off", faults, now.bone,
+            pose.parents[now.bone], double(now.stretch * 100), double(now.off));
+    }
+    InterlockedExchangeAdd(&g_boneFaults, faults);
+}
+#endif
 
 bool ApplyBones(void* drawable) {
     const uint32_t now = GetTickCount();
@@ -245,20 +258,22 @@ bool ApplyBones(void* drawable) {
         const float zero[3]{};
         auto* current = reinterpret_cast<float*>(uintptr_t(rig.matrices));
         const uint32_t previous = Get<uint32_t>(rig.transform + 0x38);
+        ReadParents(pose, rig.model);
+        static float wanted[animation::kMaxBones][16];  // under the render lock
+        for (int bone = 0; bone < rig.count; ++bone) animation::Unpack(pose.frame.bones[bone], zero, wanted[bone]);
+        pose.smoother.Step(wanted[0], pose.parents, rig.count, blend, pose.shown[0]);
         for (int bone = 0; bone < rig.count; ++bone) {
-            float target[16], world[16];
-            animation::Unpack(pose.frame.bones[bone], zero, target);
-            for (int j = 0; j < 16; ++j) {
-                if (resumed) pose.blended[bone][j] = target[j];
-                else pose.blended[bone][j] += (target[j] - pose.blended[bone][j]) * blend;
-                world[j] = pose.blended[bone][j];
-            }
+            float world[16];
+            memcpy(world, pose.shown[bone], sizeof world);
             for (int j = 0; j < 3; ++j) world[12+j] += pose.origin[j];
             memcpy(current + bone*16, world, sizeof world);
             // Avoid motion-blur trails from the puppet's locally generated rest pose.
             if (previous && previous != rig.matrices && previous <= UINT32_MAX - rig.count*64)
                 memcpy(reinterpret_cast<void*>(uintptr_t(previous + bone*64)), world, sizeof world);
         }
+#ifdef TRCOOP_AUTOTEST
+        CheckBones(pose, wanted[0]);
+#endif
         pose.initialized = true; pose.appliedAt = now;
         applied = true;
         InterlockedIncrement(&g_drawn);
@@ -562,5 +577,8 @@ bool LocalPose(uint32_t now, animation::Frame& out) {
     ReleaseSRWLockShared(&g_lock);
     return ok;
 }
+#ifdef TRCOOP_AUTOTEST
+uint32_t BoneFaults() { return uint32_t(g_boneFaults); }
+#endif
 const char* Status() { return g_status.load(); }
 } // namespace models

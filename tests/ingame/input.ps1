@@ -12,6 +12,8 @@ public static class TrInput {
         [FieldOffset(8)] public MOUSEINPUT mi;
     }
     [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+    public static bool PostEnter(IntPtr hwnd) { return PostMessage(hwnd, 0x100, (IntPtr)0xD, (IntPtr)0x1C0001); }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);

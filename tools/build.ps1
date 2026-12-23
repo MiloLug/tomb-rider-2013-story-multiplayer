@@ -1,5 +1,5 @@
 # Builds faultrep.dll (local-tmp\out\<Mode>) and the checks (local-tmp\out); -Test also runs the checks.
-# Release: what players get. Dev: plus the F10/F11 keys. Autotest: Dev plus the in-game self-test.
+# Release: what players get. Dev: plus the F4/F10/F11 keys. Autotest: Dev plus the in-game self-test.
 param([switch]$Test, [ValidateSet('Release', 'Dev', 'Autotest')][string]$Mode = 'Release',
       [string]$Game = 'D:\Games\Steam\steamapps\common\Tomb Raider\TombRaider.exe')
 $ErrorActionPreference = 'Stop'
@@ -15,37 +15,50 @@ $env:ZIG_GLOBAL_CACHE_DIR = $env:ZIG_LOCAL_CACHE_DIR
 
 $id = Get-Date -Format 'yyyyMMdd-HHmm'
 $flags = '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-s', '-Wall', '-Wextra', '-fno-exceptions', '-fno-rtti',
-         "-DBUILD_ID=$id", "-I$root\src"
+         "-I$root\src"
 if ($Mode -ne 'Release') { $flags += '-DTRCOOP_DEV' }
 if ($Mode -eq 'Autotest') { $flags += '-DTRCOOP_AUTOTEST' }
 
-function Invoke-Zig($name, $arguments) {
-    Write-Host "building $name"
-    & $zig c++ @flags @arguments -o (Join-Path $out $name)
-    if ($LASTEXITCODE) { throw "build of $name failed" }
-}
+$targets = [System.Collections.Generic.List[object]]::new()
+function Add-Target($name, $arguments) { $targets.Add(@{ name = $name; arguments = @($arguments) }) }
 
-$mod = Get-ChildItem "$root\src\*.cpp" | Where-Object { $Mode -eq 'Autotest' -or $_.Name -ne 'selftest.cpp' } | ForEach-Object FullName
-Invoke-Zig "$Mode\faultrep.dll" (@('-shared') + $mod + @("$root\src\faultrep.def", '-lgdi32', '-luser32'))
-Invoke-Zig 'link_test.exe' @("$root\tests\link_test.cpp", "$root\src\link.cpp")
-Invoke-Zig 'peers_test.exe' @("$root\tests\peers_test.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
-Invoke-Zig 'killlog_test.exe' @("$root\tests\killlog_test.cpp", "$root\src\killlog.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
-Invoke-Zig 'capture_test.exe' @("$root\tests\capture_test.cpp", "$root\src\capture.cpp")
-Invoke-Zig 'model_state_test.exe' @("$root\tests\model_state_test.cpp")
-Invoke-Zig 'selftest_test.exe' @("$root\tests\selftest_test.cpp")
-Invoke-Zig 'animation_test.exe' @("$root\tests\animation_test.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
-Invoke-Zig 'capture_probe.exe' @("$root\tests\capture_probe.cpp", "$root\src\capture.cpp", "$root\src\game.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
-Invoke-Zig 'overlay_test.exe' @("$root\tests\overlay_test.cpp", "$root\src\overlay.cpp", "$root\src\log.cpp", '-ld3d11', '-lgdi32', '-luser32')
-Invoke-Zig 'dll_test.exe' @("$root\tests\dll_test.cpp", "$root\src\game.cpp", "$root\src\capture.cpp", "$root\src\models.cpp", "$root\src\log.cpp", "$root\src\link.cpp", "$root\src\peers.cpp", "$root\src\kills.cpp", "$root\src\killlog.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
-Invoke-Zig "$Mode\load_test.exe" @("$root\tests\load_test.cpp", '-lfaultrep')
+$mod = Get-ChildItem "$root\src\*.cpp" | Where-Object { $Mode -eq 'Autotest' -or $_.Name -notin 'selftest.cpp', 'sharedtest.cpp', 'sceneprobe.cpp', 'simpeer.cpp', 'background.cpp', 'shots.cpp' } | ForEach-Object FullName
+Add-Target "$Mode\faultrep.dll" (@('-shared', "-DBUILD_ID=$id") + $mod + @("$root\src\faultrep.def", '-lgdi32', '-luser32'))
+Add-Target 'link_test.exe' @("$root\tests\link_test.cpp", "$root\src\link.cpp")
+Add-Target 'peers_test.exe' @("$root\tests\peers_test.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
+Add-Target 'world_test.exe' @("$root\tests\world_test.cpp", "$root\src\world.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
+Add-Target 'scene_test.exe' @("$root\tests\scene_test.cpp", "$root\src\scene.cpp", "$root\src\world.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
+Add-Target 'soak_test.exe' @("$root\tests\soak_test.cpp", "$root\src\scene.cpp", "$root\src\world.cpp", "$root\src\peers.cpp", "$root\src\link.cpp")
+Add-Target 'capture_test.exe' @("$root\tests\capture_test.cpp", "$root\src\capture.cpp")
+Add-Target 'model_state_test.exe' @("$root\tests\model_state_test.cpp")
+Add-Target 'selftest_test.exe' @("$root\tests\selftest_test.cpp")
+Add-Target 'animation_test.exe' @("$root\tests\animation_test.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
+Add-Target 'capture_probe.exe' @("$root\tests\capture_probe.cpp", "$root\src\capture.cpp", "$root\src\game.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
+Add-Target 'overlay_test.exe' @("$root\tests\overlay_test.cpp", "$root\src\overlay.cpp", "$root\src\log.cpp", '-ld3d11', '-lgdi32', '-luser32')
+Add-Target 'dll_test.exe' @("$root\tests\dll_test.cpp", "$root\src\game.cpp", "$root\src\capture.cpp", "$root\src\models.cpp", "$root\src\log.cpp", "$root\src\engine.cpp", "$root\src\link.cpp", "$root\src\peers.cpp", "$root\src\npcs.cpp", "$root\src\items.cpp", "$root\src\scenes.cpp", "$root\src\scene.cpp", "$root\src\world.cpp", "$root\src\animation.cpp", "$root\src\animation_capture.cpp")
+
+# load_test links the import library that the DLL build writes, so it comes last.
+$failed = $targets | ForEach-Object -ThrottleLimit 5 -Parallel {
+    $name = $_.name
+    $output = & $using:zig c++ @using:flags @($_.arguments) -o (Join-Path $using:out $name) 2>&1
+    if ($output) { $output | ForEach-Object { Write-Host "$_" } }
+    if ($LASTEXITCODE) { $name }
+}
+if ($failed) { throw "build failed: $($failed -join ', ')" }
+& $zig c++ @flags "$root\tests\load_test.cpp" '-lfaultrep' -o "$modeOut\load_test.exe"
+if ($LASTEXITCODE) { throw 'build failed: load_test.exe' }
 
 if ($Test) {
     & "$out\link_test.exe"
     if ($LASTEXITCODE) { throw 'link_test failed' }
     & "$out\peers_test.exe"
     if ($LASTEXITCODE) { throw 'peers_test failed' }
-    & "$out\killlog_test.exe"
-    if ($LASTEXITCODE) { throw 'killlog_test failed' }
+    & "$out\world_test.exe"
+    if ($LASTEXITCODE) { throw 'world_test failed' }
+    & "$out\scene_test.exe"
+    if ($LASTEXITCODE) { throw 'scene_test failed' }
+    & "$out\soak_test.exe"
+    if ($LASTEXITCODE) { throw 'soak_test failed' }
     & "$out\capture_test.exe"
     if ($LASTEXITCODE) { throw 'capture_test failed' }
     & "$out\model_state_test.exe"

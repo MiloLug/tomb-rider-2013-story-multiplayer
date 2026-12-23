@@ -228,7 +228,7 @@ Sources: 0 input, 1 AI, **2 network**, 3 script. A write is refused if the actio
 
 `PlayerControl`: `m_bEnabled` `+0x0`, `m_controllerID` `+0x4`, instance `+0x8`.
 
-Action IDs (of 532): up, down, left, right 1 to 4; climb over 110, crouch 111, drop off 114, jump 116, roll 118, sprint 120, interact 123; camera aim 142 to 145; melee swing 153; weapon draw 167, fire 175, reload 179, alt fire 188; move direction ground 208, wall 210, markup 211, in air 215.
+Action IDs (of 532): up, down, left, right 1 to 4; climb over 110, crouch 111, drop off 114, jump 116, roll 118, sprint 120, interact 123; camera aim 142 to 145; melee swing 153; weapon draw 167, fire 175, reload 179, alt fire 188; move direction ground 208, wall 210, markup 211, in air 215. Exploration camera: 34 turns it left and right, 33 up and down, as analog actions on the camera component's own controller (`+0xA00`), not on the player's (local: a full turn each way in the self-test).
 
 ### Injecting or bypassing input
 

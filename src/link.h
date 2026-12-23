@@ -6,7 +6,7 @@
 namespace coop {
 
 constexpr uint32_t kMagic = 0x50435254;
-constexpr uint8_t kProtocol = 4;
+constexpr uint8_t kProtocol = 5;
 constexpr uint32_t kSnapshotFreshMs = 500;
 constexpr uint32_t kSendEveryMs = 100;
 constexpr uint32_t kLostAfterMs = 3000;
@@ -42,8 +42,8 @@ public:
     void HangUp(uint32_t now);
     void Receive(uint64_t from, const void* data, size_t size, uint32_t now);
     void Tick(uint32_t now, bool firing, const Snapshot& snapshot = {});
-    const Snapshot* peerSnapshot(uint32_t now) const {
-        return state_ == State::connected && !peerProtocol_ && now - heard_ <= kSnapshotFreshMs &&
+    const Snapshot* peerSnapshot(uint32_t now, uint32_t maxAge = kSnapshotFreshMs) const {
+        return state_ == State::connected && !peerProtocol_ && now - heard_ <= maxAge &&
                (remote_.flags & Playing) ? &remote_ : nullptr;
     }
 

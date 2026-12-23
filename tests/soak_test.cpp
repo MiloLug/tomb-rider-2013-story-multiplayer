@@ -1,0 +1,245 @@
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "scene.h"
+
+// Random sessions of two to four games over a network that loses, delays and reorders, against the real link, world and
+// scene code. Each session ends with a quiet time, after which everyone must agree. soak_test.exe <session> repeats one.
+using namespace coop;
+
+static int failures;
+static uint32_t session, g_seed;
+#define CHECK(x) do { if (!(x)) { printf("session %u, line %d: %s\n", session, __LINE__, #x); ++failures; } } while (0)
+static uint32_t Random(uint32_t below) { g_seed = g_seed * 1664525u + 1013904223u; return (g_seed >> 8) % below; }
+
+constexpr float kEnemyAt[] = {0, 4000, 8000};
+
+struct Net;
+struct Machine {
+    Net* net;
+    int index;
+    Peers peers;
+    World world;
+    SceneGate gate;
+    PlayGap gap;
+    Snapshot sample{};
+    LocalNpc npcs[64]{};
+    size_t count = 0;
+    uint32_t nextId, runUntil = 0, backAt = 0, aloneSince = 0, watchedAlone = 0;
+
+    Machine(Net* n, int i);
+    bool playing() const { return sample.flags & Playing; }
+    bool dead() const { return sample.flags & Dead; }
+    LocalNpc* Find(uint32_t id) { for (size_t i = 0; i < count; ++i) if (npcs[i].id == id) return &npcs[i]; return nullptr; }
+    void Erase(uint32_t id) { if (auto* n = Find(id)) *n = npcs[--count]; }
+    void Load();
+    int Alive() const { int n = 0; for (size_t i = 0; i < count; ++i) n += npcs[i].hp > 0; return n; }
+    void Engine();
+    void Scenes();
+    SceneInput Input();
+};
+struct Net {
+    int players;
+    uint32_t now = 100000, delay = 50, loss = 0;
+    Machine m[4]{{this, 0}, {this, 1}, {this, 2}, {this, 3}};
+    struct Item { int from, to, channel; uint32_t due; size_t size; uint8_t data[1200]; };
+    Item* queue = new Item[4096];
+    int count = 0;
+    bool cut[4][4]{};
+    uint32_t lastReliable[4][4]{};
+
+    explicit Net(int n) : players(n) {}
+    ~Net() { delete[] queue; }
+    void Push(int from, uint64_t to, int channel, const void* data, size_t size) {
+        const int target = int(to) - 1;
+        if (target < 0 || target >= players || cut[from][target]) return;
+        if (channel != 9 && loss && Random(100) < loss) return;
+        CHECK(count < 4096 && size <= sizeof queue->data);
+        if (count == 4096) return;
+        Item& item = queue[count++];
+        item.from = from; item.to = target; item.channel = channel; item.size = size;
+        item.due = now + delay + (channel == 9 ? 0 : Random(delay + 1));
+        if (channel == 9) {  // reliable and in order
+            uint32_t& last = lastReliable[from][target];
+            if (int32_t(item.due - last) < 0) item.due = last;
+            last = item.due;
+        }
+        memcpy(item.data, data, size);
+    }
+    void Deliver(const Item& item) {
+        Machine& to = m[item.to];
+        const uint64_t from = uint64_t(item.from + 1);
+        EventMessage e;
+        if (item.channel == 7) to.peers.Receive(from, item.data, item.size, now);
+        else if (item.channel == 10) to.world.ReceiveNpcs(to.peers, from, item.data, item.size, now);
+        else if (to.world.ReceiveEvent(to.peers, from, item.data, item.size, now, e)) {
+            if (e.type == EventType::scene) to.gate.Receive(from, e.scene, now);
+            if (e.type == EventType::reloaded) to.gate.PeerReloaded(from);
+        }
+    }
+    void Run(uint32_t ms) {
+        for (uint32_t t = 0; t < ms; t += 50) {
+            now += 50;
+            for (int i = 0; i < players; ++i) {
+                Machine& a = m[i];
+                if (a.backAt && int32_t(now - a.backAt) >= 0) a.Load();
+                a.peers.Tick(now, false, a.sample);
+                while (Link* link = a.peers.Ringing()) link->Accept(now);
+                a.world.Tick(now, a.peers, a.sample);
+                if (a.playing() && !a.dead()) a.Engine();
+                a.Scenes();
+            }
+            const int n = count;
+            int kept = 0;
+            for (int i = 0; i < n; ++i) {
+                if (int32_t(now - queue[i].due) >= 0) Deliver(queue[i]);
+                else { if (kept != i) queue[kept] = queue[i]; ++kept; }
+            }
+            for (int i = n; i < count; ++i) queue[kept++] = queue[i];  // sent while delivering
+            count = kept;
+        }
+    }
+    void Link2(int a, int b) { cut[a][b] = cut[b][a] = false; m[a].peers.Call(uint64_t(b + 1), now); }
+};
+static void SendLink(void* ctx, uint64_t to, const Packet& p) { auto* a = static_cast<Machine*>(ctx); a->net->Push(a->index, to, 7, &p, sizeof p); }
+static void SendWorld(void* ctx, uint64_t to, bool reliable, const void* data, size_t size) {
+    auto* a = static_cast<Machine*>(ctx);
+    a->net->Push(a->index, to, reliable ? 9 : 10, data, size);
+}
+Machine::Machine(Net* n, int i) : net(n), index(i), peers(SendLink, this), world(SendWorld, this), nextId(1000 * uint32_t(i + 1)) {
+    world.SetSelf(uint64_t(i + 1));
+    gate.SetSelf(uint64_t(i + 1));
+}
+void Machine::Load() {
+    backAt = 0;
+    sample = {};
+    sample.flags = Playing | Checkpoint;
+    sample.instance = 7;
+    sample.checkpoint = 1;
+    strcpy(sample.area, "forest");
+    count = 0;
+    runUntil = 0;
+    for (float x : kEnemyAt) { npcs[count++] = {nextId, 300, {x, 0, 0}, 0, 100, 0x800}; ++nextId; }
+}
+void Machine::Engine() {
+    static NpcOrders o;
+    o.driveCount = o.healthCount = o.killCount = o.removalCount = o.birthCount = o.eventCount = o.offerCount = 0;
+    world.Step(net->now, peers, sample.position, npcs, count, o);
+    for (size_t i = 0; i < o.driveCount; ++i) if (auto* n = Find(o.drives[i].local)) memcpy(n->position, o.drives[i].position, sizeof n->position);
+    for (size_t i = 0; i < o.healthCount; ++i) if (auto* n = Find(o.healths[i].local)) n->hp = o.healths[i].hp;
+    for (size_t i = 0; i < o.killCount; ++i) if (auto* n = Find(o.kills[i])) n->hp = -1;
+    for (size_t i = 0; i < o.removalCount; ++i) Erase(o.removals[i]);
+    for (size_t i = 0; i < o.birthCount; ++i) {
+        if (count == 64) { CHECK(!"too many enemies"); return; }
+        const auto& b = o.births[i];
+        npcs[count++] = {nextId, b.object, {b.position[0], b.position[1], b.position[2]}, b.yaw, b.hp, 0x800};
+        world.book().Born(b.key, nextId++, net->now);
+    }
+}
+SceneInput Machine::Input() {
+    SceneInput in{};
+    in.now = net->now;
+    in.playing = playing();
+    in.dead = dead();
+    in.running = int32_t(runUntil - net->now) > 0;
+    memcpy(in.position, sample.position, sizeof in.position);
+    for (int i = 0; i < kMaxPeers; ++i) {
+        const auto& link = peers.at(i);
+        if (link.state() != State::connected) continue;
+        in.friends[i].id = link.peer();
+        const auto* remote = link.peerSnapshot(net->now, kSceneSampleMs);
+        in.friends[i].present = in.playing && remote && SameArea(sample, *remote) && !(remote->flags & Dead);
+        if (remote) memcpy(in.friends[i].position, remote->position, sizeof remote->position);
+    }
+    return in;
+}
+void Machine::Scenes() {
+    static SceneOrders o;
+    const SceneInput in = Input();
+    if (gap.Left(in.playing, in.now)) gate.Reset();
+    gate.Update(in, o);
+    if (o.releaseCount || o.direct) runUntil = net->now + 3000;
+    if (o.move) memcpy(sample.position, o.to, sizeof o.to);
+    if (o.die && playing()) sample.flags |= Dead;
+    for (size_t i = 0; i < o.sendCount; ++i) world.SendToAll(peers, o.send[i]);
+    if (in.dead) gate.Reset();
+    // At any moment: nobody is stuck in a scene of someone who is not there. Two held scenes start one after the other.
+    bool someone = false, actor = false;
+    for (const auto& f : in.friends) { someone |= f.id && f.present; actor |= f.id && f.id == gate.watching(); }
+    if (!gate.holding() || someone || gate.acting() || !in.playing || in.dead) aloneSince = net->now;
+    if (!gate.watching() || actor) watchedAlone = net->now;
+    CHECK(net->now - aloneSince <= 2000);
+    CHECK(net->now - watchedAlone <= 1000);
+}
+
+static void Session(int players) {
+    Net* net = new Net(players);
+    Net& n = *net;
+    for (int i = 0; i < players; ++i) n.m[i].Load();
+    for (int i = 0; i < players; ++i) for (int j = i + 1; j < players; ++j) n.Link2(i, j);
+    n.Run(2000);
+    for (int step = 0; step < 25; ++step) {
+        const int i = int(Random(uint32_t(players))), j = (i + 1 + int(Random(uint32_t(players - 1)))) % players;
+        Machine& a = n.m[i];
+        const bool up = a.playing() && !a.dead();
+        switch (Random(10)) {
+        case 0: case 1:
+            if (up && a.count) { auto& npc = a.npcs[Random(uint32_t(a.count))]; if (npc.hp > 0) npc.hp -= int(10 + Random(60)); if (npc.hp <= 0) npc.hp = -1; }
+            break;
+        case 2: a.sample.position[0] = up ? float(Random(3)) * 30.f : 0; break;
+        case 3: if (up) a.sample.position[0] = 3000; break;
+        case 4: if (up) { const SceneKey key{49, Random(3)}; if (!a.gate.Ask(key, false, a.Input())) a.runUntil = n.now + 3000; } break;
+        case 5: if (a.playing() && !a.backAt) { a.sample.flags |= Dead; a.backAt = 0; } break;
+        case 6: if (!a.backAt) { a.sample = {}; a.count = 0; a.backAt = n.now + 1000 + Random(2000); } break;
+        case 7: n.cut[i][j] = n.cut[j][i] = true; break;
+        case 8: n.Link2(i, j); break;
+        case 9: n.loss = Random(4) * 10; n.delay = Random(4) * 80; break;
+        }
+        n.Run(200 + Random(2500));
+    }
+    n.loss = 0;
+    n.delay = 50;
+    for (int i = 0; i < players; ++i) if (!n.m[i].playing() || n.m[i].dead()) { n.m[i].sample = {}; n.m[i].count = 0; n.m[i].backAt = n.now + 1500; }
+    for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < players; ++i) for (int j = i + 1; j < players; ++j) if (n.m[i].peers.connected() < players - 1) n.Link2(i, j);
+        n.Run(8000);
+    }
+    for (int i = 0; i < players; ++i) n.m[i].sample.position[0] = 3500.f + 300.f * float(i);  // too far apart for a scene, near enough to create any enemy
+    n.Run(12000);
+    int deciding = 0, decider = 0;
+    for (int i = 0; i < players; ++i) {
+        CHECK(n.m[i].peers.connected() == players - 1);
+        if (n.m[i].world.claim().deciding()) { ++deciding; decider = i; }
+    }
+    CHECK(deciding == 1);
+    const Machine& d = n.m[decider];
+    CHECK(d.Alive() <= int(sizeof kEnemyAt / sizeof *kEnemyAt));
+    for (int i = 0; i < players; ++i) {
+        Machine& a = n.m[i];
+        CHECK(a.Alive() == d.Alive());
+        for (size_t k = 0; i != decider && k < a.count; ++k) {
+            if (a.npcs[k].hp <= 0) continue;
+            const uint32_t shared = a.world.book().SharedOf(a.npcs[k].id);
+            const LocalNpc* other = nullptr;
+            for (size_t q = 0; q < d.count; ++q) if (d.npcs[q].id == shared) other = &d.npcs[q];
+            CHECK(other && other->hp == a.npcs[k].hp);
+        }
+        CHECK(!a.gate.watching());
+    }
+    // Everyone else goes: what still waits has to start.
+    for (int i = 0; i < players; ++i) for (int j = 0; j < players; ++j) n.cut[i][j] = i != j;
+    n.Run(20000);
+    for (int i = 0; i < players; ++i) CHECK(!n.m[i].gate.holding() && !n.m[i].gate.watching() && !n.m[i].gate.acting());
+    delete net;
+}
+
+int main(int argc, char** argv) {
+    const uint32_t only = argc > 1 ? uint32_t(atoi(argv[1])) : 0;
+    for (session = only ? only : 1; session <= (only ? only : 2000) && failures < 10; ++session) {
+        g_seed = session * 7919;
+        Session(session % 2 ? 2 : 4);
+    }
+    printf(failures ? "soak_test: FAILED\n" : "soak_test: ok\n");
+    return failures != 0;
+}

@@ -4,8 +4,13 @@
 # or the game vanished before the test started.
 param(
     [string]$GameDir = 'D:\Games\Steam\steamapps\common\Tomb Raider',
-    [int]$TimeoutSec = 240,
+    [int]$TimeoutSec = 420,
     [int]$Slot = 0,   # save slot to continue from; 0 picks the least complete save
+    [int]$Scene = -1, # scene of the level to play in the scene steps; -1 leaves the choice to the test
+    [string]$Level = 'mountain_climb', # the save's level, for the level pieces $Scene was made for
+    [int]$Seed = 0,   # of the random choices; 0 takes a new one
+    [ValidateSet('basic', 'moves', 'scene')][string]$Set = 'basic',
+    [switch]$Foreground, # the old way: the game takes the focus and the test waits while it has none
     [switch]$NoBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +23,7 @@ $backupDir = Join-Path $root "local-tmp\backups\runs\$stamp"
 $dllOut = Join-Path $root 'local-tmp\out\Autotest\faultrep.dll'
 $logFile = Join-Path $GameDir 'trcoop.log'
 $resultFile = Join-Path $GameDir 'trcoop-selftest.txt'
+$bonesFile = Join-Path $GameDir 'trcoop-selftest-bones.csv'
 $code = 2
 $game = $null
 $autotestInstalled = $false
@@ -58,7 +64,7 @@ try {
     $expectedId = [regex]::Match("$built", '\(Autotest, (\d{8}-\d{4})\)').Groups[1].Value
 
     New-Item -ItemType Directory -Force $runDir | Out-Null
-    Remove-Item $logFile, $resultFile -ErrorAction SilentlyContinue
+    Remove-Item $logFile, $resultFile, $bonesFile -ErrorAction SilentlyContinue
     if ((Test-Path $logFile) -or (Test-Path $resultFile)) { throw 'could not delete the old log or result' }
     $installed = Join-Path $GameDir 'faultrep.dll'
     $previousDll = Join-Path $runDir 'previous-faultrep.dll'
@@ -67,8 +73,14 @@ try {
     }
     Copy-Item $dllOut (Join-Path $GameDir 'faultrep.dll') -Force
     $autotestInstalled = $true
-    $slotFile = Join-Path $GameDir 'trcoop-selftest-slot.txt'
-    if ($Slot) { Set-Content $slotFile "$Slot" -NoNewline } else { Remove-Item $slotFile -ErrorAction SilentlyContinue }
+    if (-not $Seed) { $Seed = Get-Random -Minimum 1 -Maximum 1000000 }
+    $shotsDir = Join-Path $runDir 'shots'
+    New-Item -ItemType Directory -Force $shotsDir | Out-Null
+    # What a friend at the scene's place in the story would send.
+    # Without -Scene the test plays scene 0. The set 'basic' has no friend's scene.
+    $layers = if ($Set -ne 'basic') { & python (Join-Path $root 'tools\scene_layers.py') $GameDir "${Level}:$([Math]::Max($Scene, 0))" --mask }
+    if ($Set -ne 'basic' -and $LASTEXITCODE) { throw 'could not read the level pieces of the scene' }
+    Set-Content (Join-Path $GameDir 'trcoop-selftest-options.txt') "slot=$Slot`nscene=$Scene`nseed=$Seed`nset=$Set`nlayers=$layers`nshots=$shotsDir`nbackground=$(if ($Foreground) { 0 } else { 1 })`n" -NoNewline
 
     # The DLL continues from the least complete save, which sets the profile's current slot: keep a copy.
     $saveDir = Get-SaveDir
@@ -98,8 +110,8 @@ try {
         if ($game.HasExited) { break }
         $log = if (Test-Path $logFile) { Get-Content $logFile -Raw } else { '' }
         if ($log -notmatch 'tick: first' -and $pressed -lt 3 -and ((Get-Date) - $started).TotalSeconds -gt (10 + 15 * $pressed)) {
-            Set-GameForeground $game
-            Send-GameKey $game.Id Enter
+            if ($Foreground) { Set-GameForeground $game; Send-GameKey $game.Id Enter }
+            elseif ($game.MainWindowHandle -ne 0) { [void][TrInput]::PostEnter($game.MainWindowHandle) }
             $pressed++
             Say "launcher: Enter ($pressed)"
         }
@@ -126,7 +138,28 @@ catch {
 finally {
     if (Test-Path $runDir) {
         Save-Redacted $logFile (Join-Path $runDir 'trcoop.log')
+        Add-Type -AssemblyName System.Drawing
+        foreach ($shot in Get-ChildItem (Join-Path $runDir 'shots') -Filter *.bmp -ErrorAction SilentlyContinue) {
+            $picture = $null
+            try {
+                $picture = [Drawing.Image]::FromFile($shot.FullName)
+                $picture.Save([IO.Path]::ChangeExtension($shot.FullName, 'jpg'), [Drawing.Imaging.ImageFormat]::Jpeg)
+                $picture.Dispose()
+                Remove-Item -LiteralPath $shot.FullName
+            } catch { Say "picture $($shot.Name) not converted: $($_.Exception.Message)" }
+        }
         Save-Redacted $resultFile (Join-Path $runDir 'trcoop-selftest.txt')
+        if (Test-Path $bonesFile) {
+            $bones = Join-Path $runDir 'bones.csv'
+            Copy-Item $bonesFile $bones
+            if (Select-String -Path $bones -Pattern '^sample,' -Quiet) {
+                $report = & python (Join-Path $root 'tools\scene_compare.py') $GameDir $bones 2>&1
+                $compared = $LASTEXITCODE
+                $report | Set-Content (Join-Path $runDir 'bones.txt')
+                Say "scene bones: $($report | Select-Object -Last 1)"
+                if ($compared -and $code -eq 0) { $code = 1 }
+            }
+        }
         foreach ($place in $GameDir, "$env:LOCALAPPDATA\CrashDumps") {
             try {
                 Get-ChildItem $place -Filter 'TombRaider*.dmp' -ErrorAction SilentlyContinue |
@@ -140,11 +173,17 @@ finally {
     }
     # The Autotest DLL replays kills and presses Continue on every game start: never leave it installed.
     if ($autotestInstalled) {
-        Remove-Item (Join-Path $GameDir 'trcoop-selftest-slot.txt') -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), $bonesFile -ErrorAction SilentlyContinue
         $release = Join-Path $root 'local-tmp\out\Release\faultrep.dll'
         $restore = if ($previousDll -and (Test-Path $previousDll)) { $previousDll } elseif (Test-Path $release) { $release }
         if ($restore -and $game -and -not $game.HasExited) { Say 'game still running; the Autotest DLL stays installed' }
-        elseif ($restore) { try { Copy-Item $restore (Join-Path $GameDir 'faultrep.dll') -Force; Say "restored $restore" } catch { Say "restore failed: $($_.Exception.Message)" } }
+        elseif ($restore) {
+            # After a crash the error reporter keeps the DLL open for some seconds.
+            for ($i = 0; $i -lt 30; $i++) {
+                try { Copy-Item $restore (Join-Path $GameDir 'faultrep.dll') -Force; Say "restored $restore"; break }
+                catch { if ($i -eq 29) { Say "restore failed, the Autotest DLL stays installed: $($_.Exception.Message)" } else { Start-Sleep 1 } }
+            }
+        }
     }
     Say "exit $code, artifacts in $runDir"
 }

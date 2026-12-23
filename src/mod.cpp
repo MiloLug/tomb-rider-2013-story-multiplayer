@@ -5,35 +5,52 @@
 #include <windows.h>
 
 #include "game.h"
-#include "killlog.h"
-#include "kills.h"
+#include "items.h"
 #include "link.h"
 #include "peers.h"
 #include "log.h"
 #include "models.h"
+#include "npcs.h"
 #include "overlay.h"
+#include "scenes.h"
 #include "steam.h"
+#include "world.h"
 #include "build_id.h"
 #ifdef TRCOOP_AUTOTEST
 #include "selftest.h"
+#include "sharedtest.h"
+#include "simpeer.h"
 #endif
 
 namespace mod {
 namespace {
 
 constexpr int kMaxFriends = 64;
-constexpr int kReadsPerTick = 32;
+constexpr int kReadsPerTick = 32, kEventsPerTick = 64;
+
+#ifdef TRCOOP_AUTOTEST
+bool ToSimulated(uint64_t to, int channel, const void* data, size_t size) {
+    if (!simpeer::Id() || to != simpeer::Id()) return false;
+    simpeer::Deliver(channel, data, size);
+    return true;
+}
+#else
+bool ToSimulated(uint64_t, int, const void*, size_t) { return false; }
+#endif
 
 void SendPacket(void*, uint64_t to, const coop::Packet& packet) {
+    if (ToSimulated(to, 7, &packet, sizeof packet)) return;
     steam::Send(to, &packet, sizeof packet, packet.type == coop::Msg::hangup);
 }
 
-void SendKillMessage(void*, uint64_t to, const void* data, size_t size) {
-    steam::SendKill(to, data, uint32_t(size));
+void SendWorld(void*, uint64_t to, bool reliable, const void* data, size_t size) {
+    if (ToSimulated(to, reliable ? 9 : 10, data, size)) return;
+    if (reliable) steam::SendEvent(to, data, uint32_t(size));
+    else steam::SendNpcs(to, data, uint32_t(size));
 }
 
 coop::Peers g_peers(SendPacket, nullptr);
-coop::KillNet g_kills(SendKillMessage, nullptr);
+coop::World g_world(SendWorld, nullptr);
 bool g_full;
 bool g_details = true;
 bool g_models = true, g_preview = false;
@@ -53,28 +70,12 @@ bool Pressed(int key, bool* down) {
     return pressed;
 }
 
-#ifdef TRCOOP_DEV
-// Replays a kill of the nearest NPC through the remote-kill path (the record also stays in the set).
-void KillNearest() {
-    static uint32_t tried[8];  // ids already replayed: a body may keep the NPC flag
-    static unsigned triedCount;
-    uint32_t id = 0, flags = 0;
-    if (!(g_local.flags & coop::Playing) || !kills::NearestNpc(&id, &flags, 3000.f, false, tried, triedCount < 8 ? triedCount : 8)) {
-        Log("keys: kill nearest: no NPC in range");
-        return;
-    }
-    Log("keys: kill nearest: id %u flags 0x%04x area %s", id, flags, g_local.area);
-    tried[triedCount++ % 8] = id;
-    ReplayKill(id);
-}
-#endif
-
 void Keys(uint32_t now) {
     static bool f6, f7, f8, f9;
     if (Pressed(VK_F9, &f9)) g_details = !g_details;
 #ifdef TRCOOP_DEV
     static bool f4, f10, f11;
-    if (Pressed(VK_F4, &f4)) KillNearest();
+    if (Pressed(VK_F4, &f4)) npcs::KillNearest();
     if (Pressed(VK_F10, &f10)) SetModels(!g_models);
     if (Pressed(VK_F11, &f11)) SetPreview(!g_preview);
 #endif
@@ -107,6 +108,12 @@ void Keys(uint32_t now) {
     }
 }
 
+void ReceiveEvent(uint64_t from, const void* data, size_t size, uint32_t now) {
+    coop::EventMessage message;
+    if (!g_world.ReceiveEvent(g_peers, from, data, size, now, message)) return;
+    scenes::Receive(from, message, now);
+}
+
 void Receive(uint32_t now) {
     for (uint64_t caller; (caller = steam::TakeRequest()) != 0;) {
         Log("link: session request from %llu", static_cast<unsigned long long>(caller));
@@ -124,23 +131,33 @@ void Receive(uint32_t now) {
     unsigned char pose[sizeof(animation::Chunk)];
     for (int i = 0; i < 64 && steam::ReadPose(&from, pose, sizeof pose, &size); ++i)
         if (steam::IsFriend(from)) models::ReceivePose(g_peers, from, pose, size, now);
-    unsigned char kill[sizeof(coop::KillMessage)];
-    for (int i = 0; i < 16 && steam::ReadKill(&from, kill, sizeof kill, &size); ++i)
-        if (steam::IsFriend(from)) {
-            const size_t added = g_kills.Receive(g_peers, from, kill, size);
-            if (added) Log("kills: %u new from %llu", unsigned(added), static_cast<unsigned long long>(from));
-        }
+    unsigned char list[sizeof(coop::NpcMessage)];
+    for (int i = 0; i < kEventsPerTick && steam::ReadNpcs(&from, list, sizeof list, &size); ++i)
+        if (steam::IsFriend(from)) g_world.ReceiveNpcs(g_peers, from, list, size, now);
+    unsigned char event[sizeof(coop::EventMessage)];
+    for (int i = 0; i < kEventsPerTick && steam::ReadEvent(&from, event, sizeof event, &size); ++i)
+        if (steam::IsFriend(from)) ReceiveEvent(from, event, size, now);
 }
 
-void ShareKills() {
-    uint32_t ids[16];
-    for (size_t n = kills::Drain(ids, 16), i = 0; i < n; ++i) {
-        if (!(g_local.flags & coop::Playing)) { Log("kills: dropped local kill %u, no level state", ids[i]); continue; }
-        Log("kills: local kill id %u area %s", ids[i], g_local.area);
-        g_kills.Local(g_peers, {ids[i], coop::AreaHash(g_local.area)});
-    }
-    g_kills.Tick(g_peers);
+#ifdef TRCOOP_AUTOTEST
+bool g_simulatedCalled;
+void ReceiveSimulated(uint32_t now) {
+    const uint64_t from = simpeer::Id();
+    if (!from) return;
+    simpeer::Tick(now, g_local);
+    static animation::Frame pose;
+    if (models::LocalPose(now, pose)) simpeer::Pose(now, pose);
+    // Called only once it decides on its own, since a newcomer follows whoever decides already, whatever its id.
+    if (!g_simulatedCalled && simpeer::Deciding()) { g_simulatedCalled = true; g_peers.Call(from, now); }
+    unsigned char buffer[sizeof(coop::NpcMessage)];
+    uint32_t size = 0;
+    while (simpeer::Take(7, buffer, sizeof buffer, &size)) g_peers.Receive(from, buffer, size, now);
+    unsigned char chunk[sizeof(animation::Chunk)];
+    while (simpeer::Take(8, chunk, sizeof chunk, &size)) models::ReceivePose(g_peers, from, chunk, size, now);
+    while (simpeer::Take(9, buffer, sizeof buffer, &size)) ReceiveEvent(from, buffer, size, now);
+    while (simpeer::Take(10, buffer, sizeof buffer, &size)) g_world.ReceiveNpcs(g_peers, from, buffer, size, now);
 }
+#endif
 
 void SendPose(uint32_t now) {
     static uint32_t sentAt = now - animation::kEveryMs, sequence = 0;
@@ -225,6 +242,29 @@ struct Text {
     }
 };
 
+int Metres(const float a[3], const float b[3]) {
+    return int(sqrtf((a[0]-b[0])*(a[0]-b[0]) + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2])) / 100.f + .5f);
+}
+
+void SceneText(Text& text, uint32_t now) {
+    const scenes::Status scene = scenes::Current();
+    wchar_t name[64] = L"";
+    if (scene.watching) {
+        steam::Name(scene.watching, name, 64);
+        text.Add(L"Watching %ls", name);
+    } else if (scene.holding) {
+        for (int i = 0; i < coop::kMaxPeers; ++i) {
+            const auto* remote = g_peers.at(i).peerSnapshot(now, coop::kLostAfterMs);
+            if (!remote || !coop::SameArea(g_local, *remote)) continue;
+            steam::Name(g_peers.at(i).peer(), name, 64);
+            text.Add(L"%ls is too far: %d m", name, Metres(remote->position, scene.spot));
+        }
+    } else if (scene.invitedBy) {
+        steam::Name(scene.invitedBy, name, 64);
+        text.Add(L"%ls waits for you: %d m", name, Metres(g_local.position, scene.spot));
+    }
+}
+
 void Status(Text& text, bool ready, uint32_t now) {
     if (!ready) {
         text.Add(L"offline (Steam not ready)");
@@ -232,6 +272,7 @@ void Status(Text& text, bool ready, uint32_t now) {
     }
     text.Add(L"%d/4 connected | Models %d, animated %d (%ls)", g_peers.connected() + 1, models::Visible(), models::Animated(),
              g_models ? (g_preview ? L"preview" : L"on") : L"off");
+    SceneText(text, now);
     const bool details = g_details && g_selected < 0;
     if (details) {
         if (g_local.flags & coop::Playing) {
@@ -241,9 +282,12 @@ void Status(Text& text, bool ready, uint32_t now) {
                 text.Add(L"CP %d:%d | %hs", g_local.checkpointUnit, g_local.checkpoint, models::Status());
             else text.Add(L"Checkpoint unavailable | %hs", models::Status());
         } else text.Add(L"You: unavailable (%hs)", g_capture.reason);
-        if (g_kills.log().size() || kills::RuntimeBorn())
-            text.Add(L"Kills: %u shared, %u replayed here, %u not shared", unsigned(g_kills.log().size()), kills::Applied(),
-                     kills::RuntimeBorn());
+        if (g_peers.connected() && npcs::Alive()) {
+            const auto& claim = g_world.claim();
+            if (claim.deciding()) text.Add(L"Enemies: %d, this game decides", npcs::Alive());
+            else if (claim.decider()) text.Add(L"Enemies: %d, %u shared, %u could not be created", npcs::Alive(),
+                                               unsigned(g_world.book().paired()), unsigned(g_world.book().missing()));
+        }
     }
     if (g_full) text.Add(L"All 3 peer slots occupied; F8 disconnect");
     const auto* ringing = g_peers.Ringing();
@@ -321,6 +365,22 @@ void LogChanges(bool ready) {
         }
     }
 }
+void LogWorld() {
+    static uint64_t decider;
+    static uint32_t area;
+    static size_t deaths;
+    const auto& claim = g_world.claim();
+    if (claim.decider() != decider || claim.area() != area) {
+        decider = claim.decider();
+        area = claim.area();
+        Log("world: area %08x, %s", area, !decider ? "waiting" : claim.deciding() ? "this game decides" : "a friend's game decides");
+    }
+    if (g_world.deaths().size() != deaths) {
+        deaths = g_world.deaths().size();
+        Log("world: %u deaths on record", unsigned(deaths));
+    }
+}
+
 // Shows whether ticks keep their rate, also while the window is unfocused.
 void LogRate(uint32_t now) {
     static uint32_t start, ticks, last = ~0u;
@@ -353,10 +413,20 @@ void SetPreview(bool on) {
     if (on) g_models = true;
     Log("keys: local model preview %s", on ? "on" : "off");
 }
+#endif
 
-bool ReplayKill(uint32_t id) {
-    if (!(g_local.flags & coop::Playing)) return false;
-    return g_kills.log().Add({id, coop::AreaHash(g_local.area)}, false);
+#ifdef TRCOOP_AUTOTEST
+coop::World& World() { return g_world; }
+const coop::Snapshot& Local() { return g_local; }
+void DisconnectSimulated() {
+    if (!simpeer::Id()) return;
+    g_peers.HangUp(GetTickCount());
+    simpeer::Stop();
+}
+void ConnectSimulated(bool decides) {
+    DisconnectSimulated();
+    simpeer::Start(decides, steam::Self());
+    g_simulatedCalled = false;
 }
 #endif
 
@@ -369,15 +439,24 @@ void Tick() {
     if (ready) {
         Keys(now);
         Receive(now);
+#ifdef TRCOOP_AUTOTEST
+        ReceiveSimulated(now);
+#endif
     }
     const bool shooting = Shooting(now);
 #ifdef TRCOOP_AUTOTEST
     selftest::Tick(now, (g_local.flags & coop::Playing) && !strcmp(g_capture.reason, "ok"), g_peers.at(0).peer() != 0);
 #endif
     if (ready) g_peers.Tick(now, shooting, g_local);
-    if (ready) ShareKills();
-    kills::Publish(g_kills.log(), g_local);
-    models::Publish(g_peers, now, g_models, g_preview);
+    if (ready) {
+        g_world.SetSelf(steam::Self());
+        g_world.Tick(now, g_peers, g_local);
+    }
+    LogWorld();
+    npcs::Publish(g_world, g_peers, g_local);
+    scenes::Publish(g_world, g_peers, steam::Self(), g_local);
+    items::Tick(g_world, g_peers, g_local, now);
+    models::Publish(g_peers, now, g_models && !scenes::Playing(), g_preview);
     if (ready) SendPose(now);
     LogChanges(ready);
 

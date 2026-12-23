@@ -1,0 +1,662 @@
+#include <initializer_list>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "scene.h"
+
+using namespace coop;
+static int failures;
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
+
+constexpr SceneKey kBow{49, 2}, kWolves{49, 5};
+
+// Machines with a script each: a trigger asks for a scene, the scene runs for some time once let through.
+struct Net;
+struct Machine {
+    uint64_t id = 0;
+    SceneGate gate;
+    float position[3]{};
+    bool dead = false, playing = true, busy = false, linked = true;
+    SceneKey trigger{}, asked[4]{}, running{};
+    float triggerAt[3]{}, triggerRange = 60;
+    bool armed = false;
+    int area = 0, askedCount = 0, started = 0, direct = 0, moved = 0, deaths = 0;
+    uint32_t runUntil = 0, startedAt = 0, sceneMs = 5000;
+};
+struct Net {
+    Machine m[4];
+    int players;
+    uint32_t now = 100000, delay = 100, sampleLag = 0;
+    struct Item { int from, to; uint32_t at; SceneEvent event; } queue[4096];
+    int count = 0;
+    float shown[4][3]{};
+    uint32_t shownAt[4]{};
+
+    explicit Net(int n) : players(n) {
+        for (int i = 0; i < n; ++i) { m[i].id = uint64_t(i + 1); m[i].gate.SetSelf(m[i].id); m[i].position[0] = 1000.f * float(i); }
+    }
+    SceneInput Input(int i) {
+        SceneInput in{};
+        Machine& me = m[i];
+        in.now = now; in.playing = me.playing; in.dead = me.dead; in.busy = me.busy;
+        in.running = me.runUntil > now;
+        memcpy(in.position, me.position, sizeof in.position);
+        int slot = 0;
+        for (int j = 0; j < players; ++j) {
+            if (j == i) continue;
+            in.friends[slot++] = {m[j].linked && me.linked ? m[j].id : 0, m[j].linked && me.linked && !m[j].dead && m[j].playing && m[j].area == me.area,
+                                  {shown[j][0], shown[j][1], shown[j][2]}};
+        }
+        return in;
+    }
+    void Start(Machine& a, SceneKey key) { ++a.started; a.running = key; a.startedAt = now; a.runUntil = now + a.sceneMs; }
+    // True when the script's call was held.
+    bool Ask(int i, SceneKey key, bool loading = false) {
+        const bool held = m[i].gate.Ask(key, loading, Input(i));
+        if (!held) Start(m[i], key);
+        return held;
+    }
+    void Trigger(SceneKey key, float x) { for (int i = 0; i < players; ++i) { m[i].armed = true; m[i].trigger = key; m[i].triggerAt[0] = x; } }
+    void Run(uint32_t ms) {
+        for (uint32_t t = 0; t < ms; t += 50) {
+            now += 50;
+            for (int i = 0; i < players; ++i) if (now - shownAt[i] >= sampleLag) { shownAt[i] = now; memcpy(shown[i], m[i].position, sizeof shown[i]); }
+            for (int i = 0; i < players; ++i) {
+                Machine& a = m[i];
+                if (a.armed && !a.dead && fabsf(a.position[0] - a.triggerAt[0]) < a.triggerRange) { a.armed = false; Ask(i, a.trigger); }
+                SceneOrders out;
+                a.gate.Update(Input(i), out);
+                for (size_t k = 0; k < out.releaseCount; ++k) Start(a, out.release[k]);
+                if (out.direct) { ++a.direct; Start(a, out.scene); }
+                if (out.move) { ++a.moved; memcpy(a.position, out.to, sizeof a.position); }
+                if (out.die) { a.dead = true; ++a.deaths; }
+                CHECK(out.sendCount < kSceneSendMax);
+                for (size_t k = 0; k < out.sendCount; ++k)
+                    for (int j = 0; j < players; ++j) if (j != i && a.linked && m[j].linked) queue[count++] = {i, j, now + delay, out.send[k].scene};
+            }
+            int kept = 0;
+            for (int q = 0; q < count; ++q) {
+                if (queue[q].at > now) { queue[kept++] = queue[q]; continue; }
+                m[queue[q].to].gate.Receive(m[queue[q].from].id, queue[q].event, now);
+            }
+            count = kept;
+        }
+    }
+};
+
+static void TogetherWithOneActor() {
+    Net n(2);
+    n.Trigger(kBow, 500);
+    n.m[0].position[0] = 500;
+    n.Run(20000);
+    CHECK(n.m[0].gate.holding() && !n.m[0].started && !n.m[1].started);  // no time limit
+    uint64_t from; float spot[3];
+    CHECK(n.m[1].gate.Invited(&from, spot) && from == 1 && spot[0] == 500);
+    n.m[0].position[0] = 0;  // walks around meanwhile
+    n.m[1].position[0] = 20;
+    n.Run(3000);
+    CHECK(!n.m[0].started);  // together, but away from the spot
+    n.m[0].position[0] = 480;
+    n.m[1].position[0] = 580;
+    n.Run(1000);
+    CHECK(!n.m[0].started);  // a metre apart
+    n.m[1].armed = false;
+    n.m[1].position[0] = 520;
+    n.m[1].armed = true;
+    n.Run(1500);
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && n.m[1].direct == 0 && n.m[1].moved == 1);
+    CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1 && !n.m[0].gate.watching());
+    CHECK(n.m[1].startedAt - n.m[0].startedAt <= 200);
+    n.Run(3000);
+    CHECK(n.m[1].gate.watching() == 1);
+    n.Run(6000);
+    CHECK(!n.m[1].gate.watching() && !n.m[0].gate.acting() && !n.m[0].gate.holding() && !n.m[1].gate.holding());
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && !n.m[1].gate.Invited(&from, spot));
+}
+
+static void WatchersScriptNeverAsks() {
+    Net n(2);
+    n.m[0].position[0] = 500;
+    CHECK(n.Ask(0, kBow));
+    n.m[1].position[0] = 510;
+    n.Run(2500);
+    CHECK(!n.m[0].started && n.m[1].gate.watching() == 1);  // the watcher gets three seconds
+    n.Run(2000);
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && n.m[1].direct == 1);
+}
+
+static void MovingTheWatcherFiresItsTrigger() {
+    Net n(2);
+    n.m[1].triggerRange = 20;
+    n.Trigger(kBow, 500);
+    n.m[1].position[0] = 540;
+    n.m[0].position[0] = 500;
+    n.Run(2000);
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && n.m[1].direct == 0 && n.m[1].moved == 1);
+    CHECK(n.m[1].startedAt >= n.m[0].startedAt);
+}
+
+static void ActorLeavesTheOthers() {
+    Net n(3);
+    n.m[0].position[0] = 500;
+    CHECK(n.Ask(0, kBow));
+    n.Run(500);
+    n.m[1].position[0] = 500;
+    CHECK(n.Ask(1, kBow));
+    n.Run(500);
+    n.m[0].linked = false;
+    n.m[2].position[0] = 500;
+    n.Run(4500);
+    CHECK(n.m[1].gate.acting() && n.m[2].gate.watching() == 2);
+}
+
+static void BothAskAtOnce() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    CHECK(n.Ask(1, kBow) && n.Ask(0, kBow));
+    n.Run(2000);
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1);
+    CHECK(n.m[0].gate.acting() && !n.m[0].gate.watching() && n.m[1].gate.watching() == 1);
+}
+
+static void FirstOneActsWhateverTheId() {
+    Net n(2);
+    n.m[1].position[0] = 500;
+    CHECK(n.Ask(1, kBow));
+    n.Run(1000);
+    n.m[0].position[0] = 500;
+    CHECK(n.Ask(0, kBow));
+    n.Run(1500);
+    CHECK(n.m[1].gate.acting() && n.m[0].gate.watching() == 2 && n.m[0].started == 1 && n.m[1].started == 1);
+}
+
+static void StartsAtOnce() {
+    { Net n(1); CHECK(!n.Ask(0, kBow)); }
+    { Net n(2); n.m[1].dead = true; n.Run(100); CHECK(!n.Ask(0, kBow)); }
+    { Net n(2); n.m[1].playing = false; n.Run(100); CHECK(!n.Ask(0, kBow)); }
+    { Net n(2); n.Run(100); CHECK(!n.Ask(0, kBow, true)); }
+    { Net n(2); n.Run(100); n.m[0].busy = true; CHECK(!n.Ask(0, kBow)); CHECK(!n.m[0].moved && !n.m[1].moved); }
+    { Net n(2); n.Run(100); CHECK(n.Ask(0, kBow)); CHECK(n.Ask(0, kBow)); }
+}
+
+static void ChainedScenesGoOn() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.Ask(0, kBow);
+    n.Run(4000);
+    CHECK(n.m[0].gate.acting());
+    n.m[0].runUntil = n.m[1].runUntil = n.now;
+    n.Run(500);
+    CHECK(!n.Ask(0, kWolves) && !n.Ask(1, kWolves));
+    n.Run(3000);
+    CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+    n.Run(8000);
+    CHECK(!n.m[0].gate.acting() && !n.m[1].gate.watching() && n.m[1].started == 2);
+    n.m[0].runUntil = n.now + 1000;  // one the game ran without a script asking
+    n.Run(2500);
+    CHECK(!n.m[0].gate.acting() && !n.Ask(0, {49, 9}));
+}
+
+static void FriendWhoCannotComeReleases() {
+    for (int way = 0; way < 3; ++way) {
+        Net n(2);
+        CHECK(n.Ask(0, kBow));
+        n.Run(2000);
+        CHECK(!n.m[0].started);
+        if (way == 0) n.m[1].linked = false;
+        if (way == 1) n.m[1].dead = true;
+        if (way == 2) n.m[1].playing = false;
+        n.Run(200);
+        CHECK(n.m[0].started == 1 && !n.m[0].gate.holding() && !n.m[1].started);
+    }
+}
+
+static void FriendAlreadyPlayedIt() {
+    Net n(2);
+    n.m[1].linked = false;
+    n.Run(100);
+    CHECK(!n.Ask(0, kBow));
+    n.Run(8000);
+    n.m[1].linked = true;
+    CHECK(n.Ask(1, kBow));  // the first player was not connected when it happened, so nobody told this one
+    n.m[1].gate.Reset();
+    n.m[1].dead = true;
+    n.Run(100);
+    CHECK(!n.Ask(0, kWolves));
+    n.Run(8000);
+    n.m[1].dead = false;
+    n.Run(100);
+    CHECK(!n.Ask(1, kWolves));
+    CHECK(n.m[0].moved == 0);
+    n.m[0].gate.Reset();
+    n.m[1].gate.PeerReloaded(1);
+    n.Run(8000);
+    CHECK(n.Ask(1, kWolves));  // the friend went back before it, so both play it again
+}
+
+static void TwoDifferentScenes() {
+    Net n(2);
+    n.m[0].position[0] = 0;
+    n.m[1].position[0] = 2000;
+    CHECK(n.Ask(0, kBow) && n.Ask(1, kWolves));
+    n.Run(5000);
+    CHECK(!n.m[0].started && !n.m[1].started);
+    n.m[0].position[0] = 2010;
+    n.Run(4500);
+    CHECK(n.m[1].gate.acting() && n.m[0].gate.watching() == 2 && n.m[0].running == kWolves && n.m[0].started == 1);
+    n.Run(9000);
+    CHECK(n.m[0].gate.holding() && !n.m[1].gate.holding());
+    n.m[0].position[0] = n.m[1].position[0] = 5;
+    n.Run(4500);
+    CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1 && n.m[1].started == 2 && n.m[0].started == 2);
+}
+
+static void SameSpotTwoScenes() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    CHECK(n.Ask(0, kBow) && n.Ask(1, kWolves));
+    n.Run(4000);
+    CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+    CHECK(n.m[1].started == 1 && n.m[1].running == kBow && n.m[0].started == 1);
+    n.Run(20000);
+    CHECK(n.m[0].started == 2 && n.m[1].started == 2 && !n.m[0].gate.holding() && !n.m[1].gate.holding());
+}
+
+static void ActorDies() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.Ask(0, kBow);
+    n.Run(4000);
+    CHECK(n.m[1].gate.watching() == 1);
+    n.m[0].dead = true;
+    n.Run(500);
+    CHECK(n.m[1].deaths == 1 && !n.m[1].gate.watching() && !n.m[0].gate.acting());
+    for (int i = 0; i < 2; ++i) { n.m[i].dead = false; n.m[i].runUntil = 0; n.m[i].gate.Reset(); n.m[1 - i].gate.PeerReloaded(uint64_t(i + 1)); }
+    n.Run(200);
+    CHECK(n.Ask(0, kBow));  // again together
+}
+
+static void ControlComesBack() {
+    for (int way = 0; way < 5; ++way) {
+        Net n(2);
+        n.m[0].position[0] = n.m[1].position[0] = 500;
+        n.Ask(0, kBow);
+        n.Run(4000);
+        CHECK(n.m[1].gate.watching() == 1);
+        if (way == 0) n.m[0].linked = false;
+        if (way == 1) { n.m[1].dead = true; }
+        if (way == 2) n.m[1].gate.Reset();
+        if (way == 3) n.m[1].gate.PeerReloaded(1);
+        if (way == 4) n.m[0].gate.Reset();
+        n.Run(7000);
+        CHECK(!n.m[1].gate.watching());
+    }
+}
+
+static void StartNeverFollowed() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.Ask(0, kBow);
+    n.Run(300);
+    CHECK(n.m[1].gate.watching() == 1);
+    n.Ask(1, kBow);
+    n.m[0].linked = false;  // gone between start and play
+    n.Run(3000);
+    CHECK(!n.m[1].gate.watching() && n.m[1].started == 1 && !n.m[1].gate.holding());
+}
+
+static void AbandonedStartBecomesARequest() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.Ask(0, kBow);
+    n.Run(300);
+    CHECK(n.m[1].gate.watching() == 1 && n.Ask(1, kBow));
+    n.m[0].gate.Reset();  // the acting player's script is gone, the player is still there
+    n.Run(15000);
+    CHECK(n.m[1].started == 1 && n.m[0].started == 1 && !n.m[1].gate.holding());
+}
+
+static void WatchersCopyRunsLonger() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.m[0].sceneMs = 3000;
+    n.m[1].sceneMs = 9000;
+    n.Ask(0, kBow);
+    n.Run(10000);
+    CHECK(!n.m[0].gate.acting() && n.m[1].runUntil > n.now && n.m[1].gate.watching() == 1);
+    n.Run(6000);
+    CHECK(!n.m[1].gate.watching());
+}
+
+static void SceneThatNeverRuns() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.m[0].sceneMs = n.m[1].sceneMs = 0;
+    n.Ask(0, kBow);
+    n.Run(25000);
+    CHECK(!n.m[0].gate.acting() && !n.m[1].gate.watching());
+}
+
+static void FourPlayers() {
+    Net n(4);
+    n.m[2].position[0] = 500;
+    CHECK(n.Ask(2, kBow));
+    n.m[0].position[0] = n.m[1].position[0] = 490;
+    n.Run(3000);
+    CHECK(!n.m[2].started);  // the fourth can come and has to
+    n.m[3].position[0] = 530;
+    n.m[0].position[0] = 470;
+    n.Run(4500);
+    CHECK(!n.m[2].started);  // everyone close to the first, two of them not to each other
+    n.m[0].position[0] = 500;
+    n.Run(4000);
+    int watching = 0;
+    for (auto& a : n.m) { CHECK(a.started == 1); watching += a.gate.watching() == 3; }
+    CHECK(watching == 3 && n.m[2].gate.acting());
+}
+
+static void PositionsLag() {
+    Net n(2);
+    n.sampleLag = 500;
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.Ask(0, kBow);
+    n.Run(4500);
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1);
+}
+
+static uint32_t Random() { static uint32_t s = 12345; s = s * 1664525u + 1013904223u; return s >> 8; }
+static void NothingStaysHeldAlone() {
+    for (int round = 0; round < 300; ++round) {
+        Net n(3);
+        for (int step = 0; step < 40; ++step) {
+            const int i = int(Random() % 3);
+            Machine& a = n.m[i];
+            switch (Random() % 8) {
+            case 0: case 1: if (!a.dead && a.playing) n.Ask(i, {49, Random() % 3}); break;
+            case 2: a.position[0] = float(Random() % 3) * 20.f; break;
+            case 3: a.position[0] = 5000; break;
+            case 4: a.dead = !a.dead; if (!a.dead) { a.gate.Reset(); for (int j = 0; j < 3; ++j) if (j != i) n.m[j].gate.PeerReloaded(a.id); } break;
+            case 5: a.linked = !a.linked; break;
+            case 6: a.playing = !a.playing; if (a.playing) a.gate.Reset(); break;
+            case 7: a.busy = !a.busy; break;
+            }
+            n.Run(Random() % 1500);
+        }
+        n.m[1].linked = n.m[2].linked = false;
+        n.m[0].dead = n.m[0].busy = false;
+        n.m[0].playing = true;
+        n.Run(20000);
+        CHECK(!n.m[0].gate.holding() && !n.m[0].gate.watching() && !n.m[0].gate.acting());
+        if (failures) return;
+    }
+}
+
+static void OnlyThoseWhoCanComeArePulledIn() {
+    for (int way = 0; way < 2; ++way) {
+        Net n(3);
+        if (way == 0) n.m[2].area = 1;
+        if (way == 1) {  // has seen it alone
+            n.m[0].dead = n.m[1].dead = true;
+            n.Run(100);
+            CHECK(!n.Ask(2, kBow));
+            n.Run(9000);
+            n.m[0].dead = n.m[1].dead = false;
+            n.Run(100);
+        }
+        n.m[0].position[0] = 500;
+        CHECK(n.Ask(0, kBow));
+        n.m[1].position[0] = 510;
+        n.Run(4500);
+        CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+        CHECK(!n.m[2].gate.watching() && !n.m[2].moved && n.m[2].started == way);
+    }
+}
+
+static void Wall() {
+    const float spot[3] = {100, 0, 0}, east[2] = {1, 0};
+    float to[2]{};
+    auto at = [&](SceneWall& w, float x, float y, float z = 0, SceneKey key = kBow) { const float p[3] = {x, y, z}; return w.Step(key, spot, east, p, to); };
+    {   // she stops where she was, also when she walks into it at an angle
+        SceneWall w;
+        CHECK(!at(w, 100, 0) && !at(w, 97, 4));
+        for (int i = 0; i < 5; ++i) CHECK(at(w, 105, 12) && to[0] == 97 && to[1] == 4);
+        CHECK(!at(w, 80, 4) && !at(w, 60, 50) && at(w, 101, 60) && to[0] == 60);
+    }
+    {   // round it, from either side, and from above
+        SceneWall w;
+        CHECK(!at(w, 50, 0) && !at(w, 50, 1100) && !at(w, 150, 1100) && !at(w, 150, 900) && !at(w, 700, 0) && !at(w, 101, 0));
+        CHECK(!at(w, 99, 0) && at(w, 101, 0));
+        CHECK(!at(w, 101, 0, 600) && !at(w, 101, 0, 400));
+    }
+    {   // already past the spot of a second scene
+        SceneWall w;
+        CHECK(!at(w, 90, 0) && at(w, 110, 0));
+        CHECK(!at(w, 600, 0, 0, kWolves) && !at(w, 150, 0, 0, kWolves));
+        CHECK(at(w, 110, 0));  // a new wall, whatever the last one saw
+    }
+    {   // moved past it by the game
+        SceneWall w;
+        CHECK(!at(w, 50, 0) && !at(w, 350, 0) && !at(w, 90, 0) && at(w, 110, 0));
+        CHECK(!at(w, 350, 0) && !at(w, 150, 0));
+    }
+    for (int i = 0; i < 72; ++i) for (const float aside : {-400.f, -40.f, 0.f, 40.f, 400.f}) {  // every direction, both sides
+        const float angle = float(i) * 5 * 3.14159265f / 180, way[2] = {cosf(angle), sinf(angle)};
+        SceneWall w;
+        float p[3] = {0, 0, 0}, put[2];
+        auto place = [&](float along, float side) { p[0] = 1000 + way[0]*along - way[1]*side; p[1] = -500 + way[1]*along + way[0]*side; };
+        auto along = [&] { return (p[0] - 1000)*way[0] + (p[1] + 500)*way[1]; };
+        const float centre[3] = {1000, -500, 0};
+        place(-200, aside);
+        for (int step = 0; step < 100; ++step) {  // straight on, then sliding along it
+            const float slide = step < 60 ? 0.f : 3.f;
+            p[0] += way[0]*5 - way[1]*slide; p[1] += way[1]*5 + way[0]*slide;
+            if (w.Step(kBow, centre, way, p, put)) { p[0] = put[0]; p[1] = put[1]; }
+            CHECK(along() < .1f);
+        }
+        CHECK(along() > -5.1f);
+        for (int step = 0; step < 20; ++step) { p[0] -= way[0]*5; p[1] -= way[1]*5; CHECK(!w.Step(kBow, centre, way, p, put)); }
+    }
+    {   // the request came a step past the spot
+        SceneWall w;
+        CHECK(at(w, 110, 5) && to[0] == 100 && to[1] == 5);
+    }
+}
+
+static void SeenBeforeConnecting() {
+    Net n(2);
+    n.m[1].linked = false;
+    n.Run(100);
+    CHECK(!n.Ask(1, kBow));
+    n.Run(9000);
+    n.m[1].linked = true;
+    CHECK(n.Ask(0, kBow));
+    n.Run(1000);
+    CHECK(n.m[0].started == 1 && n.m[0].gate.acting() && n.m[1].started == 1 && !n.m[1].moved);
+}
+
+static void ActorsRequestIsGone() {
+    for (int way = 0; way < 2; ++way) {
+        Net n(2);
+        n.m[0].position[0] = 500;
+        CHECK(n.Ask(0, kBow));
+        n.Run(500);
+        n.m[1].position[0] = 600;
+        CHECK(n.Ask(1, kBow));
+        n.Run(500);
+        n.m[0].gate.Reset();  // the first one reloaded and stands elsewhere, never having left the area
+        if (way == 1) n.m[1].gate.PeerReloaded(1);
+        n.Run(500);
+        n.m[0].position[0] = 590;
+        n.Run(5000);
+        CHECK(n.m[1].gate.acting() && n.m[1].started == 1);
+    }
+}
+
+static void RequestsThatCrossed() {
+    Net n(2);
+    n.Run(100);
+    n.m[0].position[0] = 500; n.m[1].position[0] = 600;
+    n.Run(100);
+    CHECK(n.Ask(0, kBow) && n.Ask(1, kBow));
+    n.Run(1000);
+    n.m[1].position[0] = 520;
+    n.Run(3000);
+    CHECK(n.m[0].gate.acting() && !n.m[1].gate.acting() && n.m[1].gate.watching() == 1);
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1);
+}
+
+static void ForcedStarts() {
+    using Do = ForcedStart::Do;
+    const ForcedInput waiting{1000, true, false, true, false, false, true};
+    auto with = [&](uint32_t now, auto change) { ForcedInput in = waiting; in.now = now; change(in); return in; };
+    auto listed = [](ForcedInput& in) { in.listed = true; };
+    auto begun = [](ForcedInput& in) { in.listed = in.begun = true; };
+    {   // waits for its actors, loads them once, runs to its end
+        ForcedStart f;
+        CHECK(!f.active() && f.Update(waiting) == Do::nothing);
+        f.Begin(kBow, 1000);
+        CHECK(f.pending() && f.Update(waiting) == Do::nothing);
+        CHECK(f.Update(with(1500, listed)) == Do::load && f.Update(with(2000, listed)) == Do::nothing && f.pending());
+        CHECK(f.Update(with(9000, begun)) == Do::checkActors && f.active() && !f.pending());
+        CHECK(f.Update(with(60000, begun)) == Do::nothing);
+        CHECK(f.Update(with(60000, [&](ForcedInput& in) { begun(in); in.wanted = false; })) == Do::nothing);  // his copy ends first
+        CHECK(f.Update(with(60050, [](ForcedInput& in) { in.running = false; })) == Do::finish && !f.active());
+    }
+    struct Case { void (*change)(ForcedInput&); uint32_t now; Do expected, owned; };
+    const Case cases[] = {
+        {[](ForcedInput&) {}, 11000, Do::nothing, Do::nothing},
+        {[](ForcedInput&) {}, 11001, Do::stop, Do::finish},  // an actor that never loads
+        {[](ForcedInput& in) { in.wanted = false; }, 2000, Do::stop, Do::finish},
+        {[](ForcedInput& in) { in.dead = true; }, 2000, Do::stop, Do::finish},
+        {[](ForcedInput& in) { in.playing = false; }, 2000, Do::finish, Do::finish},
+    };
+    for (const auto& c : cases) for (int own = 0; own < 2; ++own) {
+        ForcedStart f;
+        f.Begin(kBow, 1000);
+        f.Update(with(1500, listed));
+        if (own) CHECK(!f.ScriptAsks(kBow));  // its own script came after all and goes on with it
+        const Do expected = own ? c.owned : c.expected;
+        CHECK(f.Update(with(c.now, c.change)) == expected && f.active() == (expected == Do::nothing));
+    }
+    {   // the game's script asks for another scene
+        ForcedStart f;
+        CHECK(!f.ScriptAsks(kWolves));
+        f.Begin(kBow, 1000);
+        CHECK(f.ScriptAsks(kWolves));
+        f.Update(with(1500, begun));
+        CHECK(!f.ScriptAsks(kWolves));  // running: the game itself replaces it
+        f.Begin(kWolves, 5000);
+        CHECK(f.pending() && f.Update(with(5050, listed)) == Do::load);  // nothing is left of the first
+    }
+}
+
+coop::LayerSet Pieces(std::initializer_list<int> layers) {
+    coop::LayerSet s{{1, 0, 0, 0}};
+    for (int k : layers) s.Set(k, true);
+    return s;
+}
+void SavedMeanwhile() {
+    const auto own = Pieces({0, 31}), loaded = Pieces({0, 5, 31}), theirs = Pieces({0, 5, 6});
+    coop::LayerLoan loan;
+    loan.Begin(49, 60, own, loaded, theirs);
+    loan.Orders([](int, coop::LayerLoan::Do) {});
+    CHECK(loan.InPlace(theirs) && !loan.InPlace(own));
+    // Another block, then the pieces of units 7 and 49.
+    static uint32_t save[2 + (0xc10 + 2 * 0x3c) / 4];
+    const uint32_t length = sizeof save / 4 - 2;
+    save[0] = 2 << 8 | 4;
+    save[2] = length << 8 | 11;
+    save[2 + 0xc0c / 4] = 2;
+    coop::LayerSet* unit[2];
+    for (uint32_t i = 0; i < 2; ++i) {
+        uint32_t* entry = save + 2 + (0xc10 + i * 0x3c) / 4;
+        entry[1] = i ? 49 : 7;
+        unit[i] = reinterpret_cast<coop::LayerSet*>(entry + 3);
+        for (int k = 0; k < 3; ++k) { unit[i][k] = theirs; unit[i][k].Set(12, true); }
+    }
+    auto* bytes = reinterpret_cast<uint8_t*>(save);
+    // Saved before the scene, when the story showed other pieces: stays as it is.
+    loan.Remember(bytes, sizeof save);
+    CHECK(!loan.Correct(bytes, sizeof save) && unit[1][0].Has(6));
+    unit[1][0].Set(13, true);  // saved again
+    CHECK(!loan.Correct(bytes, sizeof save - 4));  // cut short: untouched
+    CHECK(loan.Correct(bytes, sizeof save));
+    CHECK(!memcmp(&unit[0][0], &unit[0][1], sizeof(coop::LayerSet)) && unit[0][0].Has(6) && !unit[0][0].Has(31));
+    const auto& shown = unit[1][0];
+    CHECK(shown.Has(31) && !shown.Has(5) && !shown.Has(6) && shown.Has(12) && shown.Has(13));
+    CHECK(unit[1][2].Has(5) && !unit[1][2].Has(6) && unit[1][2].Has(31));
+    CHECK(!loan.Correct(bytes, sizeof save));
+    save[0] = 0;
+    CHECK(!loan.Correct(bytes, sizeof save));
+    loan.Drop();
+    save[0] = 2 << 8 | 4;
+    unit[1][0] = theirs;
+    CHECK(!loan.Correct(bytes, sizeof save));
+}
+void FloorFirst() {
+    const auto own = Pieces({0, 31}), theirs = Pieces({0, 6}), both = Pieces({0, 6, 31});
+    coop::LayerLoan loan;
+    loan.Begin(49, 60, own, own, theirs);
+    CHECK(!loan.Arrived(own, own));
+    int on = 0, off = 0;
+    auto count = [&](int, coop::LayerLoan::Do what) { ++(what == coop::LayerLoan::Do::on ? on : off); };
+    loan.Orders(count, false);
+    CHECK(on == 1 && off == 0 && !loan.Arrived(own, own) && !loan.Arrived(both, own) && loan.Arrived(both, both) && !loan.Settled(both, both));
+    loan.Orders(count, true);
+    CHECK(on == 1 && off == 1 && loan.Settled(theirs, theirs));
+    loan.Return();
+    loan.Orders(count, false);
+    CHECK(on == 2 && off == 1 && !loan.Arrived(theirs, theirs) && loan.Arrived(both, both));
+}
+void Home() {
+    const float stood[3] = {100, 100, 500}, fell[3] = {110, 95, 380}, moved[3] = {100, 400, 500};
+    CHECK(coop::NearHome(stood, fell) && !coop::NearHome(stood, moved) && !coop::NearHome(fell, stood));
+}
+void BorrowedPieces() {
+    using Do = coop::LayerLoan::Do;
+    const auto own = Pieces({0, 31, 40}), loaded = Pieces({0, 5, 31, 40}), theirs = Pieces({0, 5, 6, 63});
+    coop::LayerLoan loan;
+    Do did[128]{};
+    int orders = 0;
+    auto note = [&](int layer, Do what) { did[layer] = what; ++orders; };
+    loan.Begin(49, 60, own, loaded, theirs);
+    CHECK(loan.active() && loan.unit() == 49 && !loan.Settled(own, loaded));
+    loan.Orders(note);
+    CHECK(orders == 4 && did[5] == Do::on && did[6] == Do::on && did[31] == Do::hide && did[40] == Do::hide);  // 63: not in this game
+    loan.Orders(note);
+    CHECK(orders == 4);
+    const auto shown = Pieces({0, 5, 6});
+    CHECK(!loan.Settled(own, theirs) && !loan.Settled(shown, Pieces({0, 5})) && loan.Settled(shown, shown));
+    CHECK(loan.Added(6) && loan.Added(5) && !loan.Added(0) && !loan.Added(31));
+    loan.Follow(Pieces({0, 5, 7}));  // the friend's story goes on
+    loan.Orders(note);
+    CHECK(orders == 6 && did[6] == Do::off && did[7] == Do::on && loan.Added(6));
+    loan.Return();
+    loan.Follow(theirs);  // a late message
+    orders = 0;
+    loan.Orders(note);
+    CHECK(orders == 4 && did[31] == Do::on && did[40] == Do::on && did[5] == Do::hide && did[7] == Do::off);
+    CHECK(loan.returning() && loan.Settled(own, own) && !loan.Settled(Pieces({0, 7, 31, 40}), own));
+    CHECK(loan.Settled(Pieces({0, 12, 31, 40}), own));  // switched on meanwhile by the own story: stays
+    loan.Drop();
+    CHECK(!loan.active());
+    loan.Orders(note);
+    CHECK(orders == 4);
+}
+
+int main() {
+    BorrowedPieces();
+    Home();
+    SavedMeanwhile();
+    FloorFirst();
+    ForcedStarts();
+    Wall(); SeenBeforeConnecting(); ActorsRequestIsGone(); OnlyThoseWhoCanComeArePulledIn(); RequestsThatCrossed();
+    TogetherWithOneActor(); WatchersScriptNeverAsks(); MovingTheWatcherFiresItsTrigger(); ActorLeavesTheOthers();
+    BothAskAtOnce(); FirstOneActsWhateverTheId(); StartsAtOnce();
+    ChainedScenesGoOn(); FriendWhoCannotComeReleases(); FriendAlreadyPlayedIt(); TwoDifferentScenes(); SameSpotTwoScenes();
+    ActorDies(); ControlComesBack(); StartNeverFollowed(); AbandonedStartBecomesARequest();
+    WatchersCopyRunsLonger(); SceneThatNeverRuns(); FourPlayers(); PositionsLag();
+    NothingStaysHeldAlone();
+    printf(failures ? "scene_test: FAILED\n" : "scene_test: ok\n");
+    return failures != 0;
+}

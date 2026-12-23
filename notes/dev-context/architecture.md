@@ -1,6 +1,6 @@
 # Co-op prototype: how it works
 
-Latest extension: [shared kills of placed NPCs](../progress/shared-kills.md) (reliable Steam channel 9, `killlog.cpp`, `kills.cpp`). Before it: [remote models and animation](../progress/remote-models-animation.md). `kProtocol = 4`: control/state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. The older link description below covers the original header. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Remote visual instances are implemented; world authority and shared save application remain unimplemented.
+Latest extension: [shared enemies, scenes and story items](../progress/shared-world.md) (`kProtocol` 5). Before it: [remote models and animation](../progress/remote-models-animation.md). Control and state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Shared saves are not implemented.
 
 Current transport extension: `peers.cpp` owns three independent links per local player. It routes packets by Steam ID, refuses additional peers at capacity and retains invitation rejection history across slot reuse. The UI lists each link and accepts/dismisses the first displayed invitation; F8 without an invitation disconnects all links. `steam.cpp` queues up to 16 distinct friend requests per callback burst. There is no host, common roster or forwarding: a four-player transport test requires six pairwise connections. See [multi-peer progress](../progress/multi-peer.md) for checks and the remaining story-co-op work. The link wire format below remains unchanged.
 
@@ -15,6 +15,7 @@ No executable instructions are patched. The mod attaches through an import, meth
 | Load | The DLL is named `faultrep.dll` and sits beside `TombRaider.exe`. The game imports `faultrep.dll` statically, so Windows maps the game-folder copy. `proxy.cpp` loads the system `faultrep.dll` from the system directory and forwards its 18 exports (2 by ordinal) with a bare jump, which needs no signatures. | Windows applies the `AcGenral` compatibility shim to `TombRaider.exe`; it loads the system `version.dll`, `winmm.dll` and `msacm32.dll` before the game's imports bind, so proxies with those names are never loaded. `faultrep.dll` is a static import the shim does not take. |
 | Tick | `DllMain` swaps the game's import-table entry for `SteamAPI_RunCallbacks`. The replacement calls the original, then `mod::Tick`. | The tick runs on the thread the game pumps Steam callbacks on, so every Steam call is on the right thread, and it starts only after the game has initialised Steam. |
 | Drawing | `overlay.cpp` creates a throwaway Direct3D 11 device and swap chain on a hidden window and replaces slot 8 (`Present`) of the `IDXGISwapChain` method table. The table is shared by the swap chains of the process, so the game's `Present` calls go through the hook. | No inline detour. The back buffer is taken and released on each call, so a resolution change needs no extra hook. |
+| Script and update hooks | `engine::SwapSlot` replaces single function pointers in the exe's read-only data: scene start registration, the question whether a scene's actors are ready, three prompt nodes, the ability node and the removal callback. Each expected value and entry point is checked first; on another exe the feature stays off. | No code bytes change. |
 | Game state | `game.cpp` reads the local player's shot counter with `ReadProcessMemory` on its own process. An exe check (PE timestamp, image size, the 6 bytes of the counter increment) gates it. | Game pointers go stale across level loads; a failed read means "not firing" instead of a crash. On another exe build only shot detection switches off. |
 
 ## Threads and data flow
@@ -31,7 +32,7 @@ Puppets use independent DX11 render instances of the source's selected outfit me
 
 - The mod calls the flat C exports of the game's own `steam_api.dll`, resolved with `GetProcAddress`; no SDK files are vendored. Interface versions: `SteamUser019`, `SteamUtils009`, `SteamFriends015`, `SteamNetworking005`. Signatures and struct layouts follow Steamworks SDK 1.42.
 - Incoming session requests (`P2PSessionRequest_t`, callback id 1202) arrive through a callback object built by hand for `SteamAPI_RegisterCallback`: method table at offset 0, `uint8` flags at 4, `int` id at 8, and a table of 3 `__thiscall` slots with `Run(param)` in slot 1. MSVC, which built `steam_api.dll`, orders the two `Run` overloads the reverse of their declaration; a C++ class compiled by Zig would not match.
-- Transport: the old `ISteamNetworking` P2P API: channel 7 packets, channel 8 pose chunks (unreliable), channel 9 kill records (reliable). The game reads no Steam P2P channel and registers no session-request callback ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)). Call and state packets go unreliable; hang-up goes reliable. Relay stays allowed: Steam picks direct or relay, and `GetP2PSessionState` reports which.
+- Transport: the old `ISteamNetworking` P2P API: channel 7 packets, channel 8 pose chunks (unreliable), channel 9 world events (reliable), channel 10 enemy lists (unreliable). The game reads no Steam P2P channel and registers no session-request callback ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)). Call and state packets go unreliable; hang-up goes reliable. Relay stays allowed: Steam picks direct or relay, and `GetP2PSessionState` reports which.
 - Only Steam friends can ring: session requests and packets from anyone else are dropped.
 - The game's `steam_api.dll` exports no `ISteamNetworkingMessages` functions; reaching that interface through the client is unprobed ([steam-and-eos.md](../p2p-knowledge/steam-and-eos.md)).
 
@@ -44,15 +45,25 @@ Puppets use independent DX11 render instances of the source's selected outfit me
 - Timing: a packet every 100 ms and on each change of the firing flag; lost after 3 s without packets, recovering when packets resume; a call gives up after 60 s. A dismissed caller stays muted until 60 s after its calls stop.
 - A packet with a wrong magic, size or sender is dropped. A different protocol version from the chosen friend shows as "friend runs another mod version". Any layout change bumps `kProtocol`; the build id does not take part in the check, so two builds of the same protocol interoperate.
 
-## Kill sharing
+## Shared world
 
-`killlog.cpp` (no Windows calls, tested by `tests/killlog_test.cpp`) holds the session set of kills and the wire format; `kills.cpp` is the game side. Details, limits and the experiment list: [shared-kills.md](../progress/shared-kills.md).
+Each game keeps simulating its own world; the mod aligns the parts the players meet. The pure modules make no Windows calls and are tested with simulated machines (`tests/world_test.cpp`, `tests/scene_test.cpp`). The engine side runs in the game's update callback, which was seen on the same thread as the tick; on another thread the engine side switches itself off. Results and open questions: [shared-world.md](../progress/shared-world.md).
 
-- A kill is `{introUniqueID, area hash}`. Ids below `0x40000000` come from level data and are the same on every machine (**analysis**); runtime births are not shared.
-- Detection: a hand-built `PlayerActionListener` registered with the game's dispatcher; its slot 8 runs for every death blamed on a local `Player`. It only queues the victim id; the Steam thread sends it on channel 9 (reliable, `kProtocol` 4, at most 64 records of 8 bytes per message) to every connected link.
-- Replay (**unverified** in the game): the engine update callback in `kills.cpp` finds the instance, fills a `DamageData` that blames the local Lara and calls `SetDamageData` then `AdjustHealth(-hp)`. The game's own death path then grants the local kill credit and leaves a carcass to loot. Loot, region budgets and hunting XP stay per machine.
-- The set is bounded (1024), resent whole to a link that connects, kept for the whole game session (a restarted game starts with an empty set and receives it from a peer that is still running). A reload of a level or checkpoint reopens remote records so enemies that came back are killed again.
-- Only the replay of runtime-born NPCs has run in the game; placed NPCs, sending and loot are **unverified** (progress note).
+| Files | Role |
+|---|---|
+| `world.h/.cpp` | Wire format, which game decides in an area, pairing of enemies, deaths, story item set |
+| `npcs.h/.cpp` | Reads the local enemies, moves, hurts, kills, creates and removes them |
+| `scene.h/.cpp` | When a scene waits, starts, and who acts |
+| `scenes.h/.cpp` | Holds the script's start call, keeps Lara before the spot, feeds the actor's inputs to the watcher |
+| `items.h/.cpp` | Watches and grants story items and script-given abilities |
+| `engine.h/.cpp` | Guarded reads, instance walk, slot swap |
+
+- **Enemies.** Ids are local counters, so games match enemies by type and place. The first game in an area claims it and sends its list on channel 10 (unreliable, every 100 ms, up to 24 entries per part). An empty list is still a claim. Of two claims the lowest Steam ID wins; 3 s of silence ends one. The other games pair their own enemies instead of replacing them, so their level scripts still see their enemies die. AI stays on everywhere, because the deciding game has no second Lara to attack.
+- **Damage.** A health drop the mod did not cause goes to the deciding game on channel 9 (reliable). Deaths use the game's damage path with the local Lara as attacker, so each player gets the credit and a body to loot. Death records stay for the session, so a new deciding game or a reloaded player agrees on who is dead. After a reload with no friend in the area, the deaths since the checkpoint are forgotten.
+- **Scenes.** Level scripts start scenes through one native function, registered by a type init method whose pointer lies in read-only data. The mod swaps that pointer before the game registers its types. A held call keeps a counted reference to the scene and tells the script it succeeded; the script then waits for the scene as usual, so a held start is always released, or dropped when the player dies or play stops for a load.
+- **Level pieces of a scene.** A scene the watcher's script did not ask for belongs to another point of the story, where other pieces of the level are shown. The acting game sends its pieces for the scene's unit, the watcher shows the same ones (`LayerLoan`) and returns to its own afterwards. The game may save meanwhile, even within one frame, so no request is held back: the save copy in memory gets the own pieces on the next frame and is written again. Objects of borrowed pieces are marked as not to be saved.
+- **Watching.** The acting game sends its action states on channel 9. The watching game switches its controller's own input source off and the network source on. Script button prompts read the device directly, so three script node methods are wrapped as well. The struggle meter is copied, because mashing depends on the frame rate.
+- **Items.** Only types that are listed as story items, and that the player had none of, are shared. A player's own things are sent to each new link and forgotten when the loaded save does not hold them; a friend's entries go with the link.
 
 ## Shot detection
 

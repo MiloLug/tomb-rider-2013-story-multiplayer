@@ -7,7 +7,7 @@
 - The panel and log identify each connection independently. Local shots go to every connected peer; the square also reflects any directly connected peer's shot.
 - Steam callback requests use a bounded, deduplicated FIFO instead of a single overwritten ID. Non-friend requests are filtered before entering the queue.
 - Unknown packet types, non-boolean firing flags, nonzero reserved bytes, null data and sender zero are rejected. Only a valid call from an unknown peer can allocate a connection slot.
-- Packet layout is unchanged by this change. Protocol: see [shared-kills.md](shared-kills.md) for the current version. Old builds can still form one link but cannot participate with three simultaneous peers.
+- Packet layout is unchanged by this change. Protocol: see [shared-world.md](shared-world.md) for the current version. Old builds can still form one link but cannot participate with three simultaneous peers.
 
 This is **not a shared campaign session**: no host, roster, automatic mesh, remote player spawning, world replication or shared persistence exists yet. The limit of four describes a fully connected transport test, not a global party-size enforcement mechanism. Different machines can have different sets of peers.
 

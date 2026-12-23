@@ -23,5 +23,8 @@ bool Install();
 void Publish(const Panel& panel);
 void Draw(IDXGISwapChain* chain);
 unsigned long Frames();
+#ifdef TRCOOP_AUTOTEST
+void AfterDraw(void (*visit)(IDXGISwapChain*));  // called before every Present, on its thread
+#endif
 
 }  // namespace overlay

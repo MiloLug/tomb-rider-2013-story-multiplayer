@@ -1,0 +1,103 @@
+# Shared enemies, scenes and story items
+
+Status 2026-12-23: written, tested on one computer with a simulated friend, nothing committed. Protocol 5. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+
+## Rules the user set
+
+- One game decides the enemies of an area; damage and deaths count for everyone; each player loots every body once.
+- The first player to reach a scene acts, the others watch their own copy, and their buttons do nothing. If the actor dies, all restart.
+- A scene waits, without a key or time limit, only while a friend can come. Lara is only kept from passing the spot.
+- Players must be within half a metre. 50 game units are used; that was reachable, so it was not widened.
+- Shared: story weapons, tools and abilities. Everything else is separate.
+- With three or four players the first acts and the rest watch; the lowest Steam ID wins a tie; every pair must be connected.
+
+## Experiments (one computer, save slot 2 unless stated)
+
+| Question | Result | Run |
+|---|---|---|
+| Move a live NPC while its AI runs | Engine position sync (`0x3ae370`, type 8): mean error 69 units, worst 324. Instance position setter (`0x2f96c0`): mean 1.3, worst 4.2. Lara was hurt during both; which of the three loaded enemies hurt her was not recorded | `20261223-201705` |
+| Create a missing NPC | Object 300 (human) and 146 appear within a frame when loaded; 146 loaded in 125 ms. A human is two instances: a holder and an NPC section. Killing the copies and looting them is unverified | `20261223-201131` |
+| Hook the scene start | The type init slot fires after the DLL loads and the script table then holds the mod's function. A request made by a real level script was not seen yet | `20261223-201131` |
+| Hold and release a scene | Lara walked 563 units while the start was held for 2.5 s. After release scene 3 of unit 49 ran 13.3 s and control came back | `20261223-202438` |
+| Injected actions while the player's own input is off | Movement works. Struggles and script prompts are untested | `20261223-200945` |
+| Stand close to the puppet | Least distance 1 unit: the puppet does not block, so 50 units (about half a metre) is usable | `20261223-201705` |
+| Give a story item | Object 68 (type 0) was owned 79 ms after `LoadItem`, whose return value was false. A second call is untested | `20261223-202438` |
+
+A scene starts only when its actors are loaded: the test had to activate their stream layers.
+
+Run `20261223-202438` ended in a crash 30 s into a forced scene 2, in the renderer (`0x22d32e`, null buffer), with no mod code on the stack. Windows logged a PCI Express hardware error two seconds earlier and the user reported that the GPU dropped. Run `20261223-202957` repeated the scene and passed the frame of the crash (831) up to about frame 1290 of 1389, where the test's time limit ended it.
+
+### Scenes started without the player's own script
+
+A watcher whose own script does not ask for the scene within 3 s gets it started by the mod. Such a scene plays at another point of the story, and these things were wrong, most of them seen in 49:0 (`archer_intro`, the scavengers find Lara):
+
+| Fault | Cause | Now |
+|---|---|---|
+| A body and an arrow were missing | The save held a later state of them, so the scene left them out | Created for the scene only and kept out of the save |
+| No crates behind Lara, no grass, no wreckage | The level's pieces for that part of the story were off | The acting player's game sends which pieces are on, the watcher shows the same ones and gets the own ones back when the scene is over. A save made meanwhile gets the own ones too |
+| Lara hung in the air for up to 0.9 s before the scene | Her own pieces went off while the friend's were still loading | Pieces are added first, the others go off when the scene is ready to start; the same on the way back |
+| In 49:4 Lara lost her ground for the whole scene | She is not in that scene and stays where she is | Pieces are borrowed only for scenes with Lara |
+| Lara once stood 122 lower after the scene | The game puts her back and looks for ground; the bridge was one of her own pieces and not yet back | She is held at her old place while pieces are exchanged, unless the scene took her more than 200 units away |
+
+The scene now runs with all actors and with the friend's pieces, and the own pieces were back 27 ms after its end (run `20261223-233746`). The pieces are only borrowed when the acting player's game has sent its list. In the self-test the simulated friend gets that list from the game's files through `tests/ingame/run.ps1`; before 2026-12-24 the set `moves` got none, played the scene without crates and grass, and passed. It fails without the list now. How to check any other scene the same way: [scene-format.md](../tr2013-modding-knowledge/scene-format.md#checking-another-scene).
+
+The collapsed face in 49:3 is in the game's own scene file: it was animated for another man's face, and the live bones equal the file. Whether the story ever plays that scene is unverified. The dead man of 49:2 stands where the file puts him.
+
+## Self-test
+
+`pwsh tests/ingame/run.ps1 -Slot <N>`, run on the final code:
+
+| Run | Save | Result |
+|---|---|---|
+| `20261223-212910` | slot 2 | PASS, all 20 shared-world steps |
+| `20261223-213128` | slot 1 | PASS; the scene steps were skipped (no scene in this level) and so was the item step (nothing was missing) |
+
+Controls, each with one deliberate fault, fail at the step that guards it: enemy pull off (`20261223-210255`, `npc-drive`), wall off (`20261223-205603`, `scene-fence`), Lara thrown back at the wall (`20261223-212716`, `scene-fence`, drift 19 against 0).
+
+What the run found and what was changed:
+
+- **Enemy put back every frame.** A walking enemy's motion control restores its own copy of the position. The mod now moves the body (`0x2f96c0`) and updates that copy (`0x3ae370`).
+- **Trembling against walls** (seen by the user). The mod pushed the enemy into rock and the game pushed it out, every frame. An undone pull is now followed by one second of rest. An enemy more than 2 m off for 1.5 s is placed directly; if that does not hold, the wait doubles up to 12 s. The self-test fails when ten or more pulls are undone.
+- **Lara drifting when blocked** (seen by the user). Each step past the spot of a held scene threw her 20 units back, and she walked on into it. She is now put back at her last place in front of the spot, so she stands still. Whoever walks round the spot is left alone. The self-test steers Lara itself in this step, so some movement there is the test.
+- **Deaths counted twice after a reconnect.** Both sides send their records at every connect, and the copies would have killed one more enemy each. A record is now stored once.
+
+What the review found by reading the code, fixed and covered by unit tests unless noted:
+
+- Alone, kills since the checkpoint were repeated by the mod after a reload.
+- Story items of one save could be given to another save.
+- A scene start pulled in players who were in another level or had seen the scene.
+- A scene asked for during a reload could be lost, and one held before a level change stayed held (engine side, no unit test).
+- After watching, the own controls could stay off when play stopped for a moment (engine side, no unit test).
+- A game slowed down in the background, or one long frame, counted as a reload.
+- Deaths during a lost connection were never told, and two friends who offered the same enemy gave two copies (both found by `tests/soak_test.cpp`).
+- A friend's model got shorter bones while turning, because two poses were averaged. The bones are now turned instead.
+- An enemy that died while its copy was still loading was created anyway, and one killed before the other game listed it came back.
+
+## Limits
+
+- Enemies follow the shared place loosely: up to 1 m is left alone, and the self-test accepts up to 2 m.
+- A friend who is connected and in the area but never comes keeps the scene waiting. Hanging up (F8) ends it.
+- Scripted sequences of the "hosted" kind are not held, only the acting player's inputs are copied. No such sequence was tested.
+- Struggles with animals in open space stay with the attacked player.
+- A scene started directly gets the friend's actors and level pieces of its own unit, not of neighbouring units, and no blood, wounds or clothes a level script would have set before it.
+- A level piece the watcher's own story switches on during such a scene is off again afterwards, if the friend showed it too. The two cannot be told apart.
+- In scenes without Lara, such as 49:4, the watcher sees their own level pieces, not the friend's, and is still held as a watcher while the acting player can move freely.
+- In 17 of the 146 scenes no single state of the level holds all actors. An actor standing in one of the watcher's own pieces could then vanish when that piece goes off. Not seen in a run.
+- A checkpoint object inside a borrowed level piece, touched while the scene runs, would become the watcher's checkpoint. Not seen in a run; Lara is led by the scene during that time.
+- A save made during the scene is told from an older one by its level pieces. If the friend's pieces equal those of the watcher's older save, but not the pieces shown before the scene, it is not corrected.
+- Inputs in struggles and script button prompts on the watcher's side are written but were never seen working in the game.
+- The main-menu hang after a reload ([notes](../tr2013-modding-knowledge/placed-npcs-and-kills.md#main-menu-hang)) has no known cause. The listener of protocol 4 is gone, which may or may not matter.
+
+## Two-player test list
+
+Both players: same `faultrep.dll`, same story point, connected before the first enemy. Keep `trcoop.log` of both.
+
+1. Hunting area: the same animals in the same places? One player kills, both can loot. Does any enemy tremble or jump?
+2. Fight with people: damage by both, deaths on both sides, a friend who joins in the middle.
+3. The three wolves scene: "too far" text, free walking, Lara stops at the spot, start when close, watcher's buttons dead, control back afterwards.
+4. In that scene, faces, blood and wounds: compare both screens, and look for `started without its own script` in the watcher's log.
+5. A failed button sequence: both die and restart.
+6. First bow and first pistol: both have it, once.
+7. Checkpoint reload on one side only, then on both: no enemy missing or killed twice.
+8. Disconnect and reconnect while watching: control comes back.
+9. A third player.

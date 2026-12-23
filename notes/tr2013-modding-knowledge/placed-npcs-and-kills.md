@@ -18,6 +18,13 @@ One solo play session of about 17 minutes with a temporary Dev build (20261215-1
 - **observed**: after a death and checkpoint reload the Lara kill counter and XP went back to the checkpoint values (`kills 19 -> 17`, `xp 3270 -> 3240`). A replayed kill therefore earns its XP and kill credit again.
 - **observed**: the first NPC census after a reload (0 s and 2 s) showed 0 or 1 NPCs; whether the enemies come back with the same ids after a reload was not seen (the game hung 2 s after the second reload).
 
+## Creating and moving NPCs (single-computer runs, 2026-12-23)
+
+- **observed**: `BirthInstance` (`0x48DDC0`) with a null intro creates NPCs of objects 300 (human) and 146. Object 146 was not loaded; `LoadObject` (`0x1CFAE0`) had it ready after 125 ms.
+- **observed**: a human is two instances. The created one is a holder without the NPC flag; its NPC section has the next id and points to the holder at instance `+0x60`.
+- **observed**: `Instance::MovePosition` (`0x2F96C0`) moves a live NPC while its AI runs. Small steps toward a place behind rock are undone every frame by the game's own movement, so an enemy held up like that has to be placed there in one step.
+- **observed**: an NPC pulled over a cliff edge falls and slides like one that walked there.
+
 ## Main-menu hang
 
 - **observed**: after death (`15:51:55`), checkpoint reload (`15:52:00`), pause and "go to main menu" the game stopped responding. The main thread (the same thread that runs the mod's tick and engine updates) ran at 100% CPU. A first death and reload at `15:47:10` caused no hang, but no menu was opened after it. The game's own log ends with `Player object RemRef laracroft 4 => 3 => 2 => 1` at `15:52:06`.
