@@ -10,7 +10,7 @@ What a developer or agent needs to continue this project on a fresh Windows mach
 
 Player install and keys: [src/README.md](../../src/README.md).
 
-Current prototype: [shared enemies, scenes and story items, protocol v6](../progress/shared-world.md) on top of [remote models and skeletal animation](../progress/remote-models-animation.md). Build tests include model pose policy and animation codec/reassembly/capture. The read-only probe checks both state and skeleton matrices. Build 20261215-0124 passed local F11 and two-player model/animation/reconnect tests; connected checkpoint reload and larger parties remain to be tested.
+Current prototype: [shared enemies, scenes and story items, protocol v7](../progress/shared-world.md) on top of [remote models and skeletal animation](../progress/remote-models-animation.md). Build tests include model pose policy and animation codec/reassembly/capture. The read-only probe checks both state and skeleton matrices. Build 20261215-0124 passed local F11 and two-player model/animation/reconnect tests; connected checkpoint reload and larger parties remain to be tested.
 
 ## What travels with the repo
 
@@ -84,7 +84,8 @@ Modes (each a superset of the previous): `Release` (default) is what players get
 | `peers_test` | four endpoints and six pairwise links, capacity, disconnect/recovery, invitation isolation, malformed packets and request queue | nothing |
 | `capture_test` | guarded snapshot reads against fake game memory, teardown and read failures; does not prove live offsets | nothing |
 | `model_state_test`, `animation_test` | model pose policy; animation codec, reassembly and capture | nothing |
-| `world_test`, `scene_test` | enemy, item and event rules; when a scene starts, who acts, the wall, the forced start, borrowed level pieces | nothing |
+| `world_test`, `scene_test` | enemy, item and event rules; when a scene starts, who acts, the wall, the forced start, borrowed level pieces, lent looks of actors | nothing |
+| `scene_fit_test` | which joints of an actor are off, and putting them back on the places of its own model | nothing |
 | `soak_test` | 2000 random sessions with two and four players, loss, reordering, disconnects and reloads (about 17 s); `soak_test.exe <n>` repeats one | nothing |
 | `selftest_test` | the in-game self-test's step logic against a simulated game: pass, no draw, no pose, orphaned actor, stalled draw, occupied slot, capture wait | nothing |
 | `script_test` | the language of the in-game test scripts: wrong scripts are refused with their line, order, waiting, comparing, repeating | nothing |

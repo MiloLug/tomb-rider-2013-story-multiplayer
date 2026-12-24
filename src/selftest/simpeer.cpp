@@ -44,6 +44,7 @@ struct Friend {
     float position[3]{};
     bool placed = false;
     coop::ScenePhase phase{};
+    int looks = 0;
     coop::Snapshot own{};
     uint32_t posedAt = 0, poses = 0;
     uint32_t quietUntil = 0, playsAt = 0;  // playsAt: end of its reload
@@ -226,6 +227,7 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
             if (coop::DecodeEvent(m.data, m.size, e) && e.type == coop::EventType::damage) { ++f.damages; f.largeHits += e.damage.amount >= kLargeHit; }
             if (f.world.ReceiveEvent(f.peers, m.from, m.data, m.size, now, e)) {
                 if (e.type == coop::EventType::scene && m.from == g_self) f.phase = e.scene.phase;
+                if (e.type == coop::EventType::looks && m.from == g_self) f.looks = int(e.looks.count);
                 if (f.asks) HearScene(f, m.from, e, now);
             }
         }
@@ -307,6 +309,7 @@ bool Connected() {
 }
 uint32_t LargeHits() { return g_friend ? g_friend->largeHits : 0; }
 uint32_t Damages() { return g_friend ? g_friend->damages : 0; }
+int Looks() { return g_friend ? g_friend->looks : 0; }
 coop::ScenePhase LastPhase() { return g_friend ? g_friend->phase : coop::ScenePhase{}; }
 
 }  // namespace simpeer

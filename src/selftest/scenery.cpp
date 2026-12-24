@@ -212,6 +212,7 @@ void Compare() {
     if (stage::now - g_shown.wrongSince > kSwitchMs) Broken("the scene stands among the wrong level pieces");
 }
 void Watch(bool shown) {
+    if (sceneprobe::Deformed()) Broken("an actor has the joints of another man");
     int frame = 0, count = 0;
     if (!shown || !sceneprobe::Frame(&frame, &count) || frame < 1) { g_shown.on = false; return; }
     SceneKey key;

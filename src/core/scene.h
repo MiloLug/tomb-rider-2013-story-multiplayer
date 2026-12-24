@@ -82,6 +82,7 @@ public:
     void Drop() { active_ = false; }
     bool active() const { return active_; }
     bool pending() const { return active_ && !begun_; }
+    bool owned() const { return owned_; }  // the own script has asked for it since
 
 private:
     SceneKey key_{};
@@ -91,6 +92,23 @@ private:
 
 // Whether a player at `now` dropped from `stood`, rather than being taken elsewhere by a scene.
 bool NearHome(const float stood[3], const float now[3]);
+
+// An actor's hidden draw groups while it looks as in the acting player's game. What the own script
+// changes meanwhile survives, unless it sets just what is lent.
+class LookLoan {
+public:
+    // now: the mask as it stands. Returns the one to set.
+    uint64_t Lend(uint64_t now, uint64_t theirs) {
+        own_ = Own(now);
+        changed_ = own_ ^ theirs;
+        return theirs;
+    }
+    uint64_t Own(uint64_t now) const { return (now & ~changed_) | (own_ & changed_); }
+    bool lent() const { return changed_ != 0; }
+
+private:
+    uint64_t own_ = 0, changed_ = 0;
+};
 
 // The friend's level pieces during a scene this game would not play by itself, and the own ones back afterwards.
 class LayerLoan {
@@ -158,6 +176,7 @@ public:
     const float* spot() const { return held_[0].spot; }
     SceneKey key() const { return held_[0].key; }  // of the call held longest
     bool acting() const { return acting_; }
+    SceneKey acted() const { return scene_; }  // while acting
     uint64_t watching() const { return actor_; }  // the acting friend, 0 when not watching
     // A friend's held request the local player should walk to.
     bool Invited(uint64_t* from, float spot[3]) const;

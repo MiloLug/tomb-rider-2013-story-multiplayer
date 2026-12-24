@@ -13,7 +13,6 @@ All need only Python's standard library and read the game folder without changin
 | `tools/scene_pack.py <game> <scene> --from DIR --out FILE.mul` | encodes the values back into a stream file; `--check` compares the result with the game's own file |
 | `tools/scene_check.py <game> [--scene NAME] [--rank KEY]` | checks every scene: each actor's object, how its model fits, its piece of the level and the state that shows it. Lists what is wrong by cause; `--rank` puts the hardest scenes first |
 | `tools/scene_fit.py <game> <scene> [object ...]` | tells which object's model each actor was animated for |
-| `tools/model_table.py <game> [--check]` | writes `src/core/model_table.inc`: the joints of every human model, by object number |
 | `tools/scene_compare.py <game> <bones.csv>` | compares a test run's live bones with the file |
 | `tools/scene_layers.py <game> <scene> \| <level>:<number> \| <level> --level` | tells which level pieces a scene was made for; `--mask` prints them as the test's friend would send them, then 1 if Lara acts in the scene; with `--level` for every scene of the level |
 
@@ -122,15 +121,28 @@ The ids are the one resource of type 0 in the scene's `.drm`, which is often but
 
 `scene_check.py` measured 320 actors with 10 bones or more that are placed in a level, in all 149 scenes with actors. 319 have 0 to 34 joints off. One has 67: actor 10741 of 49:3. So the limit is 50, halfway. 254 of the 320 share more than 50 joints with their scene; the other 66 (props, animals) cannot reach the limit, so for them the check says nothing.
 
-An actor within the limit keeps its model. Beyond it, of the objects that share at least 9 of 10 joints with the scene, counted from both sides, the one with the fewest joints off wins; on a tie one that is placed in the level, then the lowest number. Without the 9 of 10 a piece of cloth would win, having nothing to be off.
+The mod uses only the limit: an actor beyond it keeps the joint places of its own model, and only the turning comes from the scene.
 
-For 49:3 three objects tie with 8 off: `scavenger_melee_cine` (790), `scavenger_nikolai` (791) and `scavenger_lieutenant` (1710). The last one is placed in `mountain_climb`, so it wins. 790 is the only one with all 147 joints of the scene; the other two lack joint 551.
+`scene_check.py` also names, for an actor beyond the limit, the object it was probably animated for: of the objects that share at least 9 of 10 joints with the scene, counted from both sides, the one with the fewest joints off wins; on a tie one that is placed in the level, then the lowest number. Without the 9 of 10 a piece of cloth would win, having nothing to be off. For 49:3 three objects tie with 8 off: `scavenger_melee_cine` (790), `scavenger_nikolai` (791) and `scavenger_lieutenant` (1710). The last one is placed in `mountain_climb`, so it wins. This tells what a scene was made with, not who belongs in it: the story's man there is 985, see the worked example.
 
 To look at in the game: 33:5 `qt_bossfight_stumblepistol` leaves 76 of the 156 joints of the boss (actor 11022) alone, most of the face among them, and 47:1 `chaosbeach_test2` leaves 18 alone of actor 10667, whose object lacks 69 of the scene's 147. All others leave 5 or fewer.
 
 ### Actors the scene leaves out (local)
 
 An actor is not created when the save holds a later state of it (`HasSavedIntro`, `0x2962b0`): in 49:0 a body and an arrow were missing for a player past that point. `IntroduceInstance` `0x2f7880` with force creates it anyway. Object component flag `0x400` (`+0x38`) then keeps it out of the save, and skeleton `+0x38` removes it with the scene.
+
+### What a script changes on an actor (local)
+
+A scene file moves bones only. Wounds, clothes and hidden parts are set by the level's script, so an actor of a scene that starts without its script looks wrong. The parts of a mesh are **draw groups**, up to 64, and a set bit hides one:
+
+| What | Where |
+|---|---|
+| Hidden groups of an instance | mesh component `+0x20` (`0xdd6490` + index * `0x40`), 64 bits |
+| Mask put in its place | drawable `+0x50` (`0xc825d0` + index * `0x110`), used when the byte `+0x4c` is set |
+
+Example: the mesh of the man Lara shoots before 49:2 (actor 10831) has two heads, bit 0 whole and bit 1 with the bullet wound. Script nodes of `mountain_climb` hide the wounded one when he is born, and swap them at the shot. A watcher's game ran no shot, so his man had a whole face. The mod sends the mask of every actor from the acting player's game (`scene_looks.cpp`).
+
+Scripts can also swap materials, for blood and dirt. That is not shared.
 
 ## The level around a scene (local)
 
@@ -177,3 +189,7 @@ Before calling something a fault of the mod, check what the file says:
 | 49:3 | `bad_scavenger` | 10741 | **67 of 146** | **8 of 146** |
 
 The actor of 49:3 is an object 985, `scavenger_vlad`, in the running game. The scene was animated for the face of `scavenger_nikolai`: his head joint sits 3.3 units higher, and the joints of eyes, nose and mouth are placed from there. On the other face everything bound to the head joint moves up and the rest does not, which is the picture seen: hollow eyes, teeth below the chin.
+
+The man himself is right: the level places him, and he wears the same mesh (`0x12eb5`) as the man Lara shoots before 49:2. So the mod leaves him there and puts his own joint places back (`src/core/scene_fit.cpp` has the rule, `src/features/scene_models.cpp` the engine side): as the scene's first frame is over it compares each actor with the model it wears in the running game, and beyond the limit it adds the difference to the scene's places of these joints, for every frame. Giving the role to another object was tried first. 790 and 791 have a face that fits, but it is a stranger with a wool hat; 1710 was not to be seen at all (run `20261224-162308`).
+
+In the running game the rest matrices of an actor (`+0x10` of its entry) are the inverse of those in the file.

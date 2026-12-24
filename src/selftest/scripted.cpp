@@ -11,6 +11,8 @@
 #include "features/items.h"
 #include "features/models.h"
 #include "features/npcs.h"
+#include "features/scene_looks.h"
+#include "features/scene_models.h"
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/hands.h"
@@ -104,8 +106,13 @@ const SeenValue kSeen[] = {
     {"scene", [] { return double(scenes::Playing()); }},
     {"scene-frame", SceneFrame},
     {"scenes", [] { return double(g_there && stage::PickScene() ? stage::sceneCount : 0); }},
+    {"scene-actors", [] { return double(sceneprobe::Actors()); }},
     {"own-pieces", [] { return double(scenery::OwnShown()); }},
     {"missing-actors", [] { return double(forced::Counted().missing); }},
+    {"deformed-actors", [] { return double(sceneprobe::Deformed()); }},
+    {"own-places", [] { return double(scene_models::OwnPlaces()); }},
+    {"lent-looks", [] { return double(scene_looks::Lent()); }},
+    {"friend-seen-looks", [] { return double(simpeer::Looks()); }},
     {"given-up", [] { return double(forced::Counted().stopped); }},
 };
 constexpr size_t kSeenCount = sizeof kSeen / sizeof *kSeen;
@@ -253,6 +260,16 @@ private:
             return true;
         case Do::friendSceneRaw: if (Friend(problem)) Announce({uint32_t(a), uint32_t(b)}); return true;
         case Do::friendAsks: if (Known(a, problem) && Friend(problem)) simpeer::AskScene({stage::unit, uint32_t(a)}); return true;
+        case Do::friendLooks: {
+            if (!Friend(problem)) return true;
+            if (!g_friendActs || g_sceneFriend != simpeer::Chosen()) { *problem = "the friend acts in no scene"; return true; }
+            coop::EventMessage m{};
+            m.type = coop::EventType::looks;
+            m.looks = {g_friendScene.unit, g_friendScene.cine, 1, 0, {}};
+            m.looks.entries[0] = {uint32_t(line.value[0]), uint16_t(line.value[1]), 0, uint64_t(line.value[2]) | uint64_t(line.value[3]) << 32};
+            simpeer::Tell(m);
+            return true;
+        }
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
         case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;
         default: *problem = "not a command for the game"; return true;

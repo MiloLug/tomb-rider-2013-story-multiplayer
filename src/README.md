@@ -1,8 +1,8 @@
-# trcoop story co-op prototype (protocol v6)
+# trcoop story co-op prototype (protocol v7)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
-This build shares player coordinates, yaw, base-area name, alive/dead/paused state and checkpoint identifiers, shows remote Lara instances with skeletal poses, and shares enemies, scenes and story items. **All players must install the same DLL: builds with protocol v1 to v4 do not connect to it.** Enemies, scenes and items were tested on one computer with a simulated friend; no two-player test of them has run.
+This build shares player coordinates, yaw, base-area name, alive/dead/paused state and checkpoint identifiers, shows remote Lara instances with skeletal poses, and shares enemies, scenes and story items. **All players must install the same DLL: builds with another protocol version, v1 to v6, do not connect to it.** Enemies, scenes and items were tested on one computer with a simulated friend; no two-player test of them has run.
 
 The first-camp capture fix has been tested by two players: coordinates and alive/dead indicators work. Build 20261215-0124 passed local F11 testing and a two-player Steam test: both players confirmed full Lara models, 238-bone animation and disconnect/reconnect. Connected checkpoint reload, longer sessions and larger parties still need validation. Replace the test DLL on both machines while the game is closed, then continue your existing saves; no new game is needed.
 

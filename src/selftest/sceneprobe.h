@@ -16,6 +16,8 @@ void LogReferences();
 // The scene on screen; the engine's scene handler knows neither its number nor its name.
 bool Running(coop::SceneKey* key);
 constexpr uint32_t Length(int frames) { return uint32_t(frames) * 1000 / 30; }  // in ms
+int Actors();  // of the scene that plays, Lara and what she holds included
+int Deformed();  // since load: actors that began a scene with the joint places of another model
 // Of the scene on screen; false when there is none.
 bool Frame(int* frame, int* count);
 

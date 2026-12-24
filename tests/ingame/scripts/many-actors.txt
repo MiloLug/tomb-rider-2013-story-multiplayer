@@ -1,0 +1,22 @@
+# The scene with the most actors, 18: every one of them is there and plays to the end.
+wait 1000
+level qt_the_ritual
+note the level plays a scene of its own as Lara arrives
+until scene = 1 10000
+until scene = 0 120000
+until own-input = 1 10000
+friend-joins
+friend-at 0 0
+mark
+friend-scene 11
+until scene = 1 25000
+until scene-frame > 30 15000
+expect scene-actors = 18
+until scene = 0 120000
+friend-scene-ends
+until own-pieces = 1 15000
+until own-input = 1 10000
+expect +deformed-actors = 0
+expect +missing-actors = 0
+expect +given-up = 0
+expect alive = 1

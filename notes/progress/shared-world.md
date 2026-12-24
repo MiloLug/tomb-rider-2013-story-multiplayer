@@ -41,7 +41,9 @@ A watcher whose own script does not ask for the scene within 3 s gets it started
 
 The scene now runs with all actors and with the friend's pieces, and the own pieces were back 27 ms after its end (run `20261223-233746`). The pieces are only borrowed when the acting player's game has sent its list. In the self-test the simulated friend gets that list from the game's files through `tests/ingame/run.ps1`; before 2026-12-24 the set `moves` got none, played the scene without crates and grass, and passed. It fails without the list now. How to check any other scene the same way: [scene-format.md](../tr2013-modding-knowledge/scene-format.md#checking-another-scene).
 
-The collapsed face in 49:3 is in the game's own scene file: it was animated for another man's face, and the live bones equal the file. Whether the story ever plays that scene is unverified. The dead man of 49:2 stands where the file puts him.
+The collapsed face in 49:3 came from a scene file animated for another man's face. The mod now lets the man keep his own joint places ([how](../tr2013-modding-knowledge/scene-format.md#worked-example-the-deformed-man-in-scene-493)). No script of `mountain_climb` starts that scene, so the story does not seem to play it.
+
+The dead man of 49:2 stands where the file puts him, but his face was whole although Lara had shot him: the level's script shows the wounded head at the shot, and the watcher's game had none. Since protocol 7 the acting player's game sends which parts of each actor are hidden ([details](../tr2013-modding-knowledge/scene-format.md#what-a-script-changes-on-an-actor-local)). Swapped materials are not shared.
 
 ## Self-test
 

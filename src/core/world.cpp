@@ -83,6 +83,7 @@ size_t EventSize(const EventMessage& m) {
     case EventType::input: return m.input.count <= kInputMax ? kEventHeader + 4 + m.input.count * sizeof(InputEntry) : 0;
     case EventType::struggle: return kEventHeader + sizeof m.struggle;
     case EventType::reloaded: return kEventHeader + sizeof m.reloaded;
+    case EventType::looks: return m.looks.count <= kLookMax ? kEventHeader + kLooksHeader + m.looks.count * sizeof(LookEntry) : 0;
     }
     return 0;
 }
@@ -127,6 +128,9 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
         return true;
     case EventType::struggle: return Finite(&out.struggle.meter, 1, 1000000.f) && out.struggle.state < kStruggleStates;
     case EventType::reloaded: return out.reloaded.area != 0 && out.reloaded.age <= kTogetherMs;
+    case EventType::looks:
+        for (size_t i = 0; i < out.looks.count; ++i) if (out.looks.entries[i].id > INT_MAX || !out.looks.entries[i].object) return false;
+        return out.looks.count && out.looks.unit <= 0xffff && out.looks.cine <= 0xffff && !out.looks.reserved;
     }
     return false;
 }

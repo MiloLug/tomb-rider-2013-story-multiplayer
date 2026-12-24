@@ -88,7 +88,7 @@ static void BuildCheck(const char* exe) {
                                      0x342950, 0x32a0a0, 0x32aa10, 0x535350, 0x58e9c0, 0x4ba410, 0x4b5530, 0x4b8870,
                                      0x9a1c98, 0x989094, 0x988344, 0x988fd8, 0x115be0, 0x117550, 0x2f7880, 0x2f97d0, 0x2f50c0,
                                      0x322790, 0x322ba0, 0x323060, 0x322e90, 0x316ad0, 0x33fd30, 0x2f0d50, 0x2f3450,
-                                     0x2962b0, 0x1d55e0, 0x9646a8};
+                                     0x2962b0, 0x1d55e0, 0x9646a8, 0x9646ac, 0x113480, 0x2eef70};
     for (uint32_t rva : sceneEntries) Rejects(scenes::Matches, base, rva);
     Check(items::Matches(base), "installed exe item entry points not recognised");
     const uint32_t itemEntries[] = {0x43fcf0, 0x4474a0, 0x44d600, 0x56df00, 0x574730, 0x56fba0, 0x4aeb30, 0x987afc};

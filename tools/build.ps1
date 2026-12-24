@@ -54,6 +54,7 @@ Add-Target "$Mode\faultrep.dll" (@('-shared', "-DBUILD_ID=$BuildId") + $mod + @(
 Add-Target 'link_test.exe' @("$root\tests\link_test.cpp", "$root\src\core\link.cpp")
 Add-Target 'peers_test.exe' @("$root\tests\peers_test.cpp", "$root\src\core\scene.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
 Add-Target 'world_test.exe' @("$root\tests\world_test.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
+Add-Target 'scene_fit_test.exe' @("$root\tests\scene_fit_test.cpp", "$root\src\core\scene_fit.cpp")
 Add-Target 'scene_test.exe' @("$root\tests\scene_test.cpp", "$root\src\core\scene.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
 Add-Target 'soak_test.exe' @("$root\tests\soak_test.cpp", "$root\src\core\scene.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
 Add-Target 'capture_test.exe' @("$root\tests\capture_test.cpp", "$root\src\core\capture.cpp")
@@ -95,6 +96,8 @@ if ($Test) {
     if ($LASTEXITCODE) { throw 'world_test failed' }
     & "$out\scene_test.exe"
     if ($LASTEXITCODE) { throw 'scene_test failed' }
+    & "$out\scene_fit_test.exe"
+    if ($LASTEXITCODE) { throw 'scene_fit_test failed' }
     & "$out\soak_test.exe"
     if ($LASTEXITCODE) { throw 'soak_test failed' }
     & "$out\capture_test.exe"

@@ -670,7 +670,8 @@ static void ForcedStarts() {
         ForcedStart f;
         f.Begin(kBow, 1000);
         f.Update(with(1500, listed));
-        if (own) CHECK(!f.ScriptAsks(kBow));  // its own script came after all and goes on with it
+        CHECK(!f.owned());
+        if (own) CHECK(!f.ScriptAsks(kBow) && f.owned());  // its own script came after all and goes on with it
         const Do expected = own ? c.owned : c.expected;
         CHECK(f.Update(with(c.now, c.change)) == expected && f.active() == (expected == Do::nothing));
     }
@@ -780,8 +781,19 @@ void BorrowedPieces() {
     CHECK(orders == 4);
 }
 
+static void Looks() {
+    LookLoan loan;
+    CHECK(loan.Lend(0xf2, 0xf1) == 0xf1 && loan.lent() && loan.Own(0xf1) == 0xf2);
+    CHECK(loan.Lend(0xf1, 0xf4) == 0xf4 && loan.Own(0xf4) == 0xf2);  // a second change
+    CHECK(loan.Own(0x1f4) == 0x1f2);  // the own script hid another group meanwhile: that stays
+    CHECK(loan.Own(0xf6) == 0xf2);    // it hid a lent one again itself
+    CHECK(loan.Lend(0x1f4, 0xf4) == 0xf4 && loan.Own(0xf4) == 0x1f2);
+    CHECK(loan.Lend(0xf4, 0x1f2) == 0x1f2 && !loan.lent());
+}
+
 int main() {
     BorrowedPieces();
+    Looks();
     Home();
     SavedMeanwhile();
     FloorFirst();

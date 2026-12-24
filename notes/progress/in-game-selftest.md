@@ -59,7 +59,23 @@ Strict scene checks, 2026-12-24, slot 2, builds 20261224-1504 to 1524:
 | `20261224-154907`, `ask-interrupted.txt` | pass |
 | `20261224-154404`, `-Set basic`; `20261224-152818`, `-Set moves`; `20261224-155341`, `-Set scene -Scene 0` | pass |
 
-Actor 10832 of scene 49:2 stands in level piece 32. When that piece is switched on, off and on again before the scene, the save holds a state of the actor, and `Instance::Find` no longer returns it as the scene begins (runs `20261224-151335` and `20261224-151849`, twice in two tries; on once: present). The scene's own actor table still had an object for it, and an agent comparing pictures saw no difference. Whether the player can get there without the test's switching is not known.
+Actor 10832 of scene 49:2, a rope, stands in level piece 32. In these runs it hung still for the whole scene, and a player could meet that too: hold 49:2, then watch the friend's 49:3. For the friend's scene the mod switches piece 32 off. The rope then stays, flagged for removal with a delay (flags `0x2001`; what sets the delay is not known). When 49:2 takes control, the engine's `0x2f0e60` flips the delay instead of setting it, the old rope goes, the piece makes a new one, and the scene does not know it. The mod now lets such leftovers go before a scene starts (`LeftoversGone` in `scene_models.cpp`). Without that the rope is lost at frame 1 (run `20261224-164528`), with it its 23 bones follow the file to the end (`20261224-165149`).
+
+How the actors of a scene look, protocol 7, 2026-12-24, slot 2, build 20261224-1814:
+
+| Run | Result |
+|---|---|
+| `20261224-181519`, `scene-looks.txt` | pass: the man of 49:2 has the wounded head from the first picture that shows him, follows two changes in the middle of the scene, keeps the look when the friend falls silent and has his own again at the end; another mesh is skipped |
+| `20261224-182005`, `own-places.txt` | pass: the man of 49:3 has 67 joints off, keeps his own places and has a normal face; 2840 bones, 0 off |
+| `20261224-180832`, `own-places-own-script.txt` (build 20261224-1805) | pass: the same when this game's own script starts the scene; the friend is told how the actors look |
+| `20261224-182222`, `friend-asks.txt` | pass: 49:1, 49:2, 49:4, 49:3; 27614 bones, 0 off |
+| `20261224-182714`, `both-ask.txt` | pass, the rope of 49:2 included |
+| `20261224-183057`, `scene-leaves.txt`; `20261224-183344`, `-Set scene -Scene 0` | pass: 49:5 and 49:0 as before |
+| `20261224-183604`, `many-actors.txt` | pass: 33:11 with its 18 actors. The bones check first reported four bones turned wrong: it did not allow for the blend of two frames in a fast turn, and does now; 22608 bones, 0 off |
+| `20261224-181101`, `own-places.txt` with the rule taken out | fails as it must: `an actor has the joints of another man`, 67 bones off |
+| `20261224-181806`, `scene-looks.txt` with the looks not applied | fails as it must: `lent-looks` stays 0 |
+
+Scene 49:2 stood still at frame 626 once, until the time limit (run `20261224-164847`, an older build). It did not come back in 25 runs of that scene before it or in the later ones, and the cause is not known. The Autotest build now logs `the scene STANDS STILL` with the state of the stream when a frame lasts 5 s; that line has not been seen yet.
 
 ## Failures that chance can cause
 

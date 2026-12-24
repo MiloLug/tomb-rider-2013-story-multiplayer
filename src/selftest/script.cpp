@@ -17,7 +17,7 @@ constexpr Command kCommands[] = {
     {"look", "n?n", Do::look}, {"look-at", "t", Do::lookAt}, {"aim", "t?n", Do::aim},
     {"friend", "n", Do::chooseFriend}, {"friend-joins", "", Do::friendJoins}, {"friend-leaves", "", Do::friendLeaves}, {"friend-at", "nn", Do::friendAt}, {"friend-late", "m", Do::friendLate},
     {"friend-hurts", "n", Do::friendHurts}, {"friend-kills", "", Do::friendKills}, {"friend-scene", "n", Do::friendScene}, {"friend-scene-raw", "mm", Do::friendSceneRaw}, {"friend-scene-ends", "", Do::friendSceneEnds},
-    {"friend-asks", "n", Do::friendAsks}, {"friend-dies", "", Do::friendDies}, {"friend-reloads", "", Do::friendReloads}, {"friend-quiet", "m", Do::friendQuiet},
+    {"friend-asks", "n", Do::friendAsks}, {"friend-looks", "nnnn", Do::friendLooks}, {"friend-dies", "", Do::friendDies}, {"friend-reloads", "", Do::friendReloads}, {"friend-quiet", "m", Do::friendQuiet},
     {"enemy", "?n", Do::enemy}, {"enemy-at", "nn", Do::enemyAt}, {"same-enemy", "", Do::sameEnemy}, {"hurt", "n", Do::hurt},
     {"ask-scene", "n", Do::askScene}, {"drop-scene", "", Do::dropScene}, {"die", "", Do::die}, {"save", "", Do::save},
     {"level", "l", Do::level}, {"may-leave", "", Do::mayLeave},

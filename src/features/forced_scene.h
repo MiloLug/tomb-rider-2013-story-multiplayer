@@ -11,6 +11,9 @@ void Begin(coop::SceneKey key, uintptr_t scene, uint32_t now);
 void ScriptAsks(coop::SceneKey key);  // the own script asks for the same scene after all
 void Update(const coop::SceneInput& in, bool watching, bool acting);
 bool active();
+// The engine's handler of that scene, 0 while it is not the current one.
+uintptr_t Current(coop::SceneKey key);
+uintptr_t Playing(coop::SceneKey key);  // the same, 0 also when only the own script started it or has asked for it since
 bool pending();  // asked for, first frame not shown yet
 void Release(uintptr_t scene);  // one reference to a scene
 

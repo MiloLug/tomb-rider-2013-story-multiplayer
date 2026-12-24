@@ -31,17 +31,19 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `friend-scene N`, `friend-scene-ends` | the friend starts a scene of this level at once; the friend's scene is over, also one it asked for |
 | `friend-scene-raw UNIT N` | the same for scene N of any unit, also one that is not loaded |
 | `friend-asks N` | the friend's level script asks for a scene; from then on this friend holds, starts and watches scenes by the mod's own rules |
+| `friend-looks ACTOR OBJECT LOW HIGH` | in the scene the friend acts in, this actor of this object hides these draw groups there: the 64-bit mask in two halves |
 | `friend-dies`, `friend-reloads` | the friend is dead from now on; reloads its checkpoint, which takes 1.5 s. Its enemies stay as they are |
 | `friend-quiet ms` | nothing arrives from this friend for that time; afterwards only what may not get lost comes late |
 | `die`, `save` | kills Lara; saves the game |
 | `level NAME` | leaves for that level, by its file name (`ac_forest`), and waits until Lara stands in it; what she owns and the story's progress stay |
 | `may-leave` | from here on, leaving the level does not end the run as failed; Lara's death still does |
 
-The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state. `missing-actors` and `given-up` count over all scenes the mod started; compare them with `mark`. `ammo` belongs to the chosen weapon.
+The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state. `missing-actors` and `given-up` count over all scenes the mod started; compare them with `mark`. `own-places` counts the actors that kept the joint places of their own model because the scene was made for another man's; `deformed-actors` those that began a scene with the joint places of another man. `lent-looks` is the number of actors that show the friend's draw groups now, `friend-seen-looks` how many this game last told the friend about. `scene-actors` is their number in the scene that plays, Lara and what she holds included. `ammo` belongs to the chosen weapon.
 
 These end the run as failed at any moment, without an `expect`:
 
 - a scene the mod or the test started stands among other level pieces than it was made for, for longer than 0.5 s, or its pieces are not known;
+- an actor begins a scene with more than 50 joints away from its model's own places;
 - a scene lasts 30 s longer than its own length;
 - the own level pieces do not come back after `ask-scene`;
 - deformed bones on a friend's model. After the run also bones of a scene's actors that are off, and missing actors (`bones.txt`).

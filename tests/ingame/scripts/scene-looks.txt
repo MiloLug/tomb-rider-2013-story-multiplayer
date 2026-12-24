@@ -1,0 +1,38 @@
+# The man of scene 2 was shot before it. Only the friend's level script knows that, so his wounded head has to come from the friend.
+wait 1000
+friend-joins
+friend-at 0 0
+mark
+friend-scene 2
+friend-looks 10831 271 0x01481001 0x310e
+until scene = 1 20000
+until scene-frame > 5 15000
+expect lent-looks = 1
+note the friend's script changes the look in the middle of the scene: whole, and wounded again
+until scene-frame > 265 60000
+friend-looks 10831 271 0x01481002 0x310e
+until lent-looks = 0 1000
+until scene-frame > 310 60000
+friend-looks 10831 271 0x01481001 0x310e
+until lent-looks = 1 1000
+note another object under that number, and an actor this game does not have, change nothing
+friend-looks 10744 271 0x01481001 0x310e
+wait 500
+expect lent-looks = 1
+friend-looks 99999 271 0x01481001 0x310e
+wait 500
+expect lent-looks = 1
+note the friend falls silent: the scene goes on here, and so does the look
+friend-quiet 8000
+until watching = 0 7000
+wait 500
+expect scene = 1
+expect lent-looks = 1
+friend-leaves
+until scene = 0 300000
+until lent-looks = 0 5000
+until own-pieces = 1 15000
+until own-input = 1 10000
+expect +missing-actors = 0
+expect +given-up = 0
+expect alive = 1

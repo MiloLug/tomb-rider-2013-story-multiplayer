@@ -48,6 +48,7 @@ bool Connected();
 uint32_t Damages();                 // damage events received
 constexpr int kLargeHit = 100;
 uint32_t LargeHits();               // of these, as large as what the friend does itself; an enemy's own fire takes less
+int Looks();  // actors in the latest message about how the local player's scene looks
 coop::ScenePhase LastPhase();       // of the local player's scene messages
 
 }  // namespace simpeer

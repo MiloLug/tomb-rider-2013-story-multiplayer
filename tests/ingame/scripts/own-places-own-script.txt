@@ -1,0 +1,15 @@
+# The same as own-places.txt for a scene this game's own script starts: both players see the same man, and the friend hears how the actors look.
+wait 1000
+friend-joins
+friend-at 0 0
+mark
+ask-scene 3
+until scene = 1 20000
+until scene-frame > 30 15000
+expect +deformed-actors = 0
+expect +own-places = 1
+expect friend-seen-looks > 0
+until scene = 0 300000
+until own-pieces = 1 15000
+until own-input = 1 10000
+expect alive = 1

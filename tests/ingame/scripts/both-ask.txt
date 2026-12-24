@@ -1,6 +1,5 @@
 # Both games ask at once, first for different scenes, then for the same one: one plays, the own pieces return, the other follows.
-# +missing-actors is only shown for scene 2: its piece is switched on, off and on again, and the engine then removes actor
-# 10832 as the scene begins.
+# The friend's scene switches off the piece that holds actor 10832 of scene 2, so the scene finds a leftover of him.
 wait 1000
 friend-joins
 friend-at 3000 0
@@ -22,7 +21,7 @@ until scene-frame > 30 15000
 until scene = 0 300000
 until own-pieces = 1 15000
 until own-input = 1 5000
-show +missing-actors
+expect +missing-actors = 0
 mark
 wait 2500
 place 0 0

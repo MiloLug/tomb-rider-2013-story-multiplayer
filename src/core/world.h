@@ -9,7 +9,7 @@ namespace coop {
 
 constexpr uint32_t kNpcMagic = 0x4e435254, kEventMagic = 0x45435254;
 constexpr size_t kNpcPerPart = 24, kNpcParts = 5, kNpcMax = kNpcPerPart * kNpcParts;
-constexpr size_t kInputMax = 32;
+constexpr size_t kInputMax = 32, kLookMax = 32;
 constexpr uint32_t kListEveryMs = 100, kClaimLostMs = 3000, kClaimWaitMs = 1000, kUnpairedMs = 5000;
 constexpr float kPairRange = 3000.f;
 // Beyond this the level around the spot may not be loaded, so nothing is created there.
@@ -55,7 +55,7 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
                   NpcMessage& out);
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks };
 enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
 struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed; };  // id: the deciding game's
 // again: a death already on record was repeated in the deciding game after a reload, so it makes no new record.
@@ -82,6 +82,10 @@ struct StruggleEvent { float meter; uint32_t state; };
 // age: ms since the reload, when it is told again to a friend who was not connected.
 // dropAge: 0, or the sender forgot the deaths of the area from dropAge to age ms ago, and nobody else is there.
 struct ReloadedEvent { uint32_t area, dropAge, age; };
+// The look of a scene's actor in the acting player's game. hidden: bit per draw group of the mesh; the bits mean the same
+// only on the same model of the same object.
+struct LookEntry { uint32_t id; uint16_t object, model; uint64_t hidden; };
+struct LooksEvent { uint32_t unit, cine, count, reserved; LookEntry entries[kLookMax]; };
 struct EventMessage {
     uint32_t magic;
     uint8_t protocol;
@@ -96,9 +100,12 @@ struct EventMessage {
         InputEvent input;
         StruggleEvent struggle;
         ReloadedEvent reloaded;
+        LooksEvent looks;
     };
 };
 constexpr size_t kEventHeader = 8;
+constexpr size_t kLooksHeader = 16;
+static_assert(sizeof(LookEntry) == 16 && sizeof(LooksEvent) == kLooksHeader + 16 * kLookMax, "wire size; bump kProtocol on change");
 constexpr uint32_t kActionCount = 532, kTraitCount = 256, kStruggleStates = 11;
 
 // Size of the message on the wire for its type, 0 for an unknown one.

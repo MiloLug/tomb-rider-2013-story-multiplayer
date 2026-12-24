@@ -192,7 +192,7 @@ static void EventWire() {
       CHECK(DecodeEvent(&b, n, out)); CHECK(!DecodeEvent(nullptr, n, out)); }
 #define BAD(change) do { EventMessage b = m; change; CHECK(!Valid(b)); } while (0)
     BAD(b.type = EventType(0));
-    BAD(b.type = EventType(9));
+    BAD(b.type = EventType(10));
     BAD(b.damage.id = 0);
     BAD(b.damage.id = 0x80000000u);
     BAD(b.damage.amount = -1);
@@ -231,6 +231,18 @@ static void EventWire() {
     BAD(b.input.entries[1].analog = NAN);
     BAD(b.input.entries[1].direction[2] = 1e6f);
     m.input.count = 0;
+    CHECK(Valid(m));
+    m = {}; m.type = EventType::looks; m.looks = {49, 2, 2, 0, {{10831, 271, 0, 0x310e01481001}, {10744, 5, 1, 0}}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 16 && !Valid(m, 16) && !Valid(m, -16));
+    BAD(b.looks.count = 0);
+    BAD(b.looks.count = kLookMax + 1);
+    BAD(b.looks.unit = 0x10000);
+    BAD(b.looks.cine = 0x10000);
+    BAD(b.looks.reserved = 1);
+    BAD(b.looks.entries[1].id = 0x80000000);
+    BAD(b.looks.entries[1].object = 0);
+    m.looks.count = kLookMax;
+    for (auto& e : m.looks.entries) e = {1, 1, 0, ~0ull};
     CHECK(Valid(m));
     m = {}; m.type = EventType::struggle; m.struggle = {.5f, 3};
     CHECK(Valid(m));

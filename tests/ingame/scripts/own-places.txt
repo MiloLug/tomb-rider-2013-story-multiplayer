@@ -1,0 +1,17 @@
+# Scene 3 was animated for another man than the level puts in the role: he must keep the joint places of his own face.
+wait 1000
+friend-joins
+friend-at 0 0
+mark
+friend-scene 3
+until scene = 1 20000
+until scene-frame > 30 15000
+expect +deformed-actors = 0
+expect +own-places = 1
+until scene = 0 300000
+friend-scene-ends
+until own-pieces = 1 15000
+until own-input = 1 10000
+expect +missing-actors = 0
+expect +given-up = 0
+expect alive = 1

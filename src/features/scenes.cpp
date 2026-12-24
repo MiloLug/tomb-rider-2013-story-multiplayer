@@ -10,6 +10,8 @@
 #include "features/level_pieces.h"
 #include "features/npcs.h"
 #include "features/scene_input.h"
+#include "features/scene_looks.h"
+#include "features/scene_models.h"
 #include "core/scene.h"
 
 namespace scenes {
@@ -134,7 +136,8 @@ void HoldBack(uintptr_t lara, const float position[3]) {
     memcpy(g_lastPosition, &to, sizeof g_lastPosition);  // being put back is no walking direction
 }
 
-void Carry(const coop::SceneOrders& o, uint32_t now) {
+// True when the friends were told that a scene plays.
+bool Carry(const coop::SceneOrders& o, uint32_t now) {
     for (size_t i = 0; i < o.releaseCount; ++i)
         for (size_t c = 0; c < g_callCount; ++c) {
             if (!(g_calls[c].key == o.release[i])) continue;
@@ -151,11 +154,15 @@ void Carry(const coop::SceneOrders& o, uint32_t now) {
         void* scene = Function<void* (__cdecl*)(uint32_t, uint32_t)>(0x190180)(o.scene.unit, o.scene.cine);
         if (scene) forced::Begin(o.scene, reinterpret_cast<uintptr_t>(scene), now);
     }
+    bool told = false;
     for (size_t i = 0; i < o.sendCount; ++i) {
         EventMessage m = o.send[i];
-        if (m.type == EventType::scene && m.scene.phase == coop::ScenePhase::playing && !pieces::ReadLayers(m.scene.unit, pieces::Kind::shown, m.scene.layers)) m.scene.layers = {};
+        const bool playing = m.type == EventType::scene && m.scene.phase == coop::ScenePhase::playing;
+        if (playing) told = true;
+        if (playing && !pieces::ReadLayers(m.scene.unit, pieces::Kind::shown, m.scene.layers)) m.scene.layers = {};
         g_world->SendToAll(*g_peers, m);
     }
+    return told;
 }
 
 void __fastcall Update(Callback*, void*) {
@@ -164,13 +171,15 @@ void __fastcall Update(Callback*, void*) {
     const coop::SceneInput in = Input(now);
     if (g_gap.Left(in.playing, now)) { DropHeld(); pieces::PlayStopped(); }
     if (in.playing) pieces::PlayGoesOn(now);
-    if (!g_gate.watching()) pieces::ForgetFriends();
+    if (!g_gate.watching()) { pieces::ForgetFriends(); scene_looks::ForgetFriends(); }
     static coop::SceneOrders orders;
     g_gate.Update(in, orders);
-    Carry(orders, now);
+    const bool told = Carry(orders, now);
     pieces::CorrectSave(in.playing);
     forced::Update(in, g_gate.watching(), g_gate.acting());
     pieces::Update(in, {forced::active(), forced::pending(), g_gate.watching() != 0});
+    const SceneKey acted = g_gate.acted();
+    scene_looks::Update(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
     if (in.dead && !g_droppedDead) DropHeld();
     g_droppedDead = in.dead;
 
@@ -198,6 +207,7 @@ const Slot kSlots[] = {
     {0x989094, 0x4ba410, reinterpret_cast<void*>(&scene_input::OnMiscInput)},
     {0x988344, 0x4b5530, reinterpret_cast<void*>(&scene_input::OnTimedAction)},
     {0x9646a8, 0x117550, reinterpret_cast<void*>(&forced::OnReadyToPlay)},
+    {0x9646ac, 0x113480, reinterpret_cast<void*>(&scene_models::OnIsOver)},
     {0x988fd8, 0x4b8870, reinterpret_cast<void*>(&scene_input::OnAlternateAction)},
 };
 
@@ -222,6 +232,8 @@ bool Matches(const uint8_t* base) {
         {0x323060, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x60\x3a", 14},
         {0x33fd30, "\x55\x8b\xec\x83\xec\x0c\x80\x3d", 8},
         {0x115be0, "\xe9\x0b\x00\x00\x00\xcc\xcc\xcc\xcc", 9},
+        {0x113480, "\x83\x79\x2c\xff\x0f\x94\xc0\xc3", 8},
+        {0x2eef70, "\x0f\xb7\x51\x5e\x8b\xc2\xc1\xe8", 8},
         {0x117550, "\x55\x8b\xec\x51\x56\x8b\xf1\x80\xbe", 9},
         {0x2f7880, "\x55\x8b\xec\xff\x75\x14\xff\x75\x10", 9},
         {0x2f97d0, "\x55\x8b\xec\x56\x8b\xf1\x0f\xb7", 8},
@@ -272,6 +284,9 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
         if (from == g_gate.watching() && e.scene.phase == coop::ScenePhase::playing && e.scene.layers.bits[0]) pieces::SetFriends(e.scene.unit, e.scene.layers);
         break;
     case EventType::reloaded: g_gate.PeerReloaded(from); break;
+    case EventType::looks:
+        if (from == g_gate.watching()) scene_looks::Receive(e.looks);
+        break;
     case EventType::struggle:
     case EventType::input:
         if (from == g_gate.watching()) scene_input::Receive(e);

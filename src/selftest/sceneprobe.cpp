@@ -5,7 +5,9 @@
 #include <string.h>
 
 #include "core/animation_capture.h"
+#include "core/scene_fit.h"
 #include "engine/engine.h"
+#include "features/scene_models.h"
 #include "platform/log.h"
 #include "platform/overlay.h"
 #include "selftest/shots.h"
@@ -17,7 +19,7 @@ using namespace engine;
 
 constexpr int kFrames[] = {5, 60, 150, 300, 600, 900};
 constexpr int kFrameCount = sizeof kFrames / sizeof *kFrames, kActorMax = 32;
-constexpr uint32_t kSkeleton = 0xc0, kSceneMap = 0x11dfae0;
+constexpr uint32_t kStillMs = 5000, kSkeleton = 0xc0, kSceneMap = 0x11dfae0;
 
 HANDLE g_file = INVALID_HANDLE_VALUE;
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -25,6 +27,7 @@ char g_text[1 << 18];
 size_t g_used;
 uint32_t g_scene;  // the actor table of the scene on record
 int g_next[2];     // index into kFrames, per place
+int g_deformed;
 
 void Flush() {
     DWORD written;
@@ -87,6 +90,10 @@ void Describe(uintptr_t handler, uintptr_t table, int actors) {
         const int animated = Get<int>(model + 4);
         const uintptr_t segments = Get<uint32_t>(model + 0x6c), ids = Get<uint32_t>(model + 0x70);
         const int total = segments ? Get<int>(segments) : animated;
+        if (const int off = scene_models::JointsOff(handler, a); off > fit::kLimit) {
+            ++g_deformed;
+            Log("sceneprobe: actor %d, object %d, has %d joints off: DEFORMED", id, Get<int>(object + 0xc), off);
+        } else if (off >= 0) Log("sceneprobe: actor %d has %d joints off", id, off);
         Row("actor,%d,%d,%d,%d,%d,%d,%08x,%d,%d,%d,%d,%d,%d\n", a, id, instance ? 1 : 0, Get<int>(object + 0xc),
             int(Get<uint16_t>(object + 0x2e)), base * 100 + render, unsigned(Get<uint32_t>(Base() + 0xc825d0 + index * 0x110 + 0x48)),
             sceneBones, animated, total, mapped, dead, saved);
@@ -108,6 +115,29 @@ void Describe(uintptr_t handler, uintptr_t table, int actors) {
     }
 }
 
+// When the frame of a scene stands still, names what its stream waits for.
+void WatchStanding(uintptr_t handler, bool on) {
+    static uintptr_t of;
+    static int frame;
+    static uint32_t since;
+    static bool told;
+    const uint32_t now = GetTickCount();
+    const int at = on ? Get<int>(handler + 0x2c) : -1;
+    if (!on || of != handler || at != frame) { of = on ? handler : 0; frame = at; since = now; told = false; return; }
+    if (told || now - since < kStillMs) return;
+    told = true;
+    uintptr_t stream = Get<uint32_t>(Base() + 0x1ce06ac);
+    for (int i = 0; stream && i < 64 && Get<uint32_t>(stream + 0x3cf0) != handler; ++i) stream = Get<uint32_t>(stream + 0x84);
+    if (!stream || Get<uint32_t>(stream + 0x3cf0) != handler) { Log("sceneprobe: the scene STANDS STILL at frame %d, no stream", frame); return; }
+    const uintptr_t sound = Get<uint32_t>(stream + 0x3cec);
+    Log("sceneprobe: the scene STANDS STILL at frame %d of %d: state %d, %08x %08x, media time %.3f, media %08x, input %08x %08x %08x, "
+        "ring write %08x play %08x size %08x, sound %08x, flags %08x, read pending %d",
+        frame, Get<int>(handler + 0x30), Get<int>(stream + 0x88), Get<uint32_t>(stream + 0x8c), Get<uint32_t>(stream + 0x90),
+        double(Function<float (__thiscall*)(uintptr_t)>(0x2d5510)(stream)), Get<uint32_t>(stream + 0x1e78), Get<uint32_t>(stream + 0x1e80),
+        Get<uint32_t>(stream + 0x19c), Get<uint32_t>(stream + 0x1e84), Get<uint32_t>(handler + 0x14), Get<uint32_t>(handler + 0xc),
+        Get<uint32_t>(handler + 0x10), sound ? Get<uint32_t>(sound) : 0, Get<uint32_t>(stream + 0x3d10), Get<uint8_t>(stream + 0x3cf9));
+}
+
 }  // namespace
 
 void Open(HMODULE module) {
@@ -121,6 +151,7 @@ void Sample(Place place) {
     const uint32_t table = handler ? Get<uint32_t>(handler + 0x68) : 0;
     const bool on = table && actors > 0 && actors <= kActorMax && Get<uint8_t>(handler + 0xf8) && Get<uint8_t>(handler + 0x10d) && !Get<uint8_t>(handler + 0x38);
     AcquireSRWLockExclusive(&g_lock);
+    if (place == Place::tick) WatchStanding(handler, on);
     if (!on) g_scene = 0;
     // Present can run on another thread, and the description calls the engine.
     else if (place == Place::tick && g_scene != table) {
@@ -163,6 +194,9 @@ bool Running(coop::SceneKey* key) {
     });
     return found;
 }
+
+int Deformed() { return g_deformed; }
+int Actors() { int frame, count; return Frame(&frame, &count) ? Get<int>(Get<uint32_t>(Base() + 0x1ddbf7c) + 0x64) : 0; }
 
 bool Frame(int* frame, int* count) {
     const uintptr_t handler = Get<uint32_t>(Base() + 0x1ddbf7c);
