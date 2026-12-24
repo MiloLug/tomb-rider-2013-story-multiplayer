@@ -222,8 +222,25 @@ static void Snapshots() {
     p.a.HangUp(p.now); CHECK(!p.a.peerSnapshot(p.now));
 }
 
+static void PosesDuringAScene() {
+    Snapshot me{};
+    me.flags = Playing;
+    me.instance = 1;
+    strcpy(me.area, "village");
+    Snapshot other = me;
+    CHECK(NeedsPoses(me, other));
+    me.flags |= InScene;
+    CHECK(Valid(me) && NeedsPoses(me, other) && NeedsPoses(other, me));  // one who is not in it sees the model
+    other.flags |= InScene;
+    CHECK(!NeedsPoses(me, other));
+    me.flags = Playing;
+    strcpy(me.area, "elsewhere");
+    CHECK(!NeedsPoses(me, other));
+}
+
 int main() {
     Snapshots();
+    PosesDuringAScene();
     CallAndAccept();
     PingExcludesHeldTime();
     ShotCrosses();

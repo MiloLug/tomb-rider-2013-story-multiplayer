@@ -171,7 +171,7 @@ void SendPose(uint32_t now) {
     for (int i = 0; i < coop::kMaxPeers; ++i) {
         const auto& link = g_peers.at(i);
         const auto* remote = link.peerSnapshot(now);
-        if (!remote || !coop::SameArea(frame.state, *remote)) continue;
+        if (!remote || !coop::NeedsPoses(g_local, *remote)) continue;
         float distance = 0;
         for (int axis = 0; axis < 3; ++axis) {
             const float d = remote->position[axis] - frame.state.position[axis]; distance += d*d;
@@ -194,7 +194,7 @@ bool Shooting(uint32_t now) {
     static uint32_t sampledAt = now - coop::kSendEveryMs;
     if (now - sampledAt >= coop::kSendEveryMs) {
         sampledAt = now;
-        game::ReadSnapshot(base, &g_local, &g_capture);
+        if (game::ReadSnapshot(base, &g_local, &g_capture) && (g_local.flags & coop::Playing) && scenes::Playing()) g_local.flags |= coop::InScene;
         static game::CaptureInfo lastCapture;
         if (strcmp(lastCapture.reason, g_capture.reason) || lastCapture.failedAddress != g_capture.failedAddress ||
             lastCapture.mainState != g_capture.mainState || lastCapture.levelDone != g_capture.levelDone ||

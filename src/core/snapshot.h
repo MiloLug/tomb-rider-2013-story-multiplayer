@@ -4,7 +4,7 @@
 #include <string.h>
 
 namespace coop {
-enum SnapshotFlags : uint32_t { Playing = 1, Dead = 2, Paused = 4, Checkpoint = 8 };
+enum SnapshotFlags : uint32_t { Playing = 1, Dead = 2, Paused = 4, Checkpoint = 8, InScene = 16 };
 // Fixed-width, pointer-free wire representation. Coordinates use game units, Z up.
 struct Snapshot {
     uint32_t flags = 0;
@@ -17,7 +17,7 @@ struct Snapshot {
 static_assert(sizeof(Snapshot) == 160, "snapshot wire layout");
 
 inline bool Valid(const Snapshot& s) {
-    if (s.flags & ~(Playing | Dead | Paused | Checkpoint)) return false;
+    if (s.flags & ~(Playing | Dead | Paused | Checkpoint | InScene)) return false;
     if (!(s.flags & Playing)) {
         const Snapshot empty{};
         return memcmp(&s, &empty, sizeof s) == 0;
@@ -37,5 +37,9 @@ inline bool Valid(const Snapshot& s) {
 
 inline bool SameArea(const Snapshot& a, const Snapshot& b) {
     return (a.flags & Playing) && (b.flags & Playing) && strcmp(a.area, b.area) == 0;
+}
+// Models are hidden during a scene, so two players who both see one need no poses of each other.
+inline bool NeedsPoses(const Snapshot& self, const Snapshot& remote) {
+    return SameArea(self, remote) && !(self.flags & remote.flags & InScene);
 }
 } // namespace coop
