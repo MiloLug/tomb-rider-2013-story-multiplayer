@@ -70,7 +70,7 @@ struct SharedWorld {
         case Act::needNpc: s.alive = 1; s.haveTarget = true; s.localHp = 100; break;
         case Act::mirrorNpc: s.paired = true; s.sharedHp = 100; break;
         case Act::hurtLocal: s.damages += 1 + burns; s.localHp = s.sharedHp = 100 - lost - burns * 5; break;
-        case Act::hurtShared: s.localHp = s.sharedHp = 20; s.damages += echo; break;
+        case Act::hurtShared: s.localHp = s.sharedHp = 20; s.damages += echo + burns; s.largeHits += echo; break;
         case Act::killShared: s.localHp = s.sharedHp = -1; break;
         case Act::addShared: s.copy = true; break;
         case Act::dropShared: s.copy = false; break;

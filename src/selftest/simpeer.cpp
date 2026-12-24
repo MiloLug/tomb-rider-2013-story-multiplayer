@@ -36,7 +36,7 @@ struct Friend {
     coop::World world{SendWorld, this};
     coop::LocalNpc npcs[coop::kNpcMax]{};
     size_t count = 0;
-    uint32_t nextId = 9000, damages = 0;
+    uint32_t nextId = 9000, damages = 0, largeHits = 0;
     float position[3]{};
     bool placed = false;
     coop::ScenePhase phase{};
@@ -150,7 +150,7 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
         if (m.channel == 7) f.peers.Receive(m.from, m.data, m.size, now);
         else if (m.channel == 10) f.world.ReceiveNpcs(f.peers, m.from, m.data, m.size, now);
         else if (m.channel == kReliable) {
-            if (coop::DecodeEvent(m.data, m.size, e) && e.type == coop::EventType::damage) ++f.damages;
+            if (coop::DecodeEvent(m.data, m.size, e) && e.type == coop::EventType::damage) { ++f.damages; f.largeHits += e.damage.amount >= kLargeHit; }
             if (f.world.ReceiveEvent(f.peers, m.from, m.data, m.size, now, e) && e.type == coop::EventType::scene && m.from == g_self) f.phase = e.scene.phase;
         }
     }
@@ -224,6 +224,7 @@ bool Connected() {
     const coop::Link* link = g_friend ? g_friend->peers.Find(g_self) : nullptr;
     return link && link->state() == coop::State::connected;
 }
+uint32_t LargeHits() { return g_friend ? g_friend->largeHits : 0; }
 uint32_t Damages() { return g_friend ? g_friend->damages : 0; }
 coop::ScenePhase LastPhase() { return g_friend ? g_friend->phase : coop::ScenePhase{}; }
 

@@ -435,7 +435,7 @@ void Begin(Act act) {
         }
         break;
     case Act::hurtLocal: if (engine::FindInstance(stage::target)) npcs::Hurt(engine::FindInstance(stage::target), selftest::kTestHit); break;
-    case Act::hurtShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp -= 100; break;
+    case Act::hurtShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp -= simpeer::kLargeHit; break;
     case Act::killShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp = -1; break;
     case Act::addShared: { const float at[3] = {stage::lara[0] + 500, stage::lara[1], stage::lara[2] + 20}; simpeer::PutNpc(kExtra, object, at, 1000); break; }
     case Act::dropShared: simpeer::DropNpc(kExtra); break;
@@ -509,6 +509,7 @@ selftest::Seen Look() {
     s.undone = npcs::Undone();
     s.sinceAct = stage::now - g_actAt;
     s.damages = simpeer::Damages();
+    s.largeHits = simpeer::LargeHits();
     static const bool scene = [] {
         if (!stage::PickScene()) return false;
         const int wanted = selftest::Option("scene", -1);

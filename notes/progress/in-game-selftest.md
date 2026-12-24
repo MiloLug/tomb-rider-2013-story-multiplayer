@@ -34,7 +34,7 @@
 
 ## Failures that chance can cause
 
-The test's enemy is real and fights. Its fire can burn itself: in run `20261224-031724` it took two more hits during `npc-damage-out`, both games agreed on its health, and the step failed because it counted exactly one. That step now allows more hits; `npc-damage-in` and `npc-death-in` still expect none. In run `20261224-033029` it knocked Lara back three times into its own path, and `npc-drive` ended 1 unit over the limit; the step now has 25 s instead of 12. Look at `damage events` in the result and at the pictures before searching for a fault in the mod.
+The test's enemy is real and fights. Its fire can burn itself: in run `20261224-031724` it took two more hits during `npc-damage-out`, both games agreed on its health, and the step failed because it counted exactly one. The steps now allow more hits; what must not come back is a hit as large as the friend's own (100). In run `20261224-033029` it knocked Lara back three times into its own path, and `npc-drive` ended 1 unit over the limit; the step now has 25 s instead of 12. Look at `damage events` in the result and at the pictures before searching for a fault in the mod.
 
 ## Not verified
 

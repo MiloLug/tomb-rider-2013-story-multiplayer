@@ -25,6 +25,7 @@ struct Seen {
     uint32_t sinceAct = 0;       // ms since the step's action
     int localHp = 0, sharedHp = 0;
     uint32_t damages = 0;        // damage events the friend received
+    uint32_t largeHits = 0;      // of these, as large as the friend's own hits: its own coming back
     bool copy = false;           // the friend's extra NPC exists here
     bool offered = false;        // the friend's own NPC was created here
     bool sceneAvailable = false, holding = false, playing = false, startedScene = false;
@@ -71,8 +72,8 @@ inline const SharedStep kSharedSteps[] = {
     {"npc-damage-out", Act::hurtLocal,
      [](const Seen& s, const Seen& b) { return s.damages > b.damages && s.localHp == s.sharedHp && (s.damages > b.damages + 1 ? s.localHp < b.localHp : s.localHp == b.localHp - kTestHit); }, 3000, 9000, Skip::never},
     {"npc-damage-in", Act::hurtShared,
-     [](const Seen& s, const Seen& b) { return s.damages == b.damages && s.localHp == s.sharedHp && s.localHp < b.localHp; }, 3000, 9000, Skip::never},
-    {"npc-death-in", Act::killShared, [](const Seen& s, const Seen& b) { return s.damages == b.damages && s.localHp <= 0; }, 2000, 9000, Skip::never},
+     [](const Seen& s, const Seen& b) { return s.largeHits == b.largeHits && s.localHp == s.sharedHp && s.localHp < b.localHp; }, 3000, 9000, Skip::never},
+    {"npc-death-in", Act::killShared, [](const Seen& s, const Seen& b) { return s.largeHits == b.largeHits && s.localHp <= 0; }, 2000, 9000, Skip::never},
     {"npc-create", Act::addShared, [](const Seen& s, const Seen&) { return s.copy; }, 1000, 25000, Skip::never},
     {"npc-remove", Act::dropShared, [](const Seen& s, const Seen&) { return !s.copy; }, 1000, 10000, Skip::never},
     {"friend-follows", Act::friendFollows, [](const Seen& s, const Seen&) { return s.connected && s.deciding; }, 1000, 20000, Skip::never},
@@ -97,7 +98,7 @@ inline const SharedStep kMoveSteps[] = {
     {"npc-pair", Act::mirrorNpc, [](const Seen& s, const Seen&) { return s.paired; }, 500, 8000, Skip::never},
     {"npc-behind", Act::moveNpcBehind,
      [](const Seen& s, const Seen& b) { return s.paired && s.acted && s.unseen > .7f && s.error < 200 && s.farEnd < 160 && s.undone - b.undone < 10; }, 1000, 18000, Skip::never},
-    {"npc-death-in", Act::killShared, [](const Seen& s, const Seen& b) { return s.damages == b.damages && s.localHp <= 0; }, 2000, 9000, Skip::never},
+    {"npc-death-in", Act::killShared, [](const Seen& s, const Seen& b) { return s.largeHits == b.largeHits && s.localHp <= 0; }, 2000, 9000, Skip::never},
     {"turn", Act::turn, [](const Seen& s, const Seen&) { return s.acted && s.turned[0] >= 330 && s.turned[1] >= 330 && s.yawError < 15; }, 0, 30000, Skip::never},
     {"camera-turn", Act::turnCamera, [](const Seen& s, const Seen&) { return s.acted && s.cameraTurned[0] >= 330 && s.cameraTurned[1] >= 330 && s.drawnAfter > 0; }, 0, 25000, Skip::never},
     {"wall-around", Act::wallAround, [](const Seen& s, const Seen&) { return s.acted && s.wallsGood >= 2; }, 0, 90000, Skip::noScene},

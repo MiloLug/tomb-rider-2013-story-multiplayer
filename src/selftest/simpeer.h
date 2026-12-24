@@ -39,6 +39,8 @@ uint32_t Paired(uint32_t localId);  // the simulated NPC that stands for this on
 bool Deciding();   // it holds a claim to the area
 bool Connected();
 uint32_t Damages();                 // damage events received
+constexpr int kLargeHit = 100;
+uint32_t LargeHits();               // of these, as large as what the friend does itself; an enemy's own fire takes less
 coop::ScenePhase LastPhase();       // of the local player's scene messages
 
 }  // namespace simpeer
