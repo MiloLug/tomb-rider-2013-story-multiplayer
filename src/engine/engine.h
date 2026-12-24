@@ -29,6 +29,9 @@ template<class T> T Get(uintptr_t address) { T out{}; Read(address, out); return
 uintptr_t LaraPlayer();
 uintptr_t LaraInstance();
 
+// Object ids of a friend: the engine indexes its list of names with them unchecked.
+bool KnownObject(uint32_t id);
+
 // Calls visit(instance address, flags) for every live instance.
 template<class Visit> void EachInstance(Visit visit) {
     uint16_t index = Get<uint16_t>(Base() + kFirstInstance);

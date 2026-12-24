@@ -13,6 +13,7 @@ namespace {
 using namespace engine;
 
 constexpr uint32_t kCheckEveryMs = 500, kAfterSceneMs = 5000, kGiveAgainMs = 10000;
+constexpr uint8_t kGiveTries = 6;
 constexpr size_t kOwnedMax = 64;
 constexpr int kActivate = 2;  // action graph message
 
@@ -21,6 +22,7 @@ coop::ItemWatch g_watch;
 uint32_t g_reloads, g_leaves, g_checkedAt, g_sceneAt, g_player;
 bool g_givenTraits[coop::kTraitCount];  // turned on by a script here since the last tick
 uint32_t g_gaveAt[32];
+uint8_t g_gaveTimes[32];
 
 void* Inventory() { return reinterpret_cast<void*>(uintptr_t(Get<uint32_t>(LaraPlayer() + 0x2310))); }
 
@@ -66,6 +68,8 @@ void Give(const coop::ItemSet& set, uint32_t now) {
         if (!set.friendHasItem(i)) continue;
         const auto item = set.item(i);
         if (Has(item.type) || (g_gaveAt[item.type] && now - g_gaveAt[item.type] < kGiveAgainMs)) continue;
+        if (g_gaveTimes[item.type] == kGiveTries || !KnownObject(item.object)) continue;
+        ++g_gaveTimes[item.type];
         g_gaveAt[item.type] = now ? now : 1;
         // The result is also false while the item's object still loads.
         Function<bool (__thiscall*)(void*, int, uint32_t, int, bool)>(0x44d600)(Inventory(), int(item.object), 1, 0, true);
@@ -125,6 +129,7 @@ void Tick(coop::World& world, const coop::Peers& peers, const coop::Snapshot& lo
         g_player = player;
         g_watch.Reset();
         memset(g_gaveAt, 0, sizeof g_gaveAt);
+        memset(g_gaveTimes, 0, sizeof g_gaveTimes);
     }
     if (scenes::Playing()) g_sceneAt = now ? now : 1;
     if (!(local.flags & coop::Playing) || (local.flags & (coop::Dead | coop::Paused)) || !player || !Inventory()) return;

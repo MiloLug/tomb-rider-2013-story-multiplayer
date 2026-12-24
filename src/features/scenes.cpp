@@ -42,7 +42,11 @@ float g_loanStood[3];                       // where Lara stood on her own groun
 struct FriendLayers { uint32_t unit; coop::LayerSet layers; } g_friendLayers;
 uint32_t g_markedAt;
 bool g_loanInDoubt;  // play stopped: the level may have been loaded again
+#ifdef TRCOOP_AUTOTEST
 bool g_noScript;  // the call comes from the self-test: nobody has loaded the actors
+#else
+constexpr bool g_noScript = false;
+#endif
 bool g_droppedDead;
 bool g_supported, g_registered;
 
@@ -221,7 +225,8 @@ void UpdateLoan(const coop::SceneInput& in) {
         if (!g_forced.active()) { ReturnLayers(in.now); return; }
         const bool changed = g_friendLayers.unit == g_loan.unit() && g_gate.watching() && g_loan.Follow(g_friendLayers.layers);
         if (changed) g_loanAt = in.now;
-        if (changed || in.now - g_markedAt > 250) MarkBorrowed(in.now);
+        // While the pieces load, a save could come between the birth of an object and the next mark.
+        if (changed || in.now - g_markedAt > 250 || !LayersDone(in.now, &coop::LayerLoan::Arrived)) MarkBorrowed(in.now);
         OrderLayers(!g_forced.pending());
         return;
     }
@@ -608,6 +613,9 @@ bool Matches(const uint8_t* base) {
         {0x32aa10, "\x55\x8b\xec\x8b\x45\x08\x80\x7c\x08\x18\x00\x75", 12},
         {0x535350, "\x55\x8b\xec\x56\x8b\x75\x08\x85\xf6", 9},
         {0x58e9c0, "\x55\x8b\xec\x56\x8b\x75\x08\x8b\xce", 9},
+        {0xda440, "\x55\x8b\xec\xff\x75\x0c\x8b\x4d\x08\x68", 10},
+        {0x2f44a0, "\x8b\x51\x54\x8b\xc2\x83\xc8\x00\x56\x8b\x71\x50", 12},
+        {0xd7620, "\x55\x8b\xec\xff\x75\x08\x8b\xd1\xe8", 9},
         {0x4ba410, "\x53\x8b\xdc\x83\xec\x08", 6},
         {0x4b5530, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {0x4b8870, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},

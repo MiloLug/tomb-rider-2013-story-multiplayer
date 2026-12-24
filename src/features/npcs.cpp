@@ -17,7 +17,12 @@ constexpr float kPullPerSecond = 6.f;  // share of the distance beyond kLoose cl
 constexpr float kFar = 200.f;          // the pull keeps up with a running enemy well within this
 constexpr uint32_t kStuckMs = 1500, kStuckMaxMs = 12000, kRestMs = 1000, kFollowForgetMs = 5000;
 constexpr int kMoveSync = 8;  // the engine's own position sync type
+#ifdef TRCOOP_AUTOTEST
 constexpr uint32_t kTestKeys = 0x80000000u;  // births of the self-test; the book counts up from 1
+bool FromBook(uint32_t key) { return key < kTestKeys; }
+#else
+bool FromBook(uint32_t) { return true; }
+#endif
 constexpr int kKillTries = 3;
 constexpr uint32_t kKillRetryMs = 1000, kLoadMs = 10000, kAppearMs = 5000;
 constexpr int kDamageInstantKill = 21;
@@ -172,7 +177,7 @@ void Begin(const coop::NpcOrders::Birth& birth, uint32_t now) {
     }
     if (!free) return;
     *free = {birth.key, birth.object, 0, now, birth};
-    if (!LoadedObject(birth.object)) Function<bool (__cdecl*)(int)>(0x1cfae0)(int(birth.object));
+    if (!LoadedObject(birth.object) && KnownObject(birth.object)) Function<bool (__cdecl*)(int)>(0x1cfae0)(int(birth.object));
 }
 
 // Runs before the book's step, so the book meets a new copy together with the news that it is one.
@@ -180,7 +185,7 @@ void Continue(uint32_t now) {
     for (auto& p : g_pending) {
         if (!p.key) continue;
         // Loading the object takes seconds; by then the NPC may have died in the deciding game.
-        if (p.key < kTestKeys && !g_world->book().Wanted(p.key)) {
+        if (FromBook(p.key) && !g_world->book().Wanted(p.key)) {
             if (const uintptr_t holder = p.holder ? Find(p.holder) : 0)
                 Function<void (__thiscall*)(void*)>(0x2f10d0)(reinterpret_cast<void*>(holder));
             p = {};
