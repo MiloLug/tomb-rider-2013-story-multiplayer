@@ -1,6 +1,6 @@
 # Scene (cutscene) files, models and bone ids
 
-How a cutscene is stored, how the game applies it to its actors, and how to read and write it. Checked on this install, 2026-12-23, Steam build 9573671. Evidence labels: [README](README.md#evidence-labels).
+How a cutscene is stored, how the game applies it to its actors, and how to read and write it. Checked on this install, 2026-12-24, Steam build 9573671. Evidence labels: [README](README.md#evidence-labels).
 
 ## Tools
 
@@ -11,7 +11,9 @@ All need only Python's standard library and read the game folder without changin
 | `tools/tr_files.py <game> list\|extract\|drm\|model\|scene <name>` | finds and copies files, lists a `.drm`, prints a model's bones, prints a scene's actor and bone ids. Also holds `pack_blocks`, the reverse of `unpack_blocks` |
 | `tools/scene_dump.py <game> [scene]` | checks all scenes, or decodes one into `<name>.json` and `<name>.f32` |
 | `tools/scene_pack.py <game> <scene> --from DIR --out FILE.mul` | encodes the values back into a stream file; `--check` compares the result with the game's own file |
+| `tools/scene_check.py <game> [--scene NAME] [--rank KEY]` | checks every scene: each actor's object, how its model fits, its piece of the level and the state that shows it. Lists what is wrong by cause; `--rank` puts the hardest scenes first |
 | `tools/scene_fit.py <game> <scene> [object ...]` | tells which object's model each actor was animated for |
+| `tools/model_table.py <game> [--check]` | writes `src/core/model_table.inc`: the joints of every human model, by object number |
 | `tools/scene_compare.py <game> <bones.csv>` | compares a test run's live bones with the file |
 | `tools/scene_layers.py <game> <scene> \| <level>:<number> \| <level> --level` | tells which level pieces a scene was made for; `--mask` prints them as the test's friend would send them, then 1 if Lara acts in the scene |
 
@@ -25,7 +27,7 @@ Decoded scenes are game data: keep them in `local-tmp/`, never in the repo.
 | Real actor ids and bone ids | resource in `pc-w\cinstream\<name>.drm` | the stream holds only local numbers |
 | Scene number to name | level data: count at `+0x74`, list of names at `+0x80` | scripts name a scene by unit and number |
 | Model of an actor | `pc-w\<object name>.drm`, resource type 12 | bones, parents, places, bone ids |
-| Object number to name | `pc-w\objectlist.txt`, lines `number,name` | numbers in `patch3` differ from the other archives |
+| Object number to name | `pc-w\objectlist.txt`, lines `number,name` | an object's number is also the id of its main resource. The lists agree, later ones only add to the first; `patch3` has other numbers and is not used |
 
 Streams with speech are in the language archives (`bigfile_ENGLISH` and so on), the others in `bigfile`. File lookup and the name hash (CRC-32, polynomial `0x04C11DB7`, most significant bit first, start `0xffffffff`, inverted at the end, lower-case path): [archive-format.md](archive-format.md).
 
@@ -44,11 +46,16 @@ Little-endian. Version 22.
 - Low byte of the flags is the kind; the rest (`flags >> 8`) is the size of the relocation table that comes before the data.
 - Types used here: 7 data, 12 mesh. A mesh of kind `0x34` is a model.
 - The packed data is `CDRM`: tag, 0, block count, 0, then per block `size << 8 | kind` and packed size, then the blocks, each on a 16-byte boundary. Kind 1 is stored, kind 2 is zlib.
-- Relocation table: five counts, then `count[0]` pairs (place of a pointer, its target), both inside the same data. The other four kinds point to other resources and are not decoded.
+- Relocation table: five counts, then `count[0]` pairs (place of a pointer, its target), both inside the same data. The other four kinds point to other resources and are not decoded. The pointer's own value names its target, though: type in the high byte, id in the rest, or the id alone.
+- The main resource leads to everything else. Object: data at `+0`. Level: unit number `+0x18`, unit data `+0x2c`, placed data `+0x30`.
 
 ## Models (local)
 
-In a mesh resource of kind `0x34`, the pointer at `0xC` leads to the segment list: count at `+8`, pointer to the segments at `+12`. A segment is `0x40` bytes: place relative to the parent at `+0x20`, parent number at `+0x38`. Right after the last segment comes the bone id map: count, capacity, pointer, then pairs of `u16` (bone id, segment number).
+An object's data has the count of its models at `+0xe0` and the list at `+0xe4`; the first is the default. A model's data names its mesh resource at `+0x6c`. The file holds meshes of other objects too, and an object can have models of different things: `tt_helicopter_rescue` has the helicopter first and a passenger second. So follow the list, do not take the largest mesh.
+
+In the mesh resource (kind `0x34`) the segment list is a count and a pointer to the next 16-byte boundary. A segment is `0x40` bytes: place relative to the parent at `+0x20`, parent number at `+0x38`. Right after the last segment comes the bone id map: count, capacity, pointer, then pairs of `u16` (bone id, segment number). Segments without an id are cloth points.
+
+The pointer at `0xC` leads to a list of cloth pieces, not to the segments: pointer and count, one entry per piece, then their points and links. In a model without cloth it is empty and the segment list follows at once. In people with cloth (`reyes_cine` has 5 pieces) it lies far behind, so `read_model` finds it by its shape. That gave exactly one list in every model resource of every object's file, 14452 with the shared ones counted each time.
 
 Bone ids mean the same joint in every human model (17 is the head joint, 30 to 32 the spine), while the segment numbers differ. That is why the game matches by id.
 
@@ -97,9 +104,29 @@ The place is in the parent's own axes. The model's segment places are not turned
 
 1. The script object starts the stream. Nothing moves until every actor has an instance or a loaded object (`0x117550`).
 2. On the first frame (`0x118670`) missing actors are created, and for each actor a table is built from model segment to scene bone, by bone id (`0x1153a0`).
-3. Every frame (`0x113ef0`), for every segment: the scene's scale, rotation and place replace the model's own. A segment without a scene bone keeps its parent's position. Segments past the animated count follow their parent.
+3. Every frame (`0x113ef0`), for every segment: the scene's scale, rotation and place replace the model's own. A segment without a scene bone is not written: what it shows then was not looked at in the game. Segments past the animated count follow their parent.
+
+When an actor's first bone id is negative (props), step 2 matches by position in the list instead.
 
 Point 3 is the important one: **the scene brings its own bone lengths**. It was made for one skeleton, and nothing adapts it to another. Arms and legs are the same in all men, faces are not.
+
+The ids are the one resource of type 0 in the scene's `.drm`, which is often but not always the second.
+
+### Does a model fit? (local)
+
+`scene_fit.py` compares the first frame with the model, joint by joint:
+
+- **off**: the scene puts the joint more than 0.5 units from the model's own place. Places over 50 units from the parent, and joints directly below the root, are not compared.
+- **left**: joints of the model that the scene does not hold.
+- **lacks**: joints of the scene that the model does not have.
+
+`scene_check.py` measured 320 actors with 10 bones or more that are placed in a level, in all 149 scenes with actors. 319 have 0 to 34 joints off. One has 67: actor 10741 of 49:3. So the limit is 50, halfway. 254 of the 320 share more than 50 joints with their scene; the other 66 (props, animals) cannot reach the limit, so for them the check says nothing.
+
+An actor within the limit keeps its model. Beyond it, of the objects that share at least 9 of 10 joints with the scene, counted from both sides, the one with the fewest joints off wins; on a tie one that is placed in the level, then the lowest number. Without the 9 of 10 a piece of cloth would win, having nothing to be off.
+
+For 49:3 three objects tie with 8 off: `scavenger_melee_cine` (790), `scavenger_nikolai` (791) and `scavenger_lieutenant` (1710). The last one is placed in `mountain_climb`, so it wins. 790 is the only one with all 147 joints of the scene; the other two lack joint 551.
+
+To look at in the game: 33:5 `qt_bossfight_stumblepistol` leaves 76 of the 156 joints of the boss (actor 11022) alone, most of the face among them, and 47:1 `chaosbeach_test2` leaves 18 alone of actor 10667, whose object lacks 69 of the scene's 147. All others leave 5 or fewer.
 
 ### Actors the scene leaves out (local)
 
@@ -119,13 +146,17 @@ A scene file moves actors only. Walls, crates and grass come from the level, and
 
 Meshes are stored in the unit's own coordinates, while the running game shifts the unit: subtract that before comparing with Lara's place.
 
-A checkpoint names a state, and the state's graph sets the layers for that point of the story. A state fits a scene when it has the layers of all the scene's actors on. That needs no knowledge about the single scene: over the 60 level names found in the scene files it holds for 129 of 146 scenes. The other 17 have only part of their actors' layers on in the best state. Four scenes have unusual actor lists and could not be read, nor could five names: three levels without a layer list (one of them listed twice) and `unknown`; and 49:2 to 49:5 fit several states that differ in other layers, so the tool's first choice can be wrong there.
+A checkpoint names a state, and the state's graph sets the layers for that point of the story. A state fits a scene when it has the layers of all the scene's actors on. That needs no knowledge about the single scene: it holds for 135 of 149 scenes. The other 14 have only part of their actors' layers on in the best state (`split` in `scene_check.py`). Three levels have no layers, and some have no states: there the pieces that are on by default count. 49:2 to 49:5 fit several states that differ in other layers, so the tool's first choice can be wrong there.
 
 The mod does not use the states. The player who starts a scene sends the layers that are on in their game, and the others show the same ones until the scene is over. The states stand in for that player in the self-test.
 
+### Actors that are placed nowhere (local)
+
+39 actors in 16 scenes are in no level of the game, in no version of the archives checked. The start waits until each actor exists or its placed entry is found (`0x117550`), so such a scene does not start unless something was already born under that id (analysis, not tried): 9:4, 9:5, 27:8, 34:0, 38:0, 60:0, 61:2, 68:0, 74:0, 74:2, 75:0, 75:1, 80:1, 130:0 to 130:2. `scene_check.py` lists them with the objects that would fit; for the actor of 130:1 there is none. Unit 130 is a multiplayer level.
+
 ### Checking another scene
 
-1. `scene_layers.py <game> <level> --level`: does a state fit all actors?
+1. `scene_check.py <game> --scene <name>`: do the models fit, is every actor placed, does a state show them all?
 2. `run.ps1 -Slot N -Level <level> -Scene <number> -Set scene`: plays only this scene, behind the other windows and without sound. The step fails when an actor is missing, the friend's pieces are not shown, or the own ones do not come back; `scene_compare.py` checks the bones.
 3. Look at `local-tmp/runs/<time>/shots/`, one picture every two seconds, for what no number shows: things that float, a missing cover, a wrong time of day. Look at the pictures just before and after the scene too: that is where Lara fell through a missing floor.
 
@@ -142,7 +173,7 @@ Before calling something a fault of the mod, check what the file says:
 | Scene | File | Actor | `scavenger_vlad` | `scavenger_nikolai` |
 |---|---|---|---|---|
 | 49:1 | `mountainclimb_chaos` | 10977 | 3 of 148 | 69 of 146 |
-| 49:2 | `firstblood2` | 10831 | 12 of 148 | 67 of 146 |
-| 49:3 | `bad_scavenger` | 10741 | **67 of 146** | **7 of 146** |
+| 49:2 | `firstblood2` | 10831 | 15 of 148 | 67 of 146 |
+| 49:3 | `bad_scavenger` | 10741 | **67 of 146** | **8 of 146** |
 
 The actor of 49:3 is an object 985, `scavenger_vlad`, in the running game. The scene was animated for the face of `scavenger_nikolai`: his head joint sits 3.3 units higher, and the joints of eyes, nose and mouth are placed from there. On the other face everything bound to the head joint moves up and the rest does not, which is the picture seen: hollow eyes, teeth below the chin.

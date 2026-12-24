@@ -11,11 +11,16 @@ The formats are described in notes/tr2013-modding-knowledge/scene-format.md.
 import glob, os, struct, sys, zlib
 
 SECTOR = 0xFFFFF800
-DATA, MESH = 7, 12  # resource types
-MODEL_KIND = 0x34   # low byte of a mesh resource's flags when it holds a model
+SCENE_IDS, DATA, MESH = 0, 7, 12  # resource types
+OBJECT_MODELS = 0xE0  # of an object's data: count, list
+MODEL_MESH = 0x6C     # of a model's data
 
 
 class Bad(Exception):
+    pass
+
+
+class Missing(Bad):
     pass
 
 
@@ -76,6 +81,24 @@ class Resource:
         return struct.unpack_from('<' + form, self.data, at)
 
 
+def read_model(r):
+    """(bones, ids) of a model's mesh resource, as Archives.model describes them."""
+    # Cloth lists of any length lie before the bones, so the bone list is found by its shape: a count, a pointer to the
+    # next 16-byte boundary, and the bone id map (count, capacity, pointer to its pairs) right after the last bone.
+    found = []
+    for at, first in r.pointers.items():
+        if at >= 4 and first == (at + 4 + 15) & ~15:
+            count = r.read('I', at - 4)[0]
+            table = first + 64 * count
+            if count and r.pointers.get(table + 8) == table + 12:
+                found.append((count, first, table))
+    need(len(found) == 1, '%d bone lists in a model' % len(found))
+    count, first, table = found[0]
+    bones = [(r.read('3f', at + 0x20), r.read('i', at + 0x38)[0]) for at in range(first, table, 64)]
+    pairs = [r.read('2H', table + 12 + 4 * i) for i in range(r.read('I', table)[0])]
+    return bones, {index: bone for bone, index in pairs}
+
+
 class Archives:
     def __init__(self, game):
         self.files, self.by_id = {}, {}
@@ -93,7 +116,8 @@ class Archives:
 
     def find(self, name):
         found = self.files.get(name_hash(name))
-        need(found, 'no file named ' + name)
+        if not found:
+            raise Missing('no file named ' + name)
         return found
 
     def read(self, entry):
@@ -121,32 +145,48 @@ class Archives:
             out.append((size, kind & 0xFF, flags, number, spec, packed, packed_size))
         return out
 
+    def main(self, name):
+        """(main resource, resources by (type, id)) of a collection"""
+        entries = self.drm(name)
+        number = struct.unpack_from('<I', self.read(self.find(name)[0]), 28)[0]
+        need(number < len(entries), name + ': no main resource')
+        return self.resource(entries[number]), {(e[1], e[3]): e for e in entries}
+
     def resource(self, entry):
         _, _, flags, _, _, packed, size = entry
         # The base archive wins over its language versions, which carry the same id.
         pattern = min(self.by_id[packed >> 4 & 0x7F], key=len)
         return Resource(unpack_blocks(self._bytes(pattern, packed, size)), flags >> 8)
 
+    def object_names(self):
+        """{object number: name}. patch3 has a list too, with other numbers: the first list is the one levels use."""
+        lines = self.read(self.find('pc-w\\objectlist.txt')[0]).decode('latin1').split()
+        return {int(number): name for number, name in (line.split(',') for line in lines if ',' in line)}
+
     def model(self, name):
-        """[(resource id, bones, ids)]: bones as (place relative to the parent, parent), ids as {bone index: bone id}."""
+        """[(resource id, bones, ids)] of an object, its default model first.
+
+        bones as (place relative to the parent, parent), ids as {bone index: bone id}.
+        """
+        main, entries = self.main('pc-w\\%s.drm' % name)
+        r = self.resource(entries[DATA, main.read('I', 0)[0]])
+        listed, count = r.pointers.get(OBJECT_MODELS + 4), r.read('I', OBJECT_MODELS)[0]
         out = []
-        for entry in self.drm('pc-w\\%s.drm' % name):
-            if entry[1] != MESH or entry[2] & 0xFF != MODEL_KIND:
-                continue
-            r = self.resource(entry)
-            segments = r.pointers.get(0xC)
-            if segments is None or segments + 12 not in r.pointers:
-                continue
-            count, first = r.read('I', segments + 8)[0], r.pointers[segments + 12]
-            bones = [(r.read('3f', first + 64 * i + 0x20), r.read('i', first + 64 * i + 0x38)[0]) for i in range(count)]
-            table = first + 64 * count
-            pairs = [r.read('2H', table + 12 + 4 * i) for i in range(r.read('I', table)[0])]
-            out.append((entry[3], bones, {index: bone for bone, index in pairs}))
+        for i in range(count if listed is not None else 0):
+            model = self.resource(entries[DATA, r.read('I', listed + 4 * i)[0] & 0xFFFFFF])
+            entry = entries.get((MESH, model.read('I', MODEL_MESH)[0] & 0xFFFFFF))
+            if entry:  # particle objects have models without a mesh
+                try:
+                    out.append((entry[3], *read_model(self.resource(entry))))
+                except Bad as e:
+                    raise Bad('%s: %s' % (name, e))
         return out
 
     def scene_ids(self, name):
         """(unique ids by local id, [bone ids of each actor])"""
-        r = self.resource(self.drm('pc-w\\cinstream\\%s.drm' % name)[1])
+        found = [e for e in self.drm('pc-w\\cinstream\\%s.drm' % name) if e[1] == SCENE_IDS]
+        need(len(found) == 1, '%s: %d lists of ids' % (name, len(found)))
+        r = self.resource(found[0])
         words = r.read('%di' % (len(r.data) // 4), 0)
         count = (words[1] >> 2) - 1
         unique, at = words[2:2 + count], 2 + count

@@ -18,23 +18,16 @@ from tr_files import Archives, Bad, need
 SCENE_COUNT, SCENES = 0x74, 0x80  # of the unit data, like the next four
 LAYERS, LAYER_COUNT, STATES, STATE_COUNT = 0xDAC, 0xDB4, 0xDBC, 0xDC0
 STREAM_LAYER_NODE = 425
-DATA = 7
+UNIT_NUMBER, LEVEL_DATA = 0x18, 0x2C  # of the level's main resource; the second is a pair: unit data, placed data
 
 
 class Level:
     def __init__(self, archives, name):
-        self.unit = self.placed = None
-        for entry in sorted(archives.drm('pc-w\\%s.drm' % name), reverse=True):
-            if entry[1] != DATA or entry[0] < STATE_COUNT + 4:
-                continue
-            r = archives.resource(entry)
-            p = r.pointers
-            if self.placed is None and 0x18 in p and 0xB4 in p:
-                self.placed = r
-            elif LAYERS in p and STATES in p and 0 < r.read('I', LAYER_COUNT)[0] < 128:
-                self.unit = r
-                break
-        need(self.unit and self.placed, 'no layer list in level ' + name)
+        main, entries = archives.main('pc-w\\%s.drm' % name)
+        parts = [entries.get((ref >> 24, ref & 0xFFFFFF)) for ref in main.read('2I', LEVEL_DATA)]
+        need(all(parts), 'no level data in ' + name)
+        self.unit, self.placed = (archives.resource(part) for part in parts)
+        self.number = main.read('i', UNIT_NUMBER)[0]
         r = self.unit
         self.layers = [self.text(r.pointers.get(r.pointers[LAYERS] + 0x18 * i)) for i in range(r.read('I', LAYER_COUNT)[0])]
         self.states = []
@@ -83,29 +76,32 @@ class Level:
                 out[layer] = w.pop() if len(w) == 1 else '?'
         return out
 
-    def actor_layers(self, ids):
+    def objects(self):
+        """{unique id: (object number, layer)} of everything placed in the level"""
         r, out = self.placed, {}
         for i in range(r.read('I', 0x14)[0]):
             intro = r.pointers.get(r.pointers[0x18] + 4 * i)
-            if intro is not None and r.read('I', intro + 0x58)[0] in ids:
-                out[r.read('I', intro + 0x58)[0]] = r.read('i', intro + 0xB8)[0]
+            if intro is not None:
+                out[r.read('I', intro + 0x58)[0]] = r.read('H', intro + 0x50)[0], r.read('i', intro + 0xB8)[0]
         return out
 
 
 def fit(archives, name, level=None):
-    """(level, unit, {actor: layer or None}, best states as (actor layers on, number, {layer: how}), actor layers, Lara acts)"""
+    """(level, unit, {actor: layer or None}, best states as (actor layers on, number or -1 in a level without states, {layer: how}), actor layers, Lara acts)"""
     scene = read_header(cine_stream(archives.read(archives.find('pc-w\\cinstream\\%s.mul' % name)[0])))
     level = level or Level(archives, scene['name'])
     unique = archives.scene_ids(name)[0]
     unit = unique[scene['unit']]
     where = {unique[a['local_id']]: None for a in scene['actors'] if a['local_id'] >= 0}
-    where.update(level.actor_layers(set(where)))
+    where.update((number, at[1]) for number, at in level.objects().items() if number in where)
     wanted = {layer for layer in where.values() if layer is not None and layer >= 0}
     ranked = []
     for i in range(len(level.states)):
         now = level.layers_of(i, unit)
         ranked.append((sum(now.get(layer, 'off') != 'off' for layer in wanted), i, now))
-    ranked.sort(key=lambda r: (-r[0], len(level.states[r[1]][1]), r[1]))
+    if not level.states:
+        ranked.append((len(wanted & level.always), -1, dict.fromkeys(level.always, 'on')))
+    ranked.sort(key=lambda r: (-r[0], len(level.states[r[1]][1]) if level.states else 0, r[1]))
     return level, unit, where, [r for r in ranked if r[0] == ranked[0][0]], wanted, any(a['local_id'] == -1 for a in scene['actors'])
 
 
@@ -128,7 +124,7 @@ def main():
                 _, _, where, best, wanted, _ = fit(archives, name, level)
                 away = sum(layer is None for layer in where.values())
                 print('%3d %-32s %d actors, %d from another level, %d of %d actor layers in state %s' % (
-                    number, name, len(where), away, best[0][0] if best else 0, len(wanted), ', '.join(str(b[1]) for b in best[:6]) or '-'))
+                    number, name, len(where), away, best[0][0], len(wanted), ', '.join(str(b[1]) for b in best[:6]) or '-'))
             except Bad as e:
                 print('%3d %-32s not read: %s' % (number, name, e))
         return
@@ -141,7 +137,7 @@ def main():
     level, unit, where, best, wanted, lara = fit(archives, name, level)
     if args.mask:
         bits = 1
-        for layer in on(best[0]) if best else ():
+        for layer in on(best[0]):
             bits |= 1 << layer + 1
         print(' '.join('%08x' % (bits >> 32 * i & 0xFFFFFFFF) for i in range(4)), int(lara))
         return
@@ -149,7 +145,8 @@ def main():
     for actor, layer in sorted(where.items()):
         print('  actor %d: %s' % (actor, 'not placed in this level' if layer is None else 'layer %d %s' % (layer, level.layers[layer] if layer >= 0 else 'default')))
     for state in best:
-        print('state %d (after %d), %d of %d actor layers:' % (state[1], level.states[state[1]][0], state[0], len(wanted)))
+        name = 'state %d (after %d)' % (state[1], level.states[state[1]][0]) if level.states else 'no states'
+        print('%s, %d of %d actor layers:' % (name, state[0], len(wanted)))
         print('   ', ' '.join('%d:%s%s' % (k, level.layers[k], '?' if state[2][k] == '?' else '') for k in on(state)))
 
 
