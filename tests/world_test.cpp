@@ -1,3 +1,4 @@
+#include <initializer_list>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -1288,6 +1289,72 @@ static void ItemsBelongToSomeone() {
     CHECK(n.machines[2].peers.connected() == 1 && n.machines[2].world.items().items() == 0);  // only the owner tells
 }
 
+static void TwoEnemiesEach(Net& n, bool sameIds) {
+    for (int i = 0; i < n.players; ++i) {
+        if (sameIds) n.machines[i].nextId = 1000;
+        n.machines[i].Add(300, 0);
+        n.machines[i].Add(300, 4000);
+    }
+    n.Run(2500);
+}
+
+static void KillsEarlyInAPauseCount() {
+    for (int players : {2, 3})
+        for (int killer = 1; killer < players; ++killer)
+            for (uint32_t at : {200, 2000, 5000}) {
+                Net& n = Fresh(players);
+                TwoEnemiesEach(n, false);
+                n.machines[0].sample.flags |= Paused;
+                n.Run(at);
+                n.machines[killer].npcs[0].hp = -1;
+                n.Run(8000 - at);
+                n.machines[0].sample.flags &= ~uint32_t(Paused);
+                n.Run(9000);
+                for (int i = 0; i < players; ++i) CHECK(n.machines[i].Alive() == 1);
+                n.Reload(killer);
+                n.machines[killer].Add(300, 0);
+                n.machines[killer].Add(300, 4000);
+                n.Run(14000);
+                for (int i = 0; i < players; ++i) CHECK(n.machines[i].Alive() == 1);
+            }
+}
+
+// The paused game hears of the kill twice, as a hit and as a death; the neighbour of the same type must live.
+static void AKillDuringAPauseTakesOne() {
+    Net& n = Fresh(2);
+    for (int i = 0; i < 2; ++i) for (float x : {0.f, 200.f}) n.machines[i].Add(300, x);
+    n.Run(2500);
+    n.machines[0].sample.flags |= Paused;
+    n.Run(200);
+    n.machines[1].npcs[0].hp = -1;
+    n.Run(7800);
+    n.machines[0].sample.flags &= ~uint32_t(Paused);
+    n.Run(12000);
+    CHECK(n.machines[0].Alive() == 1 && n.machines[1].Alive() == 1);
+    n.machines[1].sample = {};
+    n.machines[1].count = 0;
+    n.Run(12000);
+    CHECK(n.machines[0].world.claim().deciding() && n.machines[0].Alive() == 1);
+}
+
+static void DeciderChangesDuringAPause() {
+    for (bool sameIds : {false, true}) {
+        Net& n = Fresh(3);
+        TwoEnemiesEach(n, sameIds);
+        n.machines[2].sample.flags |= Paused;
+        n.Run(500);
+        n.machines[0].sample = {};
+        n.machines[0].count = 0;
+        n.Run(6000);
+        CHECK(n.machines[1].world.claim().deciding());
+        n.machines[1].npcs[0].hp = -1;
+        n.Run(1500);
+        n.machines[2].sample.flags &= ~uint32_t(Paused);
+        n.Run(15000);
+        CHECK(n.machines[1].Alive() == 1 && n.machines[2].Alive() == 1);
+    }
+}
+
 int main() {
     NpcWire(); EventWire(); Assembly(); Claims(); Deaths();
     SameEnemies(); TwinsKeepTheirPair(); DamageBothWays(); MissingAreCreated(); OwnEnemyTakesTheFreeOne();
@@ -1295,7 +1362,7 @@ int main() {
     FollowerReloads(); DeciderReloads(); NewDeciderKillsWhatIsDead(); BothReload(); EarlierCheckpointStays();
     NothingBeforeAClaim(); FourPlayers(); OnlyLinkedSenders(); Items(); LateJoiner(); ReconnectKillsNobody();
     ALongFrameIsNoGap(); AToldDeathIsSpent(); FriendElsewhereForgetsToo(); DropsWhatItReopened(); KilledBeforeTheyMetDiesAgain(); OldDeathsStayDeadElsewhere(); ThirdOneHearsOfTheDrop(); OfferedAnotherWithTheSameId(); DeathsOfAGapAreTold(); TwoOffersOfOneEnemy();
-    APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff();
+    APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff(); KillsEarlyInAPauseCount(); AKillDuringAPauseTakesOne(); DeciderChangesDuringAPause();
     KillsAfterTheOwnReloadStay(); AReloadElsewhereUndoesNothingHere(); AReloadToldAgainAfterACall(); AReloadIsHeardOnce(); ACopyBornDeadKillsNobody();
     ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); KilledBeforeItsCopyWasListed();
     KilledBeforePairing(); AnOldKillIsNotTold(); OldOriginsAreForgotten(); OriginNeedsTypeAndPlace(); ItemsBelongToSomeone();

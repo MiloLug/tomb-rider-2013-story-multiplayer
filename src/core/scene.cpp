@@ -239,7 +239,7 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
     case ScenePhase::ended:  // also the answer to a request for a scene seen before
         MarkPlayed(from, key);
         if (Request* r = RequestOf(from, false)) if (r->key == key) r->active = false;
-        if (from == actor_) overDue_ = true;
+        if (from == actor_ && (started_ || key == scene_)) overDue_ = true;
         return;
     case ScenePhase::actorDied:
         if (from == actor_) dieDue_ = true;

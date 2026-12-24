@@ -86,7 +86,7 @@ Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sess
 
 ## Limits
 
-- With three or four players, a hit in the first 3 s of the deciding player's pause can be lost when a player other than the one who hit takes the area over.
+- With three or four players, damage that does not kill can be lost in the first 3 s of the deciding player's pause, when a player other than the one who hit takes the area over. A kill counts: the killer tells it to whoever decides next, or records it when it decides itself.
 - After the players die together, kills are forgotten only when all reloads happen within 30 s.
 - Enemies follow the shared place loosely: up to 1 m is left alone, and the self-test accepts up to 2 m.
 - A friend who is connected and in the area but never comes keeps the scene waiting. Hanging up (F8) ends it.

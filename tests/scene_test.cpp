@@ -242,6 +242,34 @@ static void MissedEndWhileAnotherAsks() {
     CHECK(!n.m[1].gate.watching());
 }
 
+// The first and the third have each seen a scene alone; the third asks for the one the first knows.
+static void AskForASeenSceneMeanwhile() {
+    for (bool whileActing : {false, true}) {
+        Net n(3);
+        n.m[0].area = 1;
+        n.m[2].area = 2;
+        CHECK(!n.Ask(0, kWolves) && !n.Ask(2, kBow));
+        n.Run(9000);
+        n.m[0].area = n.m[2].area = 0;
+        n.m[0].position[0] = n.m[1].position[0] = 500;
+        n.m[2].position[0] = 3000;
+        n.m[0].started = n.m[1].started = 0;
+        if (whileActing) n.m[1].sceneMs = 500;  // its own copy must not be what keeps it watching
+        if (!whileActing) CHECK(n.Ask(2, kWolves));
+        n.Run(300);
+        CHECK(n.Ask(0, kBow));
+        if (whileActing) {
+            n.Run(4000);
+            CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+            n.Ask(2, kWolves);
+            n.Run(1500);
+            CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+        }
+        n.Run(5000);
+        CHECK(n.m[0].started == 1 && n.m[1].started == 1);
+    }
+}
+
 static void ActorLeavesTheOthers() {
     Net n(3);
     n.m[0].position[0] = 500;
@@ -296,8 +324,10 @@ static void ChainedScenesGoOn() {
     CHECK(!n.Ask(0, kWolves) && !n.Ask(1, kWolves));
     n.Run(3000);
     CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
-    n.Run(8000);
+    for (int i = 0; i < 80 && n.m[0].gate.acting(); ++i) n.Run(100);
+    n.Run(1000);  // told, not found out by the silence
     CHECK(!n.m[0].gate.acting() && !n.m[1].gate.watching() && n.m[1].started == 2);
+    n.Run(4000);
     n.m[0].runUntil = n.now + 1000;  // one the game ran without a script asking
     n.Run(2500);
     CHECK(!n.m[0].gate.acting() && !n.Ask(0, {49, 9}));
@@ -758,7 +788,7 @@ int main() {
     ForcedStarts();
     Wall(); SeenBeforeConnecting(); ActorsRequestIsGone(); OnlyThoseWhoCanComeArePulledIn(); RequestsThatCrossed();
     TogetherWithOneActor(); WatchersScriptNeverAsks(); MovingTheWatcherFiresItsTrigger(); ActorLeavesTheOthers();
-    SeveralAskAtOnce(); AnotherStartDoesNotTakeTheWatcher(); ActorDiesWhileGathering(); ActorOfTwoDiesWhileGathering(); GivingUpAGatheringIsTold(); AskingAgainAfterGivingUp(); MissedEndWhileAnotherAsks();
+    SeveralAskAtOnce(); AnotherStartDoesNotTakeTheWatcher(); ActorDiesWhileGathering(); ActorOfTwoDiesWhileGathering(); GivingUpAGatheringIsTold(); AskingAgainAfterGivingUp(); MissedEndWhileAnotherAsks(); AskForASeenSceneMeanwhile();
     BothAskAtOnce(); FirstOneActsWhateverTheId(); StartsAtOnce();
     ChainedScenesGoOn(); FriendWhoCannotComeReleases(); FriendAlreadyPlayedIt(); TwoDifferentScenes(); SameSpotTwoScenes();
     ActorDies(); ControlComesBack(); StartNeverFollowed(); AbandonedStartBecomesARequest();

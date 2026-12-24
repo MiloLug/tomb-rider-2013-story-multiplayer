@@ -355,7 +355,7 @@ void NpcBook::Damage(const DamageEvent& damage) {
 
 void NpcBook::Death(uint32_t sharedId) {
     if (deciding_) return;
-    if (Shared* shared = FindShared(sharedId)) shared->dead = true;
+    if (Shared* shared = FindShared(sharedId)) { shared->dead = true; shared->entry.hp = 0; }
 }
 
 bool NpcBook::SharedDies(uint32_t sharedId) const {
@@ -364,6 +364,11 @@ bool NpcBook::SharedDies(uint32_t sharedId) const {
 }
 
 void NpcBook::Forget(uint32_t now) {
+    for (size_t i = 0; i < localCount_; ++i) {
+        // The deciding game may have gone before it passed this kill on.
+        const Shared* shared = locals_[i].dead && locals_[i].diedAt ? FindShared(locals_[i].shared) : nullptr;
+        if (shared && !locals_[i].kill && shared->listed && shared->entry.hp > 0) locals_[i].untold = true;
+    }
     sharedCount_ = 0;
     for (auto& birth : births_) birth = {};
     for (size_t i = 0; i < localCount_; ++i) {
@@ -443,7 +448,12 @@ void NpcBook::Died(Local& local, uint32_t area, DeathLog& deaths, NpcOrders& out
         return;
     }
     Shared* shared = FindShared(local.shared);
-    if (!shared) { local.untold = !local.kill; return; }
+    if (!shared) {
+        local.untold = !local.kill;
+        // An order from before this game stopped deciding: the same death may have come in as an event too.
+        if (local.kill && !local.repeat) deaths.Take(area, local.npc.object, local.npc.position, now);
+        return;
+    }
     if (!local.kill && !shared->dead) {
         EventMessage& m = out.events[out.eventCount++];
         m.type = EventType::damage;
@@ -610,6 +620,7 @@ void NpcBook::Step(uint32_t now, uint32_t area, bool deciding, const float lara[
     if (deciding_) {
         for (size_t i = 0; i < localCount_; ++i) {
             Local& local = locals_[i];
+            if (local.untold && out.eventCount < kNpcMax) { local.untold = false; Died(local, area, deaths, out, now); }
             if (local.dead || local.kill || now - local.since < kUnpairedMs) continue;
             if (deaths.Take(area, local.npc.object, local.npc.position, now)) local.kill = local.repeat = true;
         }
@@ -799,7 +810,12 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
     }
     claim_.Update(now, dead ? 0 : area, paused_);
     if (!claim_.deciding()) notDecidingAt_ = now;
-    // A paused game\'s enemies stand still, so another one takes over when its lists stop.
+    if (claim_.decider() && followed_ != claim_.decider()) {
+        // Ids of the previous deciding game mean nothing in the next one.
+        followed_ = claim_.decider();
+        book_.Forget(now);
+    }
+    // A paused game's enemies stand still, so another one takes over when its lists stop.
     if (now - sentAt_ >= kListEveryMs && !paused_) { sentAt_ = now; SendNpcs(peers, now); }
 }
 
@@ -881,11 +897,6 @@ bool World::ReceiveEvent(const Peers& peers, uint64_t from, const void* data, si
 void World::Step(uint32_t now, const Peers& peers, const float lara[3], const LocalNpc* locals, size_t count, NpcOrders& out) {
     offerCount_ = 0;
     if (!claim_.decider()) return;
-    if (followed_ != claim_.decider()) {
-        // Ids of the previous deciding game mean nothing in the next one.
-        followed_ = claim_.decider();
-        book_.Forget(now);
-    }
     book_.Step(now, claim_.area(), claim_.deciding(), lara, locals, count, deaths_, out);
     for (size_t i = 0; i < out.eventCount; ++i) {
         if (out.events[i].type == EventType::damage) Send(claim_.decider(), out.events[i]);
