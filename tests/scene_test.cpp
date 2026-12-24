@@ -136,6 +136,66 @@ static void MovingTheWatcherFiresItsTrigger() {
     CHECK(n.m[1].startedAt >= n.m[0].startedAt);
 }
 
+// Three games, and two or all of their scripts ask before any message has arrived.
+static void SeveralAskAtOnce() {
+    for (int asking = 2; asking <= 3; ++asking)
+        for (uint32_t delay : {50u, 150u, 300u}) {
+            Net n(3);
+            n.delay = delay;
+            for (auto& m : n.m) m.position[0] = 500;
+            for (int i = 0; i < asking; ++i) CHECK(n.Ask(i, kBow));
+            n.Run(4500);
+            CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1 && n.m[2].gate.watching() == 1);
+            n.Run(12000);
+            for (int i = 0; i < 3; ++i) CHECK(n.m[i].started == 1 && !n.m[i].gate.watching() && !n.m[i].gate.acting());
+        }
+}
+
+static void AnotherStartDoesNotTakeTheWatcher() {
+    Net n(3);
+    for (auto& m : n.m) m.position[0] = 500;
+    n.m[1].sceneMs = n.m[2].sceneMs = 9000;
+    n.m[0].linked = false;
+    CHECK(n.Ask(1, kBow));
+    n.Run(4500);
+    CHECK(n.m[1].gate.acting() && n.m[2].gate.watching() == 2);
+    const int moved = n.m[2].moved;
+    n.m[0].linked = true;
+    n.Run(100);
+    n.m[2].gate.Receive(1, {kWolves.unit, kWolves.cine, ScenePhase::start, {900, 0, 0}, {}}, n.now);
+    n.Run(1000);
+    CHECK(n.m[2].gate.watching() == 2 && n.m[2].moved == moved);
+}
+
+static void ActorDiesWhileGathering() {
+    Net n(3);
+    for (auto& m : n.m) m.position[0] = 500;
+    CHECK(n.Ask(0, kBow) && n.Ask(1, kBow));
+    n.Run(500);
+    CHECK(n.m[2].gate.watching() == 1);
+    n.m[0].dead = true;
+    n.m[0].gate.Reset();
+    n.Run(500);
+    CHECK(n.m[2].gate.watching() != 1 && n.m[1].gate.watching() != 1);  // the next one acts
+    n.Run(12000);
+    CHECK(n.m[1].started == 1 && n.m[2].started == 1);
+}
+
+// The cancel has to name the scene the friends were called to, not the one held longest.
+static void ActorOfTwoDiesWhileGathering() {
+    Net n(2);
+    CHECK(n.Ask(0, kWolves));
+    n.m[0].position[0] = 500;
+    CHECK(n.Ask(0, kBow));
+    n.m[1].position[0] = 500;
+    n.Run(500);
+    CHECK(n.m[1].gate.watching() == 1);
+    n.m[0].dead = true;
+    n.m[0].gate.Reset();
+    n.Run(500);
+    CHECK(!n.m[1].gate.watching());
+}
+
 static void ActorLeavesTheOthers() {
     Net n(3);
     n.m[0].position[0] = 500;
@@ -652,6 +712,7 @@ int main() {
     ForcedStarts();
     Wall(); SeenBeforeConnecting(); ActorsRequestIsGone(); OnlyThoseWhoCanComeArePulledIn(); RequestsThatCrossed();
     TogetherWithOneActor(); WatchersScriptNeverAsks(); MovingTheWatcherFiresItsTrigger(); ActorLeavesTheOthers();
+    SeveralAskAtOnce(); AnotherStartDoesNotTakeTheWatcher(); ActorDiesWhileGathering(); ActorOfTwoDiesWhileGathering();
     BothAskAtOnce(); FirstOneActsWhateverTheId(); StartsAtOnce();
     ChainedScenesGoOn(); FriendWhoCannotComeReleases(); FriendAlreadyPlayedIt(); TwoDifferentScenes(); SameSpotTwoScenes();
     ActorDies(); ControlComesBack(); StartNeverFollowed(); AbandonedStartBecomesARequest();

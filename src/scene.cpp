@@ -208,11 +208,20 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
     case ScenePhase::cancel:
         if (Request* r = RequestOf(from, false)) r->active = false;
         TakeOver(from);
+        if (from == actor_ && key == scene_ && !started_) StopWatching();
         return;
     case ScenePhase::start:
         // Two scenes, or one asked for on both machines at once, can gather together: the lower id acts.
         if (acting_ || (gathering_ && self_ < from) || !CanJoin(from, key)) return;
-        gathering_ = false;
+        // Of three games two may ask at once, too: everyone follows the same one, and nobody changes over in a running scene.
+        if (actor_ && actor_ != from && (started_ || actor_ < from)) return;
+        if (gathering_) {
+            // Whoever follows this game may not know the other one.
+            gathering_ = false;
+            cancelled_ = true;
+            cancelKey_ = scene_;
+            for (size_t i = 0; i < heldCount_; ++i) held_[i].sent = false;  // the cancel withdraws what was asked for
+        }
         actor_ = from;
         scene_ = key;
         heardAt_ = now;
@@ -254,7 +263,7 @@ void SceneGate::StopWatching() {
 }
 
 void SceneGate::Reset() {
-    if (heldCount_) { cancelled_ = true; cancelKey_ = held_[0].key; }
+    if (heldCount_) { cancelled_ = true; cancelKey_ = gathering_ ? scene_ : held_[0].key; }
     heldCount_ = 0;
     gathering_ = acting_ = ran_ = everRan_ = announce_ = false;
     for (auto& p : played_) if (p.peer == self_) p = {};

@@ -26,7 +26,7 @@ struct Machine {
     Snapshot sample{};
     LocalNpc npcs[64]{};
     size_t count = 0;
-    uint32_t nextId, runUntil = 0, backAt = 0, aloneSince = 0, watchedAlone = 0;
+    uint32_t nextId, runUntil = 0, backAt = 0, aloneSince = 0, watchedAlone = 0, facingSince = 0;
 
     Machine(Net* n, int i);
     bool playing() const { return sample.flags & Playing; }
@@ -167,10 +167,14 @@ void Machine::Scenes() {
     // At any moment: nobody is stuck in a scene of someone who is not there. Two held scenes start one after the other.
     bool someone = false, actor = false;
     for (const auto& f : in.friends) { someone |= f.id && f.present; actor |= f.id && f.id == gate.watching(); }
-    if (!gate.holding() || someone || gate.acting() || !in.playing || in.dead) aloneSince = net->now;
+    const bool follows = gate.watching() && net->m[gate.watching() - 1].gate.acting();
+    if (!gate.holding() || someone || follows || gate.acting() || !in.playing || in.dead) aloneSince = net->now;
     if (!gate.watching() || actor) watchedAlone = net->now;
     CHECK(net->now - aloneSince <= 2000);
     CHECK(net->now - watchedAlone <= 1000);
+    const uint64_t actorId = gate.watching();
+    if (!actorId || net->m[actorId - 1].gate.watching() != uint64_t(index + 1)) facingSince = net->now;
+    CHECK(net->now - facingSince <= 1000);  // two who watch each other
 }
 
 static void Session(int players) {
@@ -189,7 +193,15 @@ static void Session(int players) {
             break;
         case 2: a.sample.position[0] = up ? float(Random(3)) * 30.f : 0; break;
         case 3: if (up) a.sample.position[0] = 3000; break;
-        case 4: if (up) { const SceneKey key{49, Random(3)}; if (!a.gate.Ask(key, false, a.Input())) a.runUntil = n.now + 3000; } break;
+        case 4: {  // sometimes every script that can asks in the same moment
+            const SceneKey key{49, Random(3)};
+            const bool all = Random(2) != 0;
+            for (int k = 0; k < players; ++k) {
+                Machine& m = n.m[k];
+                if ((k == i || all) && m.playing() && !m.dead() && !m.gate.Ask(key, false, m.Input())) m.runUntil = n.now + 3000;
+            }
+            break;
+        }
         case 5: if (a.playing() && !a.backAt) { a.sample.flags |= Dead; a.backAt = 0; } break;
         case 6: if (!a.backAt) { a.sample = {}; a.count = 0; a.backAt = n.now + 1000 + Random(2000); } break;
         case 7: n.cut[i][j] = n.cut[j][i] = true; break;
@@ -200,8 +212,8 @@ static void Session(int players) {
     }
     n.loss = 0;
     n.delay = 50;
-    for (int i = 0; i < players; ++i) if (!n.m[i].playing() || n.m[i].dead()) { n.m[i].sample = {}; n.m[i].count = 0; n.m[i].backAt = n.now + 1500; }
     for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < players; ++i) if (!n.m[i].playing() || n.m[i].dead()) { n.m[i].sample = {}; n.m[i].count = 0; n.m[i].backAt = n.now + 1500; }
         for (int i = 0; i < players; ++i) for (int j = i + 1; j < players; ++j) if (n.m[i].peers.connected() < players - 1) n.Link2(i, j);
         n.Run(8000);
     }

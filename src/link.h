@@ -6,7 +6,7 @@
 namespace coop {
 
 constexpr uint32_t kMagic = 0x50435254;
-constexpr uint8_t kProtocol = 5;
+constexpr uint8_t kProtocol = 6;
 constexpr uint32_t kSnapshotFreshMs = 500;
 constexpr uint32_t kSendEveryMs = 100;
 constexpr uint32_t kLostAfterMs = 3000;

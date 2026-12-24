@@ -55,7 +55,7 @@ struct Net {
                 Machine& m = machines[i];
                 m.peers.Tick(now, false, m.sample);
                 m.world.Tick(now, m.peers, m.sample);
-                if ((m.sample.flags & Playing) && !(m.sample.flags & Dead)) m.Engine(now);
+                if ((m.sample.flags & Playing) && !(m.sample.flags & (Dead | Paused))) m.Engine(now);
             }
             const int n = count;
             for (int i = 0; i < n; ++i) {
@@ -232,9 +232,10 @@ static void EventWire() {
     CHECK(Valid(m));
     BAD(b.struggle.meter = NAN);
     BAD(b.struggle.state = kStruggleStates);
-    m = {}; m.type = EventType::reloaded; m.reloaded = {9, 0};
+    m = {}; m.type = EventType::reloaded; m.reloaded = {9, 0, 30000};
     CHECK(Valid(m));
     BAD(b.reloaded.area = 0);
+    BAD(b.reloaded.age = 30001);
 #undef BAD
 }
 
@@ -725,6 +726,78 @@ static void ReconnectKillsNobody() {
     delete net;
 }
 
+static void APausedGameDoesNotDecide() {
+    Net& n = Fresh(2);
+    for (int i = 0; i < 2; ++i) n.machines[i].Add(300, 0);
+    n.Run(2500);
+    const int decider = n.machines[0].world.claim().deciding() ? 0 : 1;
+    Machine &a = n.machines[decider], &b = n.machines[1 - decider];
+    a.sample.flags |= Paused;
+    n.Run(4000);
+    CHECK(b.world.claim().deciding());
+    b.npcs[0].hp = 40;
+    n.Run(6000);
+    CHECK(b.npcs[0].hp == 40);
+    a.sample.flags &= ~uint32_t(Paused);
+    n.Run(9000);
+    CHECK(a.count == 1 && b.count == 1 && a.npcs[0].hp == 40 && b.npcs[0].hp == 40);
+}
+
+// Both die at about the same time, one of them while the connection is lost.
+static void ReloadDuringAGap() {
+    for (int first = 0; first < 2; ++first)
+        for (int cut = 0; cut < 2; ++cut) {
+            Net& n = Fresh(2);
+            auto enemies = [&](int i) { for (int k = 0; k < 3; ++k) n.machines[i].Add(300, 4000.f * float(k)); };
+            enemies(0); enemies(1);
+            n.Run(2500);
+            n.machines[0].npcs[0].hp = -1;
+            n.Run(1000);
+            CHECK(n.machines[0].Alive() == 2 && n.machines[1].Alive() == 2);
+            n.cut = cut != 0;
+            n.Run(4000);
+            n.Reload(first);
+            enemies(first);
+            n.Run(1000);
+            n.cut = false;
+            n.Run(1500);
+            n.Reload(1 - first);
+            enemies(1 - first);
+            n.Run(9000);
+            CHECK(n.machines[0].Alive() == 3 && n.machines[1].Alive() == 3);
+        }
+}
+
+static void ALostKillIsToldAgain() {
+    Net& n = Fresh(2);
+    for (int i = 0; i < 2; ++i) n.machines[i].Add(300, 0);
+    n.Run(2500);
+    const int follower = n.machines[0].world.claim().deciding() ? 1 : 0;
+    n.cut = true;  // too short for the connection to count as lost
+    n.machines[follower].npcs[0].hp = -1;
+    n.Run(300);
+    n.cut = false;
+    n.Run(6000);
+    CHECK(n.machines[0].Alive() == 0 && n.machines[1].Alive() == 0);
+}
+
+// The offers were made before the friend saw the first list of the reloaded game.
+static void OffersFromBeforeTheListMakeNoTwin() {
+    Net& n = Fresh(2);
+    for (int i = 0; i < 2; ++i) n.machines[i].Add(300, 0);
+    n.Run(2500);
+    const int decider = n.machines[0].world.claim().deciding() ? 0 : 1;
+    Machine &a = n.machines[decider], &b = n.machines[1 - decider];
+    a.count = 0;  // gone from the list, so the other one offers its own
+    a.canCreate = false;
+    n.Run(8000);
+    a.canCreate = true;
+    n.Reload(decider);
+    a.Add(300, 0);
+    n.Run(9000);
+    CHECK(a.Alive() == 1 && b.Alive() == 1);
+}
+
 static void AloneAfterAReload() {
     Net& n = Fresh(1);
     Machine& a = n.machines[0];
@@ -1083,7 +1156,7 @@ int main() {
     FollowerReloads(); DeciderReloads(); NewDeciderKillsWhatIsDead(); BothReload(); EarlierCheckpointStays();
     NothingBeforeAClaim(); FourPlayers(); OnlyLinkedSenders(); Items(); LateJoiner(); ReconnectKillsNobody();
     ALongFrameIsNoGap(); AToldDeathIsSpent(); FriendElsewhereForgetsToo(); DropsWhatItReopened(); KilledBeforeTheyMetDiesAgain(); OldDeathsStayDeadElsewhere(); ThirdOneHearsOfTheDrop(); OfferedAnotherWithTheSameId(); DeathsOfAGapAreTold(); TwoOffersOfOneEnemy();
-    AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); KilledBeforeItsCopyWasListed();
+    APausedGameDoesNotDecide(); ReloadDuringAGap(); ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); KilledBeforeItsCopyWasListed();
     KilledBeforePairing(); AnOldKillIsNotTold(); OldOriginsAreForgotten(); OriginNeedsTypeAndPlace(); ItemsBelongToSomeone();
     printf(failures ? "world_test: FAILED\n" : "world_test: ok\n");
     return failures != 0;

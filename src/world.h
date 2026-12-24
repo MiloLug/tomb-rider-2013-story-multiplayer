@@ -15,7 +15,7 @@ constexpr float kPairRange = 3000.f;
 // Beyond this the level around the spot may not be loaded, so nothing is created there.
 constexpr float kBirthRange = 5000.f;
 constexpr uint32_t kHurtSettleMs = 2000, kUnlistedMs = 1000, kBirthRetryMs = 10000, kTogetherMs = 30000;
-constexpr uint32_t kSameOfferMs = 2000;
+constexpr uint32_t kSameOfferMs = 2000, kFirstListMs = 2000, kTellAgainMs = 3000;
 constexpr int kBirthTries = 3;
 constexpr size_t kOpenMax = 8, kDeathMax = 512;
 
@@ -78,7 +78,8 @@ struct InputEntry { uint16_t action; uint16_t down; float analog; float directio
 struct InputEvent { uint32_t count; InputEntry entries[kInputMax]; };
 struct StruggleEvent { float meter; uint32_t state; };
 // dropAge: 0, or the sender forgot the deaths of the area from the last dropAge ms, and nobody else is there.
-struct ReloadedEvent { uint32_t area, dropAge; };
+// age: 0, or ms since the reload when it is told again to a friend who was not connected.
+struct ReloadedEvent { uint32_t area, dropAge, age; };
 struct EventMessage {
     uint32_t magic;
     uint8_t protocol;
@@ -365,8 +366,11 @@ private:
     NpcAssembler lists_[kMaxPeers];
     uint64_t listPeer_[kMaxPeers]{}, greeted_[kMaxPeers]{};
     uint32_t peerReloadedAt_[kMaxPeers]{}, peerArea_[kMaxPeers]{};  // peerArea_: where that friend last played
+    uint32_t heardReloadAt_[kMaxPeers]{};  // like peerReloadedAt_, but kept after both have dropped their deaths
+    uint32_t lastReloadAt_ = 0, lastReloadArea_ = 0, aloneAt_ = 0;  // aloneAt_: a reload with no friend in the area to hear of it
     NpcEntry offers_[kOpenMax]{};
     size_t offerCount_ = 0;
+    uint32_t notDecidingAt_ = 0;  // the last time this game did not decide
     uint32_t sequence_ = 0, sentAt_ = 0, checkpointAt_ = 0, reloadedAt_ = 0, reopenedFrom_ = 0, reloads_ = 0, leaves_ = 0, playedArea_ = 0;
     int32_t checkpointUnit_ = -1, checkpoint_ = -1;
     uint64_t followed_ = 0;

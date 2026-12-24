@@ -1,6 +1,6 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-23: written, tested on one computer with a simulated friend, nothing committed. Protocol 5. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 6. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
@@ -72,6 +72,15 @@ What the review found by reading the code, fixed and covered by unit tests unles
 - Deaths during a lost connection were never told, and two friends who offered the same enemy gave two copies (both found by `tests/soak_test.cpp`).
 - A friend's model got shorter bones while turning, because two poses were averaged. The bones are now turned instead.
 - An enemy that died while its copy was still loading was created anyway, and one killed before the other game listed it came back.
+
+Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sessions now let several scripts ask for a scene in the same moment. All are fixed, each with a unit test that failed before (15,000 random sessions pass):
+
+- With three players, two who asked for a scene at once could each take the third one along, or watch each other.
+- When the acting player died before the scene began, the others stayed held until a time limit.
+- A paused game went on deciding, and its frozen enemies undid the damage of the others.
+- When both players reloaded and one reload fell into a connection gap, the enemies killed before stayed dead. A reload is now told again after the gap (`ReloadedEvent::age`, protocol 6).
+- A kill lost in a short gap was never repeated, so the enemy lived on in the other games.
+- After a reload of the deciding game, offers made before its first list gave a second copy of an enemy.
 
 ## Limits
 

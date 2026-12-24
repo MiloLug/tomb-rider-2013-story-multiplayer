@@ -1,4 +1,4 @@
-# trcoop story co-op prototype (protocol v5)
+# trcoop story co-op prototype (protocol v6)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
