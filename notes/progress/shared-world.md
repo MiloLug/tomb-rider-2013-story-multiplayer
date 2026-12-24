@@ -80,7 +80,9 @@ Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sess
 - A paused game went on deciding, and its frozen enemies undid the damage of the others. It sends no lists now, gives way to whoever takes the area over after 3 s, and still counts the hits it is told of.
 - When all players reloaded and one reload fell into a connection gap, the enemies killed before stayed dead. A reload is now told again after the gap (`ReloadedEvent::age`, protocol 6), and only what died before the first of these reloads is forgotten.
 - A watcher who missed the end of a scene kept watching without end while another player waited for the same scene.
-- A kill during the pause of the deciding game got lost, or was told by two games under two ids and then took a second enemy nearby. Deaths of one type at one place and moment told by two games now count as one (2520 cases each with 0, 100 and 200 ms delay).
+- A kill during the pause of the deciding game got lost, or was told by two games under two ids and then took a second enemy nearby. Deaths of one type within 600 units and 5 s, told by different games, now count as one, at most once per game, so a second death nearby stays a second one.
+- Friend models were solid. A friend on Lara's place pushed her 37 units away when standing and 56 when crouching in a fight, so a held scene could wait for ever for everyone to be within 50 units (run `20261224-024941`). The models no longer collide (`CollideComponent::EnableNoCollide` `0x12EBC0`, component from `0x2F4810`); she stays where she is (run `20261224-030013`).
+- After a reload during a borrowed scene, the list of borrowed objects could be used again for the next scene and keep the player's own objects out of a save. Read from the code; the wrong save was not seen.
 - An answer to one scene request could end the watching of another scene.
 - A kill lost in a short gap was never repeated, so the enemy lived on in the other games.
 - One failed setup of a friend's model, as happens right after a reload, turned friend models off until the game was restarted. It is tried again now, first after 1 s, later up to 30 s apart (runs `20261224-010546` with the failure forced: passed; `20261224-011011` with the old behaviour: failed).
@@ -104,6 +106,8 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - In 17 of the 146 scenes no single state of the level holds all actors. An actor standing in one of the watcher's own pieces could then vanish when that piece goes off. Not seen in a run.
 - A checkpoint object inside a borrowed level piece, touched while the scene runs, would become the watcher's checkpoint. Not seen in a run; Lara is led by the scene during that time.
 - A save made during the scene is told from an older one by its level pieces. If the friend's pieces equal those of the watcher's older save, but not the pieces shown before the scene, it is not corrected.
+- A scene asked for in the first 0.2 s after two games connect starts alone, because the friend's place is not known yet.
+- The mod takes a new save for one only when the checkpoint changes. A second save at the same checkpoint does not count, so kills between the two are treated as undone after a reload. Read from the code (`World::Tick`); saving once more left the checkpoint number unchanged in the one run that tried it (`20261224-023811`). The effect in play was not seen.
 - Inputs in struggles and script button prompts on the watcher's side are written but were never seen working in the game.
 - The main-menu hang after a reload ([notes](../tr2013-modding-knowledge/placed-npcs-and-kills.md#main-menu-hang)) has no known cause. The listener of protocol 4 is gone, which may or may not matter.
 

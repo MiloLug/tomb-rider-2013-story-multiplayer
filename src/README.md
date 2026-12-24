@@ -13,6 +13,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - `Models N, animated M` counts created instances and instances supplied with compatible pose data. It does not by itself prove a model reached the screen. `models: first animated draw` in the log confirms the drawable callback ran.
 - Poses stream at up to 20 Hz and interpolate between updates. The visual pose covers the body animation used for movement, aiming, jumping and other actions; these actions are not executed in the receiver's world. Remote death poses may be displayed until the sender loads the checkpoint.
 - The puppet uses your locally loaded Lara outfit, with its own render instance and bone buffers. Animation requires a matching object ID, model index and bone count. Remote outfit selection and conversion between rigs are not implemented. Weapons as separate objects, hair simulation, muzzle flashes, projectiles, impacts and interaction targets are not replicated yet.
+- Players walk through each other: the models are not solid.
 - Only complete frames render. Missing parts, old frames, invalid data and incompatible skeletons are discarded. Models use native no-save flags; durable cooperative saves are not implemented.
 
 ## Shared enemies

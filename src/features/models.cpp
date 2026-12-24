@@ -60,6 +60,10 @@ void __cdecl InitVisual(void* instance, void*) {
     // must not enter triggers; use the engine's idempotent removal, not a fake Player pointer.
     Function<void (__cdecl*)(void*)>(0x313d30)(instance);
 }
+// The game would push Lara away from a solid copy, farther than two players may stand apart when a scene starts.
+void MakePassable(void* instance) {
+    if (void* collide = Function<GetComponent>(0x2f4810)(instance)) Function<ThisVoid>(0x12ebc0)(collide);
+}
 void __cdecl Noop(void*, void*) {}
 uint32_t __cdecl Query(void*, uint32_t) { return 0; }
 void __cdecl Message(void*, uint32_t, uint32_t) {}
@@ -427,6 +431,7 @@ void __thiscall Update(Callback*) {
             }
             // Object initialization can reset flags after the family init callback.
             InitVisual(actor, nullptr);
+            MakePassable(actor);
             slot.drawHook = InstallDraw(actor);
             if (!slot.drawHook) Log("models: drawable hook unavailable; static model only");
             AcquireSRWLockExclusive(&g_renderLock); g_render[i].initialized = false; ReleaseSRWLockExclusive(&g_renderLock);
