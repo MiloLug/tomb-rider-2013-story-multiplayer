@@ -60,6 +60,8 @@ void BorrowLayers(uint32_t id, uint32_t now) {
     const uintptr_t unit = UnitOf(id);
     if (!unit || !ReadLayers(id, kShown, own) || !ReadLayers(id, kLoaded, loaded)) return;
     g_loan.Begin(id, Get<int>(Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x2c) + 0xdb4), own, loaded, g_friendLayers.layers);
+    g_borrowedCount = 0;  // a reload ends a loan without a return
+    g_ordered = true;
     g_loanAt = now;
     coop::Snapshot local;
     game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local);

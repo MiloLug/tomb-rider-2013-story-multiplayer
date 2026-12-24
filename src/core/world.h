@@ -193,7 +193,11 @@ public:
 
 private:
     // at: when it died. usedAt: when it died in this game, which a reload to an earlier checkpoint undoes.
-    struct Entry { DeathEvent death; uint64_t teller; uint32_t at, usedAt; bool used; } entries_[kDeathMax]{};
+    // others: the same death as further games told it, at most once each.
+    struct Told { uint64_t teller; uint32_t id; float position[3]; };
+    struct Entry { DeathEvent death; uint64_t teller; uint32_t at, usedAt; bool used; Told others[kMaxPeers]; size_t otherCount; } entries_[kDeathMax]{};
+    static bool Knows(const Entry& e, const DeathEvent& death);
+    static bool ToldBy(const Entry& e, uint64_t teller);
     size_t count_ = 0;
 };
 

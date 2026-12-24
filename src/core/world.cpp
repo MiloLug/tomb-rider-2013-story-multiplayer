@@ -195,27 +195,44 @@ void AreaClaim::Update(uint32_t now, uint32_t area, bool paused) {
     else if (decider_ || now - enteredAt_ >= kClaimWaitMs) decider_ = self_;
 }
 
+bool DeathLog::Knows(const Entry& e, const DeathEvent& death) {
+    if (e.death.object != death.object || e.death.area != death.area) return false;
+    if (e.death.id == death.id && !memcmp(e.death.position, death.position, sizeof death.position)) return true;
+    for (size_t i = 0; i < e.otherCount; ++i)
+        if (e.others[i].id == death.id && !memcmp(e.others[i].position, death.position, sizeof death.position)) return true;
+    return false;
+}
+
+bool DeathLog::ToldBy(const Entry& e, uint64_t teller) {
+    bool told = e.teller == teller;
+    for (size_t i = 0; i < e.otherCount; ++i) told |= e.others[i].teller == teller;
+    return told;
+}
+
 void DeathLog::Add(const DeathEvent& death, uint64_t teller, bool used, uint32_t now) {
     // Both sides send all their records at every connect; a second copy would kill one more enemy.
-    for (size_t i = 0; i < count_; ++i) {
-        const DeathEvent& d = entries_[i].death;
-        if (d.id != death.id || d.object != death.object || d.area != death.area ||
-            memcmp(d.position, death.position, sizeof d.position)) continue;
-        return;
-    }
+    for (size_t i = 0; i < count_; ++i) if (Knows(entries_[i], death)) return;
     // While the deciding game changes, both the old and the new one may tell the same death, each with its own id.
+    Entry* same = nullptr;
+    float least = kSameBodyRange * kSameBodyRange;
     for (size_t i = 0; i < count_; ++i) {
         Entry& e = entries_[i];
-        if (e.teller == teller || e.death.area != death.area || e.death.object != death.object ||
-            now - death.age - e.at + kSameBodyMs >= 2 * kSameBodyMs || !Within(e.death.position, death.position, kSameBodyRange)) continue;
-        if (used && !e.used) { e.used = true; e.usedAt = now; }
+        if (e.death.area != death.area || e.death.object != death.object || e.otherCount == kMaxPeers || ToldBy(e, teller) ||
+            now - death.age - e.at + kSameBodyMs >= 2 * kSameBodyMs) continue;
+        const float distance = Squared(e.death.position, death.position);
+        if (distance <= least) { least = distance; same = &e; }
+    }
+    if (same) {
+        Told& told = same->others[same->otherCount++];
+        told = {teller, death.id, {death.position[0], death.position[1], death.position[2]}};
+        if (used && !same->used) { same->used = true; same->usedAt = now; }
         return;
     }
     if (count_ == kDeathMax) {
         memmove(entries_, entries_ + 1, (kDeathMax - 1) * sizeof *entries_);
         --count_;
     }
-    entries_[count_++] = {death, teller, now - death.age, now, used};
+    entries_[count_++] = {death, teller, now - death.age, now, used, {}, 0};
 }
 
 bool DeathLog::Take(uint32_t area, uint32_t object, const float position[3], uint32_t now) {

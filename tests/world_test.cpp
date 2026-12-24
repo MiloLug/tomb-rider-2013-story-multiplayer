@@ -1364,6 +1364,23 @@ static void ADeathToldByTwoTakesOne() {
                 }
 }
 
+static void TwoDeathsStayTwo() {
+    const DeathEvent x{100, 300, {0, 0, 0}, 7, 0, 0}, xAgain{51, 300, {40, 0, 0}, 7, 0, 0}, y{52, 300, {300, 0, 0}, 7, 0, 0};
+    const float at[3]{300, 0, 0};
+    for (int order = 0; order < 3; ++order) {
+        DeathLog log;
+        if (order == 0) log.Add(x, 1, true, 10000);
+        log.Add(xAgain, 2, true, 10000);
+        if (order == 1) log.Add(x, 1, true, 10000);
+        log.Add(y, 2, false, 12800);
+        if (order == 2) log.Add(x, 1, true, 12800);
+        for (int again = 0; again < 2; ++again) { log.Add(xAgain, 2, true, 13000); log.Add(x, 3, true, 13000); log.Add(y, 1, false, 13000); }
+        CHECK(log.size() == 2);
+        CHECK(log.Take(7, 300, at, 13000));
+        CHECK(!log.Take(7, 300, at, 13000));
+    }
+}
+
 static void DeciderChangesDuringAPause() {
     for (bool sameIds : {false, true}) {
         Net& n = Fresh(3);
@@ -1389,7 +1406,7 @@ int main() {
     FollowerReloads(); DeciderReloads(); NewDeciderKillsWhatIsDead(); BothReload(); EarlierCheckpointStays();
     NothingBeforeAClaim(); FourPlayers(); OnlyLinkedSenders(); Items(); LateJoiner(); ReconnectKillsNobody();
     ALongFrameIsNoGap(); AToldDeathIsSpent(); FriendElsewhereForgetsToo(); DropsWhatItReopened(); KilledBeforeTheyMetDiesAgain(); OldDeathsStayDeadElsewhere(); ThirdOneHearsOfTheDrop(); OfferedAnotherWithTheSameId(); DeathsOfAGapAreTold(); TwoOffersOfOneEnemy();
-    APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff(); KillsEarlyInAPauseCount(); AKillDuringAPauseTakesOne(); ADeathToldByTwoTakesOne(); DeciderChangesDuringAPause();
+    APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff(); KillsEarlyInAPauseCount(); AKillDuringAPauseTakesOne(); ADeathToldByTwoTakesOne(); TwoDeathsStayTwo(); DeciderChangesDuringAPause();
     KillsAfterTheOwnReloadStay(); AReloadElsewhereUndoesNothingHere(); AReloadToldAgainAfterACall(); AReloadIsHeardOnce(); ACopyBornDeadKillsNobody();
     ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); KilledBeforeItsCopyWasListed();
     KilledBeforePairing(); AnOldKillIsNotTold(); OldOriginsAreForgotten(); OriginNeedsTypeAndPlace(); ItemsBelongToSomeone();
