@@ -87,7 +87,7 @@ struct Net {
                 a.peers.Tick(now, false, a.sample);
                 while (Link* link = a.peers.Ringing()) link->Accept(now);
                 a.world.Tick(now, a.peers, a.sample);
-                if (a.playing() && !a.dead()) a.Engine();
+                if (a.playing() && !a.dead() && !(a.sample.flags & Paused)) a.Engine();
                 a.Scenes();
             }
             const int n = count;
@@ -168,7 +168,7 @@ void Machine::Scenes() {
     bool someone = false, actor = false;
     for (const auto& f : in.friends) { someone |= f.id && f.present; actor |= f.id && f.id == gate.watching(); }
     const bool follows = gate.watching() && net->m[gate.watching() - 1].gate.acting();
-    if (!gate.holding() || someone || follows || gate.acting() || !in.playing || in.dead) aloneSince = net->now;
+    if (!gate.holding() || someone || follows || in.running || gate.acting() || !in.playing || in.dead) aloneSince = net->now;
     if (!gate.watching() || actor) watchedAlone = net->now;
     CHECK(net->now - aloneSince <= 2000);
     CHECK(net->now - watchedAlone <= 1000);
@@ -187,7 +187,7 @@ static void Session(int players) {
         const int i = int(Random(uint32_t(players))), j = (i + 1 + int(Random(uint32_t(players - 1)))) % players;
         Machine& a = n.m[i];
         const bool up = a.playing() && !a.dead();
-        switch (Random(10)) {
+        switch (Random(11)) {
         case 0: case 1:
             if (up && a.count) { auto& npc = a.npcs[Random(uint32_t(a.count))]; if (npc.hp > 0) npc.hp -= int(10 + Random(60)); if (npc.hp <= 0) npc.hp = -1; }
             break;
@@ -206,10 +206,12 @@ static void Session(int players) {
         case 6: if (!a.backAt) { a.sample = {}; a.count = 0; a.backAt = n.now + 1000 + Random(2000); } break;
         case 7: n.cut[i][j] = n.cut[j][i] = true; break;
         case 8: n.Link2(i, j); break;
+        case 10: if (up) a.sample.flags ^= Paused; break;
         case 9: n.loss = Random(4) * 10; n.delay = Random(4) * 80; break;
         }
         n.Run(200 + Random(2500));
     }
+    for (int i = 0; i < players; ++i) n.m[i].sample.flags &= ~uint32_t(Paused);
     n.loss = 0;
     n.delay = 50;
     for (int round = 0; round < 3; ++round) {

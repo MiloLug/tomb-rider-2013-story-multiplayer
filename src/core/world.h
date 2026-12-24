@@ -77,8 +77,8 @@ struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; La
 struct InputEntry { uint16_t action; uint16_t down; float analog; float direction[3]; };
 struct InputEvent { uint32_t count; InputEntry entries[kInputMax]; };
 struct StruggleEvent { float meter; uint32_t state; };
-// dropAge: 0, or the sender forgot the deaths of the area from the last dropAge ms, and nobody else is there.
-// age: 0, or ms since the reload when it is told again to a friend who was not connected.
+// age: ms since the reload, when it is told again to a friend who was not connected.
+// dropAge: 0, or the sender forgot the deaths of the area from dropAge to age ms ago, and nobody else is there.
 struct ReloadedEvent { uint32_t area, dropAge, age; };
 struct EventMessage {
     uint32_t magic;
@@ -132,8 +132,8 @@ class AreaClaim {
 public:
     explicit AreaClaim(uint64_t self = 0) : self_(self) {}
     void SetSelf(uint64_t self) { self_ = self; }
-    // area 0: loading or no level. Call every tick.
-    void Update(uint32_t now, uint32_t area);
+    // area 0: loading or no level. paused: gives way to whoever claims the area meanwhile. Call every tick.
+    void Update(uint32_t now, uint32_t area, bool paused = false);
     // A complete list of another machine, which is also its claim.
     void Heard(uint64_t peer, uint32_t area, uint32_t now);
     void Forget(uint64_t peer);
@@ -146,7 +146,7 @@ public:
 private:
     struct Claim { uint64_t peer; uint32_t area, at; } claims_[kMaxPeers]{};
     uint64_t self_, decider_ = 0;
-    uint32_t area_ = 0, enteredAt_ = 0, other_ = 0, otherSince_ = 0;
+    uint32_t area_ = 0, enteredAt_ = 0, other_ = 0, otherSince_ = 0, playedAt_ = 0;  // playedAt_: last tick without a pause
 };
 
 struct LocalNpc {
@@ -183,8 +183,8 @@ public:
     bool Take(uint32_t area, uint32_t object, const float position[3], uint32_t now);
     // The local world went back to the checkpoint taken at `since`: later deaths did not happen here any more.
     void Reopen(uint32_t area, uint32_t since);
-    // Nobody in the area remembers what died since then.
-    void Drop(uint32_t area, uint32_t since);
+    // Nobody in the area remembers what died from `since` to `until`.
+    void Drop(uint32_t area, uint32_t since, uint32_t until);
     size_t size() const { return count_; }
     const DeathEvent& at(size_t i) const { return entries_[i].death; }
     uint32_t when(size_t i) const { return entries_[i].at; }
@@ -280,6 +280,7 @@ private:
     uint32_t nextKey_ = 0;
     uint64_t self_;
     bool deciding_ = false;
+    uint32_t listedAt_ = 0;  // of the latest list
 };
 
 // Story item types and abilities the local player gained, or a connected friend has. A friend's entries go with the link.
@@ -355,8 +356,7 @@ private:
     void Send(uint64_t to, EventMessage& message);
     void SendNpcs(const Peers& peers, uint32_t now);
     void Reloaded(uint32_t now, const Peers& peers);
-    bool DropIfAllReloaded(uint32_t now, const Peers& peers);
-    void TellDropped(uint32_t now, const Peers& peers);
+    void DropIfAllReloaded(uint32_t now, const Peers& peers);
     WorldSendFn send_;
     void* ctx_;
     AreaClaim claim_;
@@ -365,13 +365,14 @@ private:
     ItemSet items_;
     NpcAssembler lists_[kMaxPeers];
     uint64_t listPeer_[kMaxPeers]{}, greeted_[kMaxPeers]{};
-    uint32_t peerReloadedAt_[kMaxPeers]{}, peerArea_[kMaxPeers]{};  // peerArea_: where that friend last played
-    uint32_t heardReloadAt_[kMaxPeers]{};  // like peerReloadedAt_, but kept after both have dropped their deaths
-    uint32_t lastReloadAt_ = 0, lastReloadArea_ = 0, aloneAt_ = 0;  // aloneAt_: a reload with no friend in the area to hear of it
+    struct Reload { uint32_t at, area; };  // at 0: none heard of
+    Reload reload_{}, peerReload_[kMaxPeers]{};
+    uint32_t peerArea_[kMaxPeers]{};  // where that friend last played
     NpcEntry offers_[kOpenMax]{};
     size_t offerCount_ = 0;
     uint32_t notDecidingAt_ = 0;  // the last time this game did not decide
-    uint32_t sequence_ = 0, sentAt_ = 0, checkpointAt_ = 0, reloadedAt_ = 0, reopenedFrom_ = 0, reloads_ = 0, leaves_ = 0, playedArea_ = 0;
+    bool paused_ = false;
+    uint32_t sequence_ = 0, sentAt_ = 0, checkpointAt_ = 0, reopenedFrom_ = 0, reloads_ = 0, leaves_ = 0, playedArea_ = 0;
     int32_t checkpointUnit_ = -1, checkpoint_ = -1;
     uint64_t followed_ = 0;
     PlayGap gap_;

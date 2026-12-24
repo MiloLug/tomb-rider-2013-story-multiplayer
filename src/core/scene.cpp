@@ -236,7 +236,9 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
         heardAt_ = now;
         if (key == scene_ && !started_) playDue_ = true;
         return;
-    case ScenePhase::ended:
+    case ScenePhase::ended:  // also the answer to a request for a scene seen before
+        MarkPlayed(from, key);
+        if (Request* r = RequestOf(from, false)) if (r->key == key) r->active = false;
         if (from == actor_) overDue_ = true;
         return;
     case ScenePhase::actorDied:
@@ -302,7 +304,7 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
     if (announce_) {
         announce_ = false;
         MarkPlayed(self_, announceKey_);
-        Queue(out, ScenePhase::playing, announceKey_, in.position);
+        Queue(out, acting_ ? ScenePhase::playing : ScenePhase::ended, announceKey_, in.position);
     }
 
     if (actor_) {

@@ -73,18 +73,21 @@ What the review found by reading the code, fixed and covered by unit tests unles
 - A friend's model got shorter bones while turning, because two poses were averaged. The bones are now turned instead.
 - An enemy that died while its copy was still loading was created anyway, and one killed before the other game listed it came back.
 
-Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sessions now let several scripts ask for a scene in the same moment. All are fixed, each with a unit test that failed before (15,000 random sessions pass):
+Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sessions now let several scripts ask for a scene in the same moment. All are fixed, each with a unit test that failed before or fails when the rule is taken out (15,000 random sessions pass, pauses included):
 
 - With three players, two who asked for a scene at once could each take the third one along, or watch each other.
 - When the acting player died before the scene began, the others stayed held until a time limit.
-- A paused game went on deciding, and its frozen enemies undid the damage of the others.
-- When both players reloaded and one reload fell into a connection gap, the enemies killed before stayed dead. A reload is now told again after the gap (`ReloadedEvent::age`, protocol 6).
+- A paused game went on deciding, and its frozen enemies undid the damage of the others. It sends no lists now, gives way to whoever takes the area over after 3 s, and still counts the hits it is told of.
+- When all players reloaded and one reload fell into a connection gap, the enemies killed before stayed dead. A reload is now told again after the gap (`ReloadedEvent::age`, protocol 6), and only what died before the first of these reloads is forgotten.
+- A watcher who missed the end of a scene kept watching without end while another player waited for the same scene.
 - A kill lost in a short gap was never repeated, so the enemy lived on in the other games.
 - One failed setup of a friend's model, as happens right after a reload, turned friend models off until the game was restarted. It is tried again now, first after 1 s, later up to 30 s apart (runs `20261224-010546` with the failure forced: passed; `20261224-011011` with the old behaviour: failed).
 - After a reload of the deciding game, offers made before its first list gave a second copy of an enemy.
 
 ## Limits
 
+- With three or four players, a hit in the first 3 s of the deciding player's pause can be lost when a player other than the one who hit takes the area over.
+- After the players die together, kills are forgotten only when all reloads happen within 30 s.
 - Enemies follow the shared place loosely: up to 1 m is left alone, and the self-test accepts up to 2 m.
 - A friend who is connected and in the area but never comes keeps the scene waiting. Hanging up (F8) ends it.
 - Scripted sequences of the "hosted" kind are not held, only the acting player's inputs are copied. No such sequence was tested.

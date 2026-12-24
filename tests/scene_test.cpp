@@ -16,7 +16,7 @@ struct Machine {
     uint64_t id = 0;
     SceneGate gate;
     float position[3]{};
-    bool dead = false, playing = true, busy = false, linked = true;
+    bool dead = false, playing = true, busy = false, linked = true, deaf = false;
     SceneKey trigger{}, asked[4]{}, running{};
     float triggerAt[3]{}, triggerRange = 60;
     bool armed = false;
@@ -77,7 +77,7 @@ struct Net {
             int kept = 0;
             for (int q = 0; q < count; ++q) {
                 if (queue[q].at > now) { queue[kept++] = queue[q]; continue; }
-                m[queue[q].to].gate.Receive(m[queue[q].from].id, queue[q].event, now);
+                if (!m[queue[q].to].deaf) m[queue[q].to].gate.Receive(m[queue[q].from].id, queue[q].event, now);
             }
             count = kept;
         }
@@ -193,6 +193,52 @@ static void ActorOfTwoDiesWhileGathering() {
     n.m[0].dead = true;
     n.m[0].gate.Reset();
     n.Run(500);
+    CHECK(!n.m[1].gate.watching());
+}
+
+// The third game follows the second one and does not know the first.
+static void GivingUpAGatheringIsTold() {
+    Net n(3);
+    for (auto& m : n.m) m.position[0] = 500;
+    CHECK(n.Ask(1, kBow));
+    n.Run(300);
+    CHECK(n.m[2].gate.watching() == 2);
+    n.m[1].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {500, 0, 0}, {}}, n.now);
+    bool released = false;
+    for (int k = 0; k < 8; ++k) { n.Run(50); released |= !n.m[2].gate.watching(); }
+    CHECK(released);
+}
+
+// The cancel withdraws the request, so the one who acts has to hear it again and need not wait for the time limit.
+static void AskingAgainAfterGivingUp() {
+    Net n(3);
+    n.m[1].position[0] = n.m[2].position[0] = 500;
+    CHECK(n.Ask(1, kBow));
+    n.Run(50);
+    n.m[0].position[0] = 500;  // asks before the request of the other one has arrived
+    CHECK(n.Ask(0, kBow));
+    n.Run(1000);
+    CHECK(n.m[0].started == 0 && n.m[1].gate.watching() == 1);
+    CHECK(n.Ask(2, kBow));
+    n.Run(500);
+    CHECK(n.m[0].started == 1);
+}
+
+// The others answer a request for a scene they have seen; a watcher must not take that for a scene that goes on.
+static void MissedEndWhileAnotherAsks() {
+    Net n(4);
+    n.m[2].area = n.m[3].area = 1;
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    CHECK(n.Ask(0, kBow) && n.Ask(1, kBow));
+    n.Run(3000);
+    CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+    n.m[1].deaf = true;
+    n.Run(3500);
+    CHECK(!n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+    n.m[1].deaf = false;
+    n.m[2].area = n.m[3].area = 0;
+    CHECK(n.Ask(2, kBow));  // held, because the fourth can come
+    n.Run(8000);
     CHECK(!n.m[1].gate.watching());
 }
 
@@ -712,7 +758,7 @@ int main() {
     ForcedStarts();
     Wall(); SeenBeforeConnecting(); ActorsRequestIsGone(); OnlyThoseWhoCanComeArePulledIn(); RequestsThatCrossed();
     TogetherWithOneActor(); WatchersScriptNeverAsks(); MovingTheWatcherFiresItsTrigger(); ActorLeavesTheOthers();
-    SeveralAskAtOnce(); AnotherStartDoesNotTakeTheWatcher(); ActorDiesWhileGathering(); ActorOfTwoDiesWhileGathering();
+    SeveralAskAtOnce(); AnotherStartDoesNotTakeTheWatcher(); ActorDiesWhileGathering(); ActorOfTwoDiesWhileGathering(); GivingUpAGatheringIsTold(); AskingAgainAfterGivingUp(); MissedEndWhileAnotherAsks();
     BothAskAtOnce(); FirstOneActsWhateverTheId(); StartsAtOnce();
     ChainedScenesGoOn(); FriendWhoCannotComeReleases(); FriendAlreadyPlayedIt(); TwoDifferentScenes(); SameSpotTwoScenes();
     ActorDies(); ControlComesBack(); StartNeverFollowed(); AbandonedStartBecomesARequest();

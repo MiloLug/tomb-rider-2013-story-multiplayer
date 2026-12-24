@@ -176,18 +176,21 @@ void AreaClaim::Reload(uint32_t now) {
     enteredAt_ = now;
 }
 
-void AreaClaim::Update(uint32_t now, uint32_t area) {
+void AreaClaim::Update(uint32_t now, uint32_t area, bool paused) {
     if (!area) { area_ = other_ = 0; decider_ = 0; return; }
     if (!area_) { area_ = area; other_ = 0; Reload(now); }
     else if (area == area_) other_ = 0;
     else if (area != other_) { other_ = area; otherSince_ = now; }
     else if (now - otherSince_ >= kClaimLostMs) { area_ = area; other_ = 0; Reload(now); }
 
+    if (!paused) playedAt_ = now;
     uint64_t lowest = 0;
     for (const auto& claim : claims_)
         if (claim.peer && claim.area == area_ && now - claim.at <= kClaimLostMs && (!lowest || claim.peer < lowest)) lowest = claim.peer;
     if (deciding()) {
         if (lowest && lowest < self_) decider_ = lowest;
+        for (const auto& claim : claims_)
+            if (paused && claim.peer && claim.area == area_ && int32_t(claim.at - playedAt_) > 0) decider_ = claim.peer;
     } else if (lowest) decider_ = lowest;
     else if (decider_ || now - enteredAt_ >= kClaimWaitMs) decider_ = self_;
 }
@@ -225,10 +228,10 @@ void DeathLog::Reopen(uint32_t area, uint32_t since) {
         if (entries_[i].death.area == area && int32_t(entries_[i].usedAt - since) >= 0) entries_[i].used = false;
 }
 
-void DeathLog::Drop(uint32_t area, uint32_t since) {
+void DeathLog::Drop(uint32_t area, uint32_t since, uint32_t until) {
     size_t kept = 0;
     for (size_t i = 0; i < count_; ++i)
-        if (entries_[i].death.area != area || int32_t(entries_[i].at - since) < 0) entries_[kept++] = entries_[i];
+        if (entries_[i].death.area != area || int32_t(entries_[i].at - since) < 0 || int32_t(entries_[i].at - until) > 0) entries_[kept++] = entries_[i];
     count_ = kept;
 }
 
@@ -303,6 +306,7 @@ size_t NpcBook::List(NpcEntry* out) const {
 }
 
 void NpcBook::SetShared(const NpcEntry* entries, size_t count, uint32_t now) {
+    listedAt_ = now;
     for (size_t i = 0; i < sharedCount_; ++i) shared_[i].listed = false;
     for (size_t i = 0; i < count; ++i) {
         Shared* shared = FindShared(entries[i].id);
@@ -429,7 +433,7 @@ void NpcBook::EmitBirths(uint32_t now, NpcOrders& out) {
 
 void NpcBook::Died(Local& local, uint32_t area, DeathLog& deaths, NpcOrders& out, uint32_t now) {
     local.dead = true;
-    local.diedAt = now;
+    local.diedAt = now ? now : 1;
     if (deciding_) {
         EventMessage& m = out.events[out.eventCount++];
         m.type = EventType::death;
@@ -530,9 +534,9 @@ void NpcBook::Follow(uint32_t now, uint32_t area, const float lara[3], DeathLog&
         Local& local = locals_[i];
         Shared* shared = FindShared(local.shared);
         if (local.dead) {
-            // The death was told once; a gap in the connection may have swallowed it.
-            if (!shared || !shared->listed || shared->entry.hp <= 0 || now - local.diedAt < kTellAgainMs || out.eventCount == kNpcMax) continue;
-            local.diedAt = now;
+            // The death was told once; a gap in the connection may have swallowed it. diedAt 0: it came as a body.
+            if (!local.diedAt || !shared || !shared->listed || shared->entry.hp <= 0 || now - local.diedAt < kTellAgainMs || out.eventCount == kNpcMax) continue;
+            local.diedAt = now ? now : 1;
             EventMessage& m = out.events[out.eventCount++];
             m.type = EventType::damage;
             m.damage = {shared->entry.id, 0, 1};
@@ -551,7 +555,8 @@ void NpcBook::Follow(uint32_t now, uint32_t area, const float lara[3], DeathLog&
         if (local.kill || !shared->listed) continue;
         NpcOrders::Drive& drive = out.drives[out.driveCount++];
         drive = {local.npc.id, {shared->entry.position[0], shared->entry.position[1], shared->entry.position[2]}};
-        const bool settled = now - local.hurtAt >= kHurtSettleMs || !local.hurtAt;
+        // Not by the time alone: a paused or lagging game's last list knows nothing of the damage.
+        const bool settled = !local.hurtAt || int32_t(listedAt_ - local.hurtAt) >= int32_t(kHurtSettleMs);
         if (settled) local.pending = 0;
         const int32_t target = shared->entry.hp - local.pending;
         if (target > 0 && (target < local.hp || (target > local.hp && settled))) local.ordered = target;
@@ -713,27 +718,23 @@ void World::ShareTrait(const Peers& peers, uint32_t id) {
     SendToAll(peers, m);
 }
 
-bool World::DropIfAllReloaded(uint32_t now, const Peers& peers) {
-    if (!reloadedAt_ || now - reloadedAt_ > kTogetherMs) return false;
-    bool alone = true;
+// Players who died together reload one after the other. What died before the first of these reloads is undone for all of
+// them; what died after it is dead in that game. Dropping twice does no harm, so every reload heard of may ask again.
+void World::DropIfAllReloaded(uint32_t now, const Peers& peers) {
+    if (!reload_.at || reload_.area != playedArea_ || now - reload_.at > kTogetherMs) return;
+    uint32_t first = reload_.at;
     for (int i = 0; i < kMaxPeers; ++i) {
         // Only a friend who plays in this area still has these enemies dead.
         if (peers.at(i).state() != State::connected || peerArea_[i] != playedArea_) continue;
-        if (!peerReloadedAt_[i] || now - peerReloadedAt_[i] > kTogetherMs) return false;
-        alone = false;
+        const Reload& other = peerReload_[i];
+        if (!other.at || other.area != playedArea_ || now - other.at > kTogetherMs) return;
+        if (int32_t(other.at - first) < 0) first = other.at;
     }
-    aloneAt_ = alone ? reloadedAt_ : 0;
-    deaths_.Drop(playedArea_, reopenedFrom_);
-    reloadedAt_ = 0;
-    for (auto& at : peerReloadedAt_) at = 0;
-    return true;
-}
-
-// A friend elsewhere would send these deaths back with its next connection.
-void World::TellDropped(uint32_t now, const Peers& peers) {
+    deaths_.Drop(playedArea_, reopenedFrom_, first);
+    // A friend elsewhere would send these deaths back with its next connection.
     EventMessage m{};
     m.type = EventType::reloaded;
-    m.reloaded = {playedArea_, now - reopenedFrom_ + 1, 0};
+    m.reloaded = {playedArea_, now - reopenedFrom_ + 1, now - first};
     for (int i = 0; i < kMaxPeers; ++i)
         if (peers.at(i).state() == State::connected && peerArea_[i] != playedArea_) Send(peers.at(i).peer(), m);
 }
@@ -745,18 +746,18 @@ void World::Reloaded(uint32_t now, const Peers& peers) {
     offerCount_ = 0;
     deaths_.Reopen(playedArea_, checkpointAt_);
     reopenedFrom_ = checkpointAt_;
-    reloadedAt_ = lastReloadAt_ = now ? now : 1;
-    lastReloadArea_ = playedArea_;
+    reload_ = {now ? now : 1, playedArea_};
     EventMessage m{};
     m.type = EventType::reloaded;
     m.reloaded = {playedArea_, 0, 0};
     SendToAll(peers, m);
-    if (DropIfAllReloaded(now, peers)) TellDropped(now, peers);
+    DropIfAllReloaded(now, peers);
 }
 
 void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
     const bool playing = (local.flags & Playing) != 0, dead = playing && (local.flags & Dead);
     const uint32_t area = playing ? AreaHash(local.area) : 0;
+    paused_ = playing && (local.flags & Paused);
     for (int i = 0; i < kMaxPeers; ++i)
         if (const Snapshot* remote = peers.at(i).peerSnapshot(now)) if (remote->flags & Playing) peerArea_[i] = AreaHash(remote->area);
     if (gap_.Left(playing, now)) { left_ = true; ++leaves_; }
@@ -778,7 +779,8 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
             claim_.Forget(listPeer_[i]);
             listPeer_[i] = 0;
             lists_[i].Reset();
-            peerReloadedAt_[i] = heardReloadAt_[i] = peerArea_[i] = 0;
+            peerReload_[i] = {};
+            peerArea_[i] = 0;
             items_.ForgetPeer(i);
         }
         if (link.state() != State::connected) { greeted_[i] = 0; continue; }  // events of a gap are lost: tell all again after it
@@ -786,18 +788,19 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
         if (greeted_[i] == link.peer()) continue;
         greeted_[i] = link.peer();
         EventMessage m{};
-        if (lastReloadAt_ && now - lastReloadAt_ < kTogetherMs) {
+        if (reload_.at && now - reload_.at < kTogetherMs) {
             m.type = EventType::reloaded;
-            m.reloaded = {lastReloadArea_, 0, now - lastReloadAt_ + 1};
+            m.reloaded = {reload_.area, 0, now - reload_.at + 1};
             Send(link.peer(), m);
         }
         for (size_t n = 0; n < deaths_.size(); ++n) { m.type = EventType::death; m.death = deaths_.at(n); m.death.age = now - deaths_.when(n); Send(link.peer(), m); }
         for (size_t n = 0; n < items_.items(); ++n) if (items_.ownItem(n)) { m.type = EventType::item; m.item = items_.item(n); Send(link.peer(), m); }
         for (size_t n = 0; n < items_.traits(); ++n) if (items_.ownTrait(n)) { m.type = EventType::trait; m.trait = {items_.trait(n)}; Send(link.peer(), m); }
     }
-    claim_.Update(now, dead || (local.flags & Paused) ? 0 : area);  // a paused game's enemies stand still
+    claim_.Update(now, dead ? 0 : area, paused_);
     if (!claim_.deciding()) notDecidingAt_ = now;
-    if (now - sentAt_ >= kListEveryMs) { sentAt_ = now; SendNpcs(peers, now); }
+    // A paused game\'s enemies stand still, so another one takes over when its lists stop.
+    if (now - sentAt_ >= kListEveryMs && !paused_) { sentAt_ = now; SendNpcs(peers, now); }
 }
 
 void World::SendNpcs(const Peers& peers, uint32_t) {
@@ -856,15 +859,13 @@ bool World::ReceiveEvent(const Peers& peers, uint64_t from, const void* data, si
         for (int i = 0; i < kMaxPeers; ++i) {
             if (peers.at(i).peer() != from) continue;
             const uint32_t at = now - m.reloaded.age ? now - m.reloaded.age : 1;
-            if (m.reloaded.age && heardReloadAt_[i] && at - heardReloadAt_[i] + 3000 < 6000) return false;  // told twice
-            heardReloadAt_[i] = at;
-            if (m.reloaded.area != playedArea_) continue;
-            peerReloadedAt_[i] = at;
-            if (!reloadedAt_) reloadedAt_ = aloneAt_;
+            if (m.reloaded.dropAge) break;  // no reload of its own
+            if (m.reloaded.age && peerReload_[i].at && at - peerReload_[i].at + 3000 < 6000) return false;  // told twice
+            peerReload_[i] = {at, m.reloaded.area};
         }
         book_.PeerReloaded(from);
-        if (m.reloaded.dropAge && m.reloaded.area != playedArea_) deaths_.Drop(m.reloaded.area, now - m.reloaded.dropAge);
-        if (DropIfAllReloaded(now, peers)) TellDropped(now, peers);
+        if (m.reloaded.dropAge && m.reloaded.area != playedArea_) deaths_.Drop(m.reloaded.area, now - m.reloaded.dropAge, now - m.reloaded.age);
+        DropIfAllReloaded(now, peers);
         return true;
     case EventType::item:
     case EventType::trait:
