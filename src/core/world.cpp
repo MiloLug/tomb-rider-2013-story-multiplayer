@@ -122,7 +122,7 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
     case EventType::trait: return out.trait.id < kTraitCount;
     case EventType::scene:
         return out.scene.unit <= 0xffff && out.scene.cine <= 0xffff && out.scene.phase >= ScenePhase::request &&
-               out.scene.phase <= ScenePhase::actorDied && Finite(out.scene.position, 3, kFar);
+               out.scene.phase <= ScenePhase::actorDied && out.scene.locked <= 1 && Finite(out.scene.position, 3, kFar);
     case EventType::input:
         for (size_t i = 0; i < out.input.count; ++i) {
             const InputEntry& e = out.input.entries[i];
@@ -618,15 +618,17 @@ void NpcBook::Forget(uint32_t now, bool deciding) {
 }
 
 void NpcBook::OpenBirth(const NpcEntry& entry, uint32_t shared, uint32_t originId, uint32_t originPeer, uint32_t now) {
+    const bool actor = entry.flags & kNpcSceneActor;  // every game that shows the scene has its own
     Birthing* free = nullptr;
     for (auto& birth : births_) {
         if (!birth.key) free = &birth;
         else if (shared ? birth.shared == shared : (birth.originId == originId && birth.originPeer == originPeer)) {
-            birth.entry = entry;
+            if (actor && !birth.local) birth = {};
+            else birth.entry = entry;
             return;
         }
     }
-    if (free) *free = {++nextKey_ ? nextKey_ : ++nextKey_, shared, originId, originPeer, now, 0, entry, 0, false};
+    if (free && !actor) *free = {++nextKey_ ? nextKey_ : ++nextKey_, shared, originId, originPeer, now, 0, entry, 0, false};
 }
 
 bool NpcBook::Wanted(uint32_t key) const {

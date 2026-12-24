@@ -1,11 +1,12 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 9. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 10. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
 - One game decides the enemies of an area; damage and deaths count for everyone; each player loots every body once.
 - The first player to reach a scene acts, the others watch their own copy, and their buttons do nothing. If the actor dies, all restart.
+- Every cutscene is watched by everyone. Only an event during which the acting player can walk leaves the others free, and it always does.
 - A scene waits, without a key or time limit, only while a friend can come. Lara is only kept from passing the spot.
 - Players must be within about 1.7 m of each other, 170 game units: four solid players do not fit into less.
 - Friends are solid while walking, always. They are passable only while they overlap, in cutscenes, after a respawn, and in climbs and struggles. Shots pass through friends.
@@ -124,6 +125,25 @@ How it works: [architecture](../dev-context/architecture.md#solid-friends). For 
 | Stopped by a friend who then steps aside: can she walk on the same way? | Not at first: she stood still in 5 of 7 tries. With the shapes marked as gear 10 of 10 | `20261224-211300`, `20261224-212104`, `20261224-212316` |
 | Two run at each other, 100 ms late | Both are stopped, 8 of 8, though their true places are then less than 5 units apart. Stepping back and going round works, 8 of 8 | `20261224-214245`, `20261224-214507` |
 
+### Events that leave the players free, protocol 10
+
+How it works: [architecture](../dev-context/architecture.md#shared-world). By the scene files three scenes of the game direct neither Lara nor the camera: 49:4 (`molotov_house`, 701 frames), 61:2 (`sh_rope_crossing_midpoint`, 301) and `oni_butchering_scavs` (121, in the files of three units). None loops, so a scene that waits for the end of such an event does not wait for ever. Only 49:4 was played.
+
+| Question | Result | Run |
+|---|---|---|
+| Is a friend free during 49:4? | Yes: controls off for 21 to 30 ms until the scene was read, not moved, friend's model solid, own request held. With the rule taken out the run fails | `20261224-230510`, `20261224-231123` |
+| Lara acts, the friend follows by the mod's rules | Free too. While a script locks Lara's walking, in either way, the friend watches. A scene the friend asks for comes after the event | `20261224-230812` |
+| A scene without Lara that takes the camera (57:1) | The friend keeps watching | `20261224-225127` |
+| The friend's scene is not loaded here | Controls back after 14.0 s while the friend's scene goes on; before, only at its end | `20261224-222425`, before: `20261224-152625` |
+
+Found on the way and fixed, each with a unit test that fails without the rule:
+
+- Level pieces could still refuse a scene that already played, which broke its stream. A scene the mod starts is now loaded first and played only when everything is there. The fault itself was not seen in a run.
+- Changes of an actor's look in the last moments of a scene were not sent once the script had asked for the next one. No test: it is an engine-side rule and was only read.
+- A scene could stay held for ever when two games each named the other as the acting one, or when an old request still named a friend who had given up. Random sessions of 2 to 4 players found it (`NothingStaysHeldTogether`).
+- A scene asked for near a player who was still in another one started without that player.
+- A scene's actors counted as enemies, so a friend whose event started late or never could have got copies of them.
+
 ## What a scene costs
 
 No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
@@ -143,7 +163,10 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - Struggles with animals in open space stay with the attacked player.
 - A scene started directly gets the friend's actors and level pieces of its own unit, not of neighbouring units, and no blood, wounds or clothes a level script would have set before it.
 - A level piece the watcher's own story switches on during such a scene is off again afterwards, if the friend showed it too. The two cannot be told apart.
-- In scenes without Lara, such as 49:4, the watcher sees their own level pieces, not the friend's, and is still held as a watcher while the acting player can move freely.
+- In scenes without Lara, such as 49:4, the watcher sees their own level pieces, not the friend's.
+- A friend who walks freely during an event is not shown a cutscene the acting player gets into without waiting: in a struggle, or when a friend has seen it.
+- The same friend gets the acting player's lock with the network's delay, so for a moment they can walk on.
+- A player who is free during a friend's event and dies reloads alone. When the acting player dies, everyone restarts.
 - In 17 of the 146 scenes no single state of the level holds all actors. An actor standing in one of the watcher's own pieces could then vanish when that piece goes off. Not seen in a run.
 - A checkpoint object inside a borrowed level piece, touched while the scene runs, would become the watcher's checkpoint. Not seen in a run; Lara is led by the scene during that time.
 - A save made during the scene is told from an older one by its level pieces. If the friend's pieces equal those of the watcher's older save, but not the pieces shown before the scene, it is not corrected.
@@ -159,7 +182,7 @@ Both players: same `faultrep.dll`, same story point, connected before the first 
 2. Fight with people: damage by both, deaths on both sides, a friend who joins in the middle.
 3. The three wolves scene: "too far" text, free walking, Lara stops at the spot, start when close, watcher's buttons dead, control back afterwards.
 4. In that scene, faces, blood and wounds: compare both screens, and look for `started without its own script` in the watcher's log.
-5. A failed button sequence: both die and restart.
+5. A failed button sequence: both die and restart. In `mountain_climb`, the house that burns (49:4): the friend can walk during it.
 6. First bow and first pistol: both have it, once.
 7. Checkpoint reload on one side only, then on both: no enemy missing or killed twice.
 8. Disconnect and reconnect while watching: control comes back.

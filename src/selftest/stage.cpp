@@ -62,7 +62,7 @@ void KeepAlive() {
 }
 void GoHome() {
     const float away = hands::Distance(lara, g_home);
-    if (scenes::Playing() || scenes::Current().holding || scenes::Current().watching || away < 100) return;
+    if (scenes::Playing() || scenes::Current().holding || scenes::Current().follows || away < 100) return;
     Log("stage: put back, she was %.0f away", double(away));
     Place(LaraInstance(), {g_home[0], g_home[1], g_home[2] + 5.f, 0});
     memcpy(lara, g_home, sizeof lara);
@@ -122,7 +122,7 @@ void AskFor(uint32_t cine) { scenes::Ask(unit, cine); }
 void Tell(ScenePhase phase, uint32_t cine) {
     EventMessage m{};
     m.type = EventType::scene;
-    m.scene = {0xffff, cine, phase, {lara[0], lara[1], lara[2]}, {}};
+    m.scene = {0xffff, cine, phase, {lara[0], lara[1], lara[2]}, {}, 0};
     simpeer::Tell(m);
 }
 void PlaceFriend(float x, float y) {
@@ -130,10 +130,11 @@ void PlaceFriend(float x, float y) {
     simpeer::Place(at);
 }
 
-void FriendScene(ScenePhase phase, coop::SceneKey key) {
+void FriendScene(ScenePhase phase, coop::SceneKey key, const float* at, bool locked) {
+    if (!at) at = lara;
     EventMessage m{};
     m.type = EventType::scene;
-    m.scene = {key.unit, key.cine, phase, {lara[0], lara[1], lara[2]}, scenery::LayersOf(key)};
+    m.scene = {key.unit, key.cine, phase, {at[0], at[1], at[2]}, scenery::LayersOf(key), locked};
     simpeer::Tell(m);
 }
 

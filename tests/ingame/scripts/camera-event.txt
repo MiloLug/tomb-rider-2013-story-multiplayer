@@ -1,0 +1,22 @@
+# The opposite of walkable-event: a scene without Lara that takes the camera keeps her watching.
+wait 1000
+level ww2sos_04
+wait 8000
+expect alive = 1
+friend-joins
+friend-at 100 0
+friend-scene 1
+until watching = 1 3000
+until own-input = 0 1000
+until scene = 1 20000
+until scene-frame > 30 15000
+expect watching = 1
+expect loose = 0
+expect own-input = 0
+until scene-frame > 600 40000
+expect watching = 1
+expect own-input = 0
+note the friend hangs up, so that the test need not see the end
+friend-leaves
+until own-input = 1 10000
+expect alive = 1

@@ -28,6 +28,7 @@ struct Machine {
     LocalNpc npcs[64]{};
     size_t count = 0;
     uint32_t nextId, runUntil = 0, backAt = 0, aloneSince = 0, watchedAlone = 0, facingSince = 0;
+    bool locked = false;
 
     Machine(Net* n, int i);
     bool playing() const { return sample.flags & Playing; }
@@ -144,6 +145,8 @@ SceneInput Machine::Input() {
     in.playing = playing();
     in.dead = dead();
     in.running = int32_t(runUntil - net->now) > 0;
+    in.locked = locked;
+    if (gate.engaged()) in.cast = gate.scene().cine == 1 ? Cast::open : Cast::taken;  // one of them leaves the players free
     memcpy(in.position, sample.position, sizeof in.position);
     for (int i = 0; i < kMaxPeers; ++i) {
         const auto& link = peers.at(i);
@@ -167,14 +170,14 @@ void Machine::Scenes() {
     if (in.dead) gate.Reset();
     // At any moment: nobody is stuck in a scene of someone who is not there. Two held scenes start one after the other.
     bool someone = false, actor = false;
-    for (const auto& f : in.friends) { someone |= f.id && f.present; actor |= f.id && f.id == gate.watching(); }
-    const bool follows = gate.watching() && net->m[gate.watching() - 1].gate.acting();
+    for (const auto& f : in.friends) { someone |= f.id && f.present; actor |= f.id && f.id == gate.follows(); }
+    const bool follows = gate.follows() && net->m[gate.follows() - 1].gate.acting();
     if (!gate.holding() || someone || follows || in.running || gate.acting() || !in.playing || in.dead) aloneSince = net->now;
-    if (!gate.watching() || actor) watchedAlone = net->now;
+    if (!gate.follows() || actor) watchedAlone = net->now;
     CHECK(net->now - aloneSince <= 2000);
     CHECK(net->now - watchedAlone <= 1000);
-    const uint64_t actorId = gate.watching();
-    if (!actorId || net->m[actorId - 1].gate.watching() != uint64_t(index + 1)) facingSince = net->now;
+    const uint64_t actorId = gate.follows();
+    if (!actorId || net->m[actorId - 1].gate.follows() != uint64_t(index + 1)) facingSince = net->now;
     CHECK(net->now - facingSince <= 1000);  // two who watch each other
 }
 
@@ -188,7 +191,7 @@ static void Session(int players) {
         const int i = int(Random(uint32_t(players))), j = (i + 1 + int(Random(uint32_t(players - 1)))) % players;
         Machine& a = n.m[i];
         const bool up = a.playing() && !a.dead();
-        switch (Random(12)) {
+        switch (Random(13)) {
         case 0: case 1:
             if (up && a.count) { auto& npc = a.npcs[Random(uint32_t(a.count))]; if (npc.hp > 0) npc.hp -= int(10 + Random(60)); if (npc.hp <= 0) npc.hp = -1; }
             break;
@@ -209,6 +212,7 @@ static void Session(int players) {
         case 8: n.Link2(i, j); break;
         case 10: if (up) a.sample.flags ^= Paused; break;
         case 11: if (up) ++a.savedAt; break;
+        case 12: a.locked = !a.locked; break;
         case 9: n.loss = Random(4) * 10; n.delay = Random(4) * 80; break;
         }
         n.Run(200 + Random(2500));

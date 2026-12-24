@@ -8,6 +8,7 @@ namespace engine {
 constexpr int kOwnDevice = 0, kNetworkSource = 2;
 
 uintptr_t Controller();  // 0 outside gameplay
+bool WalkingLocked();    // the level's script has switched off walking, or all input
 // Lets the network source act in place of the own device, or gives the device back.
 void TakeControls(uintptr_t controller, bool take);
 void SetAnalog(uintptr_t controller, int action, float value);

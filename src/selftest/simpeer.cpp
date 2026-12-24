@@ -4,6 +4,7 @@
 
 #include "core/model_state.h"
 #include "core/peers.h"
+#include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/scenery.h"
 
@@ -55,7 +56,7 @@ struct Friend {
     bool quiet = false, dead = false, loading = false, climbs = false;
     coop::SceneGate gate;
     coop::SceneKey wanted{};
-    bool asks = false, askDue = false, inScene = false, wasDead = false;  // asks: the gate is in use
+    bool asks = false, askDue = false, inScene = false, wasDead = false, locked = false;  // asks: the gate is in use
 };
 Friend* g_friends[kFriends];
 Friend* g_friend;  // the chosen one
@@ -107,6 +108,8 @@ coop::SceneInput SceneInput(const Friend& f, uint32_t now) {
     in.playing = f.own.flags & coop::Playing;
     in.dead = in.playing && (f.own.flags & coop::Dead);
     in.running = f.inScene;
+    in.locked = f.locked;
+    if (f.gate.engaged()) in.cast = scenes::Cast(f.gate.scene());
     memcpy(in.position, f.own.position, sizeof in.position);
     coop::SeeFriends(f.peers, f.own, in);
     return in;
@@ -139,7 +142,7 @@ void HearScene(Friend& f, uint64_t from, const coop::EventMessage& e, uint32_t n
     if (e.type == coop::EventType::reloaded) f.gate.PeerReloaded(from);
     if (e.type != coop::EventType::scene) return;
     // A watcher's copy ends with the acting player's.
-    if (from == f.gate.watching() && (e.scene.phase == coop::ScenePhase::ended || e.scene.phase == coop::ScenePhase::actorDied)) f.inScene = false;
+    if (from == f.gate.follows() && (e.scene.phase == coop::ScenePhase::ended || e.scene.phase == coop::ScenePhase::actorDied)) f.inScene = false;
     f.gate.Receive(from, e.scene, now);
 }
 
@@ -183,12 +186,16 @@ void Walk(float angle, uint32_t ms) {
 }
 void Climb(bool on) { if (g_friend) g_friend->climbs = on; }
 void Reload() { if (g_friend) StartReload(*g_friend); }
+void FollowScenes() { if (g_friend) g_friend->asks = true; }
 void AskScene(coop::SceneKey key) {
     if (!g_friend) return;
     g_friend->asks = g_friend->askDue = true;
     g_friend->wanted = key;
 }
 void EndScene() { if (g_friend) g_friend->inScene = false; }
+void Lock(bool on) { if (g_friend) g_friend->locked = on; }
+bool Locked() { return g_friend && g_friend->locked; }
+bool Loose() { return g_friend && g_friend->gate.loose(); }
 uint64_t Id() { return g_friend ? g_friend->id : 0; }
 
 bool Deliver(uint64_t to, int channel, const void* data, size_t size) {

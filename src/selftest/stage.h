@@ -34,6 +34,7 @@ extern uint32_t sceneCount;
 void AskFor(uint32_t cine);                            // the scene alone, whatever pieces are shown; see scenery::Play
 void Tell(coop::ScenePhase phase, uint32_t cine);      // the friend about a scene this level does not have
 void PlaceFriend(float x, float y);                    // from Lara
-void FriendScene(coop::ScenePhase phase, coop::SceneKey key);  // the friend about a scene, with the pieces it has for it
+// The friend about a scene, with the pieces it has for it. at: where it acts, by default on Lara's place.
+void FriendScene(coop::ScenePhase phase, coop::SceneKey key, const float* at = nullptr, bool locked = false);
 
 }  // namespace stage

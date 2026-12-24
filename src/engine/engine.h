@@ -43,6 +43,9 @@ uintptr_t Health(uintptr_t instance);     // its health component; hit points at
 void Place(uintptr_t instance, Vector to);
 void KeepFromSave(uintptr_t instance);
 bool SceneRuns();                         // the game's current cutscene, whoever asked for it
+uintptr_t SceneHandler();                 // of that scene, also of one that is only prepared; 0 for none
+bool SceneIsRead(uintptr_t handler);      // its actors and cameras are known
+bool SceneTakesPlayer(uintptr_t handler);  // it directs Lara or the camera
 
 struct Callback { void* const* table; };  // table[0]: void __fastcall (Callback*, void*)
 void CallEveryUpdate(Callback& callback);

@@ -33,7 +33,11 @@ void Walk(float angle, uint32_t ms);  // at her pace, until it touches Lara as t
 void Reload();  // from the checkpoint; its NPCs stay as they are
 // Its level script asks for the scene. From then on this friend holds, starts and watches scenes by the mod's own rules.
 void AskScene(coop::SceneKey key);
+void FollowScenes();  // from now on it holds, starts and watches scenes by the mod's own rules, as after AskScene
 void EndScene();  // the scene it acts in is over
+void Lock(bool on);  // its level script keeps it from walking
+bool Locked();
+bool Loose();     // the scene it acts in or follows by those rules leaves it free
 void Delay(uint32_t ms);  // of what all friends send to this game from now on; those that may get lost also change their order
 const coop::Snapshot* Own();  // its own state, nullptr when off
 const coop::Snapshot* Sees(uint32_t now);  // the local player as it sees them, nullptr when unknown

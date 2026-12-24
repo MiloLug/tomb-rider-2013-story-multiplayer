@@ -5,6 +5,7 @@
 
 #include "engine/engine.h"
 #include "engine/game.h"
+#include "engine/input.h"
 #include "platform/log.h"
 #include "features/forced_scene.h"
 #include "features/level_pieces.h"
@@ -52,6 +53,15 @@ bool Hosted(uintptr_t lara) {
     return Function<int (__thiscall*)(void*, int)>(0xd7620)(animation, 0) == At(static_cast<const char*>(goal));
 }
 
+coop::Cast CastOf(uintptr_t handler) {
+    return !SceneIsRead(handler) ? coop::Cast::unread : SceneTakesPlayer(handler) ? coop::Cast::taken : coop::Cast::open;
+}
+// While a script's next scene is still loading the one before is on screen; the friends may not know a friend's scene yet.
+uintptr_t OwnCopy(bool running) {
+    const uintptr_t handler = g_gate.engaged() ? forced::Current(g_gate.scene()) : 0;
+    return handler || !running || g_gate.follows() ? handler : SceneHandler();
+}
+
 bool InMove(uintptr_t lara) { return lara && (npcs::InStruggle(lara) || Hosted(lara)); }
 
 coop::SceneInput Input(uint32_t now) {
@@ -62,11 +72,13 @@ coop::SceneInput Input(uint32_t now) {
     in.playing = game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local) && (local.flags & coop::Playing);
     in.dead = in.playing && (local.flags & coop::Dead);
     in.busy = in.playing && !in.dead && InMove(LaraInstance());
+    // The game's own menus close the walking actions, too.
+    in.locked = in.playing && !in.dead && !(local.flags & coop::Paused) && (Hosted(LaraInstance()) || WalkingLocked());
+    in.cast = CastOf(OwnCopy(in.running));
     memcpy(in.position, local.position, sizeof in.position);
     if (g_peers) coop::SeeFriends(*g_peers, local, in);
     return in;
 }
-
 
 void DropHeld() {
     for (size_t i = 0; i < g_callCount; ++i) forced::Release(g_calls[i].scene);
@@ -172,14 +184,19 @@ void __fastcall Update(Callback*, void*) {
     const coop::SceneInput in = Input(now);
     if (g_gap.Left(in.playing, now)) { DropHeld(); pieces::PlayStopped(); }
     if (in.playing) pieces::PlayGoesOn(now);
-    if (!g_gate.watching()) { pieces::ForgetFriends(); scene_looks::ForgetFriends(); }
+    if (!g_gate.follows()) { pieces::ForgetFriends(); scene_looks::ForgetFriends(); }
     static coop::SceneOrders orders;
     g_gate.Update(in, orders);
     const bool told = Carry(orders, now);
     pieces::CorrectSave(in.playing);
-    forced::Update(in, g_gate.watching(), g_gate.acting());
-    pieces::Update(in, {forced::active(), forced::pending(), g_gate.watching() != 0});
-    const SceneKey acted = g_gate.acted();
+    const SceneKey scene = g_gate.scene();
+    const SceneKey* next = in.playing && g_gate.follows() && !g_gate.started() ? &scene : nullptr;
+    forced::Prepare(next || (in.playing && g_gate.turned()) ? &scene : nullptr, g_gate.started());
+    forced::Update(in, g_gate.follows(), g_gate.acting(), next);
+    pieces::Update(in, {forced::active(), forced::pending(), g_gate.follows() != 0});
+    // The script can ask for the next scene before this one is gone.
+    static SceneKey acted;
+    if (g_gate.acting() && (forced::Current(scene) || !forced::Current(acted))) acted = scene;
     scene_looks::Update(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
     if (in.dead && !g_droppedDead) DropHeld();
     g_droppedDead = in.dead;
@@ -196,7 +213,7 @@ void __fastcall Update(Callback*, void*) {
     }
     scene_input::Update(*g_world, *g_peers, now, lara, g_gate.watching() != 0, g_gate.acting());
     // Watching, she goes where the acting player goes; in.position is from before a move.
-    if (g_gate.watching() || orders.move || in.running) g_wall.Reset();
+    if (g_gate.watching() || orders.move || (in.running && !g_gate.loose())) g_wall.Reset();
     else if (!in.dead) HoldBack(lara, in.position);
 }
 void* const g_table[] = {reinterpret_cast<void*>(&Update)};
@@ -219,6 +236,7 @@ bool Matches(const uint8_t* base) {
         {0x6df160, "\x55\x8b\xec\x56\xff\x75\x08\x8b\xf1", 9},
         {0x6f2c30, "\x55\x8b\xec\x8b\x45\x10\x8b\x4d\x08", 9},
         {0x2c4720, "\x55\x8b\xec\x8b\x41\x1c\x8b\x48\x08", 9},
+        {0x18e0a0, "\x55\x8b\xec\x56\x8b\xf1\xff\x76\x08", 9},
         {0x195a90, "\x55\x8b\xec\x56\x8b\xf1\x8b\x46\x04", 9},
         {0x2f0b20, "\x55\x8b\xec\x8b\x55\x08\x33\xc9\xb8", 9},
         {0x190180, "\x55\x8b\xec\x83\xec\x0c\x53\x8b\x5d\x08", 10},
@@ -281,12 +299,12 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     switch (e.type) {
     case EventType::scene:
         g_gate.Receive(from, e.scene, now);
-        if (!g_gate.watching()) pieces::ForgetFriends();
-        if (from == g_gate.watching() && e.scene.phase == coop::ScenePhase::playing && e.scene.layers.bits[0]) pieces::SetFriends(e.scene.unit, e.scene.layers);
+        if (!g_gate.follows()) pieces::ForgetFriends();
+        if (from == g_gate.follows() && e.scene.phase == coop::ScenePhase::playing && e.scene.layers.bits[0]) pieces::SetFriends(e.scene.unit, e.scene.layers);
         break;
     case EventType::reloaded: g_gate.PeerReloaded(from); break;
     case EventType::looks:
-        if (from == g_gate.watching()) scene_looks::Receive(e.looks);
+        if (from == g_gate.follows()) scene_looks::Receive(e.looks);
         break;
     case EventType::struggle:
     case EventType::input:
@@ -297,9 +315,11 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
 }
 
 bool Playing() { return g_supported && SceneRuns() && !forced::pending(); }
+bool TakesPlayer() { return Playing() && SceneTakesPlayer(SceneHandler()); }
 bool Busy() { return g_supported && InMove(LaraInstance()); }
 
 #ifdef TRCOOP_AUTOTEST
+coop::Cast Cast(coop::SceneKey key) { return CastOf(forced::Current(key)); }
 void Drop() { DropHeld(); }
 void Ask(uint32_t unit, uint32_t cine) {
     void* scene = Function<void* (__cdecl*)(uint32_t, uint32_t)>(0x190180)(unit, cine);
@@ -316,6 +336,8 @@ Status Current() {
     Status s{};
     if (!g_registered) return s;
     s.watching = g_gate.watching();
+    s.follows = g_gate.follows() != 0;
+    s.loose = g_gate.loose();
     s.holding = g_gate.holding() && !s.watching;
     if (s.holding) memcpy(s.spot, g_gate.spot(), sizeof s.spot);
     else g_gate.Invited(&s.invitedBy);

@@ -1,0 +1,50 @@
+# An event that takes neither Lara nor the camera: the friend's one leaves her free, and another scene
+# waits for its end. Slot 2, mountain_climb.
+wait 1000
+friend-joins
+place 0 0
+friend-at 0 150
+until solid = 1 3000
+mark
+note the friend acts: she stays where she is, with her controls
+friend-scene 4
+until loose = 1 5000
+expect watching = 0
+expect own-input = 1
+until scene = 1 20000
+until scene-frame > 30 15000
+expect +y < 40
+expect +y > -40
+expect own-input = 1
+expect model = 1
+expect model-drawn > 0
+note the friend is as solid as always
+walk 90 1200
+expect friend-nearest > 30
+expect friend-nearest < 70
+expect solid = 1
+mark
+walk -90 1000
+expect +y < -60
+note the script takes the friend's walking away: she watches, and is free again after it
+friend-locks 1
+until watching = 1 1500
+until own-input = 0 1000
+friend-locks 0
+until watching = 0 1500
+until own-input = 1 1000
+expect loose = 1
+note her own request waits for the end of the event
+ask-scene-now 0
+wait 500
+expect holding = 1
+expect scene = 1
+expect own-input = 1
+drop-scene
+until scene = 0 60000
+friend-scene-ends
+until loose = 0 5000
+expect own-input = 1
+expect +given-up = 0
+expect alive = 1
+expect missing-actors = 0

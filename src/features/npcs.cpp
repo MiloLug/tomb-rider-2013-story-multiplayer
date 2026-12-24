@@ -269,8 +269,8 @@ void __fastcall Update(Callback*, void*) {
     o.driveCount = o.healthCount = o.killCount = o.removalCount = o.birthCount = o.eventCount = o.offerCount = 0;
     g_world->Step(now, *g_peers, local.position, g_locals, count, o);
 
-    // A running scene or struggle poses its actors itself.
-    const bool scene = SceneRuns() || InStruggle(lara);
+    // One that leaves her free to walk marks its actors, which are left out one by one.
+    const bool scene = (SceneRuns() && SceneTakesPlayer(SceneHandler())) || InStruggle(lara);
     if (!scene) for (size_t i = 0; i < o.driveCount; ++i) Drive(o.drives[i], dt, now);
     for (size_t i = 0; i < o.healthCount; ++i)
         if (const uintptr_t instance = FindInstance(o.healths[i].local))
@@ -281,7 +281,8 @@ void __fastcall Update(Callback*, void*) {
         if (instance && !(Get<uint16_t>(instance + 0x5e) & kCinematicActor) && !InStruggle(instance)) Kill(o.kills[i], now);
     }
     if (scene) return;
-    for (size_t i = 0; i < o.removalCount; ++i) Remove(o.removals[i]);
+    for (size_t i = 0; i < o.removalCount; ++i)
+        if (!(Get<uint16_t>(FindInstance(o.removals[i]) + 0x5e) & kCinematicActor)) Remove(o.removals[i]);
     for (size_t i = 0; i < o.birthCount; ++i) Begin(o.births[i], now);
 }
 void* const g_table[] = {reinterpret_cast<void*>(&Update)};

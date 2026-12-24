@@ -27,6 +27,11 @@ void KeepFromSave(uintptr_t instance) {
 }
 
 bool SceneRuns() { return Function<bool (__cdecl*)()>(0x1137d0)(); }
+uintptr_t SceneHandler() { return Get<uint32_t>(Base() + 0x1ddbf7c); }
+bool SceneIsRead(uintptr_t handler) { return handler && Get<uint8_t>(handler + 0xf8); }
+bool SceneTakesPlayer(uintptr_t handler) {
+    return Function<bool (__thiscall*)(uintptr_t)>(0x115be0)(handler) || (Get<int>(handler + 0x6c) && Get<uint8_t>(handler + 0x114));
+}
 
 void CallEveryUpdate(Callback& callback) { Function<void (__thiscall*)(Callback*)>(0x13ff90)(&callback); }
 

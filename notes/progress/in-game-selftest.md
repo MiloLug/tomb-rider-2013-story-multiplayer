@@ -48,6 +48,21 @@ Level changes, 2026-12-24, build 20261224-1347, slot 2 (`mountain_climb`):
 
 The first two runs each saved slot 2; slot 1 had the same hash after each, also after Steam had synced. The first call tried, `0x33FA70` with `levelDone` 4, worked, so the other two were not tried.
 
+Events that leave the players free, 2026-12-24, slot 2:
+
+| Run | Result |
+|---|---|
+| `20261224-230510`, `walkable-event.txt` | pass |
+| `20261224-231123`, the same with a build in which no scene counts as open | fails as it must: `loose is 0.0, wanted = 1.0` |
+| `20261224-230812`, `walkable-event-acting.txt` | pass |
+| `20261224-225127`, `camera-event.txt` | pass: 57:1 has no Lara but a camera, and the friend keeps watching |
+| `20261224-222425`, `scene-unknown.txt` | pass: own controls back after 14 s while the friend's scene goes on |
+| `20261224-225350`, `friend-asks.txt`; `20261224-225810`, `scene-looks.txt` | pass |
+| `20261224-230111`, `ask-interrupted.txt` | failed: the test took a friend's open event for no scene at all and switched on the pieces of its own. Fixed in the test |
+| `20261224-232234`, `ask-interrupted.txt`; `20261224-231416`, `-Set basic`; `20261224-232619`, `-Set moves` | pass |
+
+`camera-event`, `scene-unknown`, `friend-asks` and `scene-looks` ran before the final changes to the rules in `scene.cpp`, which the unit tests cover.
+
 Strict scene checks, 2026-12-24, slot 2, builds 20261224-1504 to 1524:
 
 | Run | Result |

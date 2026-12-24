@@ -1,0 +1,47 @@
+# The other side of walkable-event: Lara acts, and the friend follows by the mod's own rules. Slot 2, mountain_climb.
+wait 1000
+friend-joins
+place 0 0
+friend-at 0 100
+friend-follows
+wait 500
+ask-scene 4
+until scene = 1 30000
+until scene-frame > 30 15000
+expect loose = 1
+expect friend-loose = 1
+expect own-input = 1
+expect model = 1
+mark
+walk -90 1000
+expect +y < -60
+note locked, she takes the friend along; both ways a script has
+lock-walking 1
+until friend-loose = 0 1500
+expect locked = 1
+lock-walking 0
+until friend-loose = 1 1500
+lock-walking 2
+until friend-loose = 0 1500
+lock-walking 0
+until friend-loose = 1 1500
+expect locked = 0
+note the friend asks for a scene meanwhile: it comes after the event, and takes her
+friend-asks 2
+wait 1000
+expect scene = 1
+expect loose = 1
+until scene = 0 60000
+place 0 0
+friend-at 0 100
+until watching = 1 15000
+until own-input = 0 1000
+until scene = 1 20000
+until scene-frame > 30 15000
+expect watching = 1
+expect loose = 0
+until scene = 0 300000
+friend-scene-ends
+until own-input = 1 10000
+expect alive = 1
+expect missing-actors = 0

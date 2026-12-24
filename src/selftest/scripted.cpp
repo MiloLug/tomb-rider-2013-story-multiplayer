@@ -7,6 +7,7 @@
 #include "app/mod.h"
 #include "engine/engine.h"
 #include "engine/game.h"
+#include "engine/input.h"
 #include "features/forced_scene.h"
 #include "features/items.h"
 #include "features/models.h"
@@ -109,6 +110,9 @@ const SeenValue kSeen[] = {
     {"busy", [] { return double((mod::Local().flags & coop::Busy) != 0); }},
     {"bone-faults", [] { return double(models::BoneFaults()); }},
     {"holding", [] { return double(scenes::Current().holding); }},
+    {"loose", [] { return double(scenes::Current().loose); }},
+    {"locked", [] { return double(g_there && engine::WalkingLocked()); }},
+    {"friend-loose", [] { return double(simpeer::Loose()); }},
     {"watching", [] { return double(scenes::Current().watching != 0); }},
     {"scene", [] { return double(scenes::Playing()); }},
     {"scene-frame", SceneFrame},
@@ -124,11 +128,20 @@ const SeenValue kSeen[] = {
 };
 constexpr size_t kSeenCount = sizeof kSeen / sizeof *kSeen;
 
+// The two ways a level's script has: 1 all input, 2 the groups of actions; 0 gives back both.
+void LockWalking(int way) {
+    void* control = engine::Get<void*>(engine::LaraPlayer() + 0x2330);
+    if (!control) return;
+    engine::Function<void (__thiscall*)(void*)>(way == 1 ? 0x5663d0 : 0x567e60)(control);
+    for (int group = 0; group < 21; ++group)
+        if (group != 1 && group != 5 && group != 17) engine::Function<int (__cdecl*)(int, int, bool)>(0x1493f0)(group, way == 2 ? 0 : -1, false);
+}
+
 void TellScene(ScenePhase phase) {
     if (!g_friendActs) return;
     const int chosen = simpeer::Chosen();
     simpeer::Choose(g_sceneFriend);
-    stage::FriendScene(phase, g_friendScene);
+    stage::FriendScene(phase, g_friendScene, simpeer::Own() ? simpeer::Own()->position : nullptr, simpeer::Locked());
     simpeer::Choose(chosen);
 }
 
@@ -169,6 +182,8 @@ struct GameHost : script::Host {
         case Do::friendQuiet: if (Friend(problem)) simpeer::Quiet(uint32_t(a)); return true;
         case Do::friendWalks: if (Friend(problem)) simpeer::Walk(float(a), uint32_t(b)); return true;
         case Do::friendClimbs: if (Friend(problem)) simpeer::Climb(a != 0); return true;
+        case Do::friendFollows: if (Friend(problem)) simpeer::FollowScenes(); return true;
+        case Do::friendLocks: if (Friend(problem)) simpeer::Lock(a != 0); return true;
         case Do::friendReloads: if (Friend(problem)) simpeer::Reload(); return true;
         case Do::friendDies:
             if (!Friend(problem)) return true;
@@ -261,8 +276,9 @@ private:
             return true;
         case Do::askScene: if (!asking_ && Known(a, problem)) scenery::Play({stage::unit, uint32_t(a)});
             if (t > kAskMs) *problem = "another scene or its level pieces are in the way";
-            asking_ = !*problem && !scenery::Asked(0) && !scenes::Current().watching;
+            asking_ = !*problem && !scenery::Asked(0) && !scenes::Current().follows;
             return !asking_;
+        case Do::askSceneNow: if (Known(a, problem)) stage::AskFor(uint32_t(a)); return true;
         case Do::dropScene: scenes::Drop(); return true;
         case Do::friendScene:
             if (Known(a, problem) && Friend(problem)) Announce({stage::unit, uint32_t(a)});
@@ -279,6 +295,7 @@ private:
             simpeer::Tell(m);
             return true;
         }
+        case Do::lockWalking: LockWalking(int(a)); return true;
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
         case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;
         case Do::savePart: {

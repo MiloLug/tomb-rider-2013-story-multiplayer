@@ -24,15 +24,19 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `friend N` | the lines below and the values `friend...` mean friend N of three (1) |
 | `friend-joins`, `friend-leaves` | this friend connects, or hangs up |
 | `friend-at x y`, `friend-late ms` | puts the friend there; delays what all friends send to this game |
+| `friend-locks 1\|0` | the friend's level script keeps the friend from walking, or no longer |
+| `lock-walking 1\|2\|0` | the same for Lara, in one of the two ways scripts have: 1 all input, 2 the groups of actions; 0 undoes both |
 | `friend-climbs 1\|0` | the friend climbs, or no longer: a friend who does is not solid |
 | `friend-walks angle ms` | the friend walks that way at Lara's pace, and stops where it touches her |
 | `enemy [object]`, `same-enemy` | an enemy to test with (makes one, takes the nearest); gives the friend the same one |
 | `enemy-at X Y` | puts that enemy there, in the friend's game too |
 | `hurt N`, `friend-hurts N`, `friend-kills` | takes health from the enemy, in this game or in the friend's |
 | `ask-scene N`, `drop-scene` | asks for a scene as the level's script does, which switches on the scene's level pieces first; forgets a held one. After the scene the own pieces return and Lara is put where she asked. A scene within 2 s of the last one is not held. While a friend's scene is watched the script goes on, and the ask follows that scene |
+| `ask-scene-now N` | asks at once and leaves the level pieces alone; for a scene that is dropped or that needs none |
 | `friend-scene N`, `friend-scene-ends` | the friend starts a scene of this level at once; the friend's scene is over, also one it asked for |
 | `friend-scene-raw UNIT N` | the same for scene N of any unit, also one that is not loaded |
 | `friend-asks N` | the friend's level script asks for a scene; from then on this friend holds, starts and watches scenes by the mod's own rules |
+| `friend-follows` | from now on this friend follows scenes by those rules, without asking for one |
 | `friend-looks ACTOR OBJECT LOW HIGH` | in the scene the friend acts in, this actor of this object hides these draw groups there: the 64-bit mask in two halves |
 | `friend-dies`, `friend-reloads` | the friend is dead from now on; reloads its checkpoint, which takes 1.5 s. Its enemies stay as they are |
 | `friend-quiet ms` | nothing arrives from this friend for that time; afterwards only what may not get lost comes late |
@@ -41,7 +45,7 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `level NAME` | leaves for that level, by its file name (`ac_forest`), and waits until Lara stands in it; what she owns and the story's progress stay |
 | `may-leave` | from here on, leaving the level does not end the run as failed; Lara's death still does |
 
-The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state. `missing-actors` and `given-up` count over all scenes the mod started; compare them with `mark`. `own-places` counts the actors that kept the joint places of their own model because the scene was made for another man's; `deformed-actors` those that began a scene with the joint places of another man. `lent-looks` is the number of actors that show the friend's draw groups now, `friend-seen-looks` how many this game last told the friend about. `scene-actors` is their number in the scene that plays, Lara and what she holds included. `solid` is the number of friends' models that stand in Lara's way, `let-through` how often an arrow met such a model and was not stopped, `busy` 1 while Lara climbs, struggles or is in a scripted move, `friend-nearest` the least distance to the friend, seen from above, since `friend-at`. `ammo` belongs to the chosen weapon. `deaths` is the number of enemies on record as killed, `checkpoints` how many checkpoints and whole saves the mod has noticed.
+The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state. `missing-actors` and `given-up` count over all scenes the mod started; compare them with `mark`. `own-places` counts the actors that kept the joint places of their own model because the scene was made for another man's; `deformed-actors` those that began a scene with the joint places of another man. `lent-looks` is the number of actors that show the friend's draw groups now, `friend-seen-looks` how many this game last told the friend about. `watching` is 1 while a friend's scene takes her controls, `loose` while a scene plays, or a friend's one is about to, that leaves her free; `friend-loose` is the same for a friend that goes by the rules (`friend-asks`, `friend-follows`), `locked` 1 while a script keeps Lara from walking. `scene-actors` is their number in the scene that plays, Lara and what she holds included. `solid` is the number of friends' models that stand in Lara's way, `let-through` how often an arrow met such a model and was not stopped, `busy` 1 while Lara climbs, struggles or is in a scripted move, `friend-nearest` the least distance to the friend, seen from above, since `friend-at`. `ammo` belongs to the chosen weapon. `deaths` is the number of enemies on record as killed, `checkpoints` how many checkpoints and whole saves the mod has noticed.
 
 These end the run as failed at any moment, without an `expect`:
 

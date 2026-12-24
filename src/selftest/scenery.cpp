@@ -102,7 +102,7 @@ void Load(const Entry& e) {
     Order(false);
 }
 void StepLoan(bool shown) {
-    const bool holding = scenes::Current().holding, watching = scenes::Current().watching;
+    const bool holding = scenes::Current().holding, watching = scenes::Current().follows;
     const bool busy = shown || forced::active() || holding || watching;
     if (g_next && g_again && !watching && !holding) { g_next = g_again = false; g_early = true; }
     // The mod may still be putting back what it has borrowed.

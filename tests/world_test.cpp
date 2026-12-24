@@ -230,13 +230,14 @@ static void EventWire() {
     m = {}; m.type = EventType::trait; m.trait = {255};
     CHECK(Valid(m));
     BAD(b.trait.id = 256);
-    m = {}; m.type = EventType::scene; m.scene = {49, 2, ScenePhase::request, {1, 2, 3}, {{1, 2, 3, 4}}};
+    m = {}; m.type = EventType::scene; m.scene = {49, 2, ScenePhase::request, {1, 2, 3}, {{1, 2, 3, 4}}, 1};
     CHECK(Valid(m));
     BAD(b.scene.unit = 0x10000);
     BAD(b.scene.cine = 0x10000);
     BAD(b.scene.phase = ScenePhase(0));
     BAD(b.scene.phase = ScenePhase(7));
     BAD(b.scene.position[0] = INFINITY);
+    BAD(b.scene.locked = 2);
     m = {}; m.type = EventType::input; m.input.count = 2; m.input.entries[1] = {208, 1, 1.f, {0, 1, 0}};
     CHECK(Valid(m) && !Valid(m, 20));
     BAD(b.input.count = kInputMax + 1);
@@ -659,7 +660,7 @@ static void OnlyLinkedSenders() {
     n.Run(2000);
     EventMessage m{}, out;
     m.type = EventType::scene;
-    m.scene = {1, 1, ScenePhase::request, {}, {}};
+    m.scene = {1, 1, ScenePhase::request, {}, {}, 0};
     const size_t size = EncodeEvent(m);
     CHECK(n.machines[0].world.ReceiveEvent(n.machines[0].peers, 2, &m, size, n.now, out));
     CHECK(!n.machines[0].world.ReceiveEvent(n.machines[0].peers, 99, &m, size, n.now, out));
@@ -1193,6 +1194,40 @@ static void OfferedAnotherWithTheSameId() {
     book.Offer(2, {2000, 300, {0, 0, 0}, 0, 100, 0, 0, 0}, 1500);
     step(1500, 1);
     CHECK(o.birthCount == 1 && o.births[0].object == 300);  // the friend's ids start again
+}
+
+static void SceneActorsAreNotCopied() {
+    for (int actor = 0; actor < 2; ++actor) for (int offered = 0; offered < 2; ++offered) {
+        NpcBook book(1);
+        static DeathLog deaths;
+        static NpcOrders o;
+        const float lara[3]{};
+        const HitMark marks[kMarks]{};
+        const NpcEntry e{77, 300, {500, 0, 0}, 0, 100, 0x800u | (actor ? kNpcSceneActor : 0), 0, 0};
+        size_t births = 0;
+        for (uint32_t now = 1000; now < 16000; now += 1000) {
+            o.birthCount = o.eventCount = 0;
+            if (offered) book.Offer(2, e, now); else book.SetShared(1, &e, 1, marks, 0, now);
+            book.Step(now, 9, offered, lara, nullptr, 0, deaths, o);
+            births += o.birthCount;
+        }
+        CHECK((births != 0) == !actor);
+    }
+    {   // it becomes one before the copy is there
+        NpcBook book(1);
+        static DeathLog deaths;
+        static NpcOrders o;
+        const float lara[3]{};
+        NpcEntry e{77, 300, {500, 0, 0}, 0, 100, 0x800, 0, 0};
+        book.Step(900, 9, true, lara, nullptr, 0, deaths, o);
+        book.Offer(2, e, 1000);
+        o.birthCount = o.eventCount = 0;
+        book.Step(1000, 9, true, lara, nullptr, 0, deaths, o);
+        CHECK(o.birthCount == 1 && book.Wanted(o.births[0].key));
+        e.flags |= kNpcSceneActor;
+        book.Offer(2, e, 1100);
+        CHECK(!book.Wanted(o.births[0].key));
+    }
 }
 
 static void LapsedBirth() {
@@ -1834,7 +1869,7 @@ int main() {
     TheLivingNeighbourOfADeadOneLives(); TwoReloadsDoNotUndoTheThirdOnesKill(); WhatLivedWithTheLastDeciderLives(); HitsAtAHandoverCountOnce(); AHitJustBeforeAFriendTakesOverCounts(); HitsOfALostConnectionCountOnce();
     EveryHitCountsOnce(); ASecondSaveAtOneCampCounts(); AHitThatComesLateCountsOnce(); APausedGameOfASilentFriendDecidesForGood(); KilledTwiceApartTakesOne(); EachKillsAnotherApart(); AKillerMakesNoCopyOfTheDead(); ACopyGoesWithTheDecidersReload(); ADeathStillToComeIsNoOtherEnemys(); AWaitingHitOutlastsAFire(); AReloadedDeciderHearsOfOldHits(); HitsOutliveTheDecidersReload(); MarksOfThoseWhoLeftGoFirst();
     KillsAfterTheOwnReloadStay(); AReloadElsewhereUndoesNothingHere(); AReloadToldAgainAfterACall(); AReloadIsHeardOnce(); ACopyBornDeadKillsNobody();
-    ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); KilledBeforeItsCopyWasListed();
+    ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); SceneActorsAreNotCopied(); KilledBeforeItsCopyWasListed();
     KilledBeforePairing(); AnOldKillIsNotTold(); OldOriginsAreForgotten(); OriginNeedsTypeAndPlace(); ItemsBelongToSomeone();
     printf(failures ? "world_test: FAILED\n" : "world_test: ok\n");
     return failures != 0;

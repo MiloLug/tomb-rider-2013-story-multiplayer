@@ -306,7 +306,7 @@ void ChaosStep(uint32_t t, float& x, float& y) {
         case 5: if (auto* npc = simpeer::Npc(kMirror); npc && npc->hp > 120) { npc->hp -= 50; c.hitAt = stage::now; Did("the friend hurts the enemy"); } break;
         case 6: if (engine::FindInstance(stage::target) && stage::Hp(stage::target) > 120) { npcs::Hurt(engine::FindInstance(stage::target), 40); c.hitAt = stage::now; Did("Lara hurts the enemy"); } break;
         case 7: PlaceFriend(Random(2) || scenes::Current().holding ? 3000.f : 200.f, 100); Did("the friend moves"); break;
-        case 8: if (linked && !scenes::Current().holding && !scenes::Current().watching) { PlaceFriend(3000, 100); stage::AskFor(5); Did("a scene is asked for"); } break;
+        case 8: if (linked && !scenes::Current().holding && !scenes::Current().follows) { PlaceFriend(3000, 100); stage::AskFor(5); Did("a scene is asked for"); } break;
         case 9: if (scenes::Current().holding) { scenes::Drop(); Did("the scene is dropped"); } break;
         case 10:
             if (scenes::Current().holding) break;

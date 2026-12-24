@@ -33,10 +33,11 @@ struct NpcEntry {
     float position[3];
     float yaw;
     int32_t hp;
-    uint32_t flags;       // instance flags, diagnostics only
+    uint32_t flags;       // instance flags
     uint32_t originId;    // set on a copy made for another machine's offer: that machine's id
     uint32_t originPeer;  // and its account
 };
+constexpr uint32_t kNpcSceneActor = 0x10;  // of the flags: a running scene moves it, and may take it away at its end
 // Every game numbers its hits. The health in a list contains those of this account up to this number; account 0: unused.
 struct HitMark { uint32_t account, number; };
 enum class NpcKind : uint8_t { list = 1, offer = 2 };
@@ -80,7 +81,8 @@ struct LayerSet {
 };
 constexpr int kLayerMax = 127;
 // layers: with phase playing, the sender's for `unit`; all zero when the unit is not loaded there.
-struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; LayerSet layers; };
+// locked: the level's script keeps the sender from walking.
+struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; LayerSet layers; uint32_t locked; };
 // down: bit 0 held in the game controller, bit 1 requested on the device
 struct InputEntry { uint16_t action; uint16_t down; float analog; float direction[3]; };
 struct InputEvent { uint32_t count; InputEntry entries[kInputMax]; };

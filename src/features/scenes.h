@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "core/peers.h"
+#include "core/scene.h"
 #include "core/world.h"
 
 // Engine side of the shared scenes: holds the script call that starts a scene, keeps the player off the spot meanwhile,
@@ -17,10 +18,13 @@ void Publish(coop::World& world, const coop::Peers& peers, uint64_t self, const 
 void Receive(uint64_t from, const coop::EventMessage& event, uint32_t now);
 
 bool Playing();  // a scene is on screen
+bool TakesPlayer();  // and it directs Lara or the camera
 bool Busy();     // the living local player is in a struggle or a scripted move
 struct Status {
     bool holding;         // a scene waits here for friends
     uint64_t watching;    // the acting friend, 0 when not watching
+    bool follows;         // a friend's scene plays here or is about to, watched or not
+    bool loose;           // a scene plays, or a friend's one is about to, and the player walks freely
     uint64_t invitedBy;   // a friend's scene waits for the local player, 0 for none
     float spot[3];        // where it waits, for holding
 };
@@ -28,6 +32,7 @@ Status Current();
 
 #ifdef TRCOOP_AUTOTEST
 void Ask(uint32_t unit, uint32_t cine);  // as a level script would
+coop::Cast Cast(coop::SceneKey key);     // unread as well while it is not the game's current scene
 void Drop();                             // the held calls, as after a reload
 #endif
 

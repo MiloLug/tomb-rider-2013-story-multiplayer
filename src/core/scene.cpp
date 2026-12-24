@@ -38,6 +38,17 @@ bool SceneGate::CanCome(const SceneFriend& who, SceneKey key) const {
     return who.id && who.present && !HasPlayed(who.id, key);
 }
 
+bool SceneGate::InScene(uint64_t peer, uint32_t now) const {
+    for (const auto& h : heard_) if (h.peer && h.peer == peer) return now - h.at <= kSceneSilentMs;
+    return false;
+}
+void SceneGate::HearScene(uint64_t peer, bool plays, uint32_t now) {
+    Heard* use = nullptr;
+    for (auto& h : heard_) if (h.peer == peer) { if (!plays) h = {}; use = &h; }
+    for (auto& h : heard_) if (!use && (!h.peer || now - h.at > kSceneSilentMs)) use = &h;
+    if (use && plays) *use = {peer, now};
+}
+
 bool SceneWall::Step(SceneKey key, const float spot[3], const float heading[2], const float position[3], float to[2]) {
     const float dx = position[0] - spot[0], dy = position[1] - spot[1];
     const float past = dx * heading[0] + dy * heading[1], aside = dy * heading[0] - dx * heading[1];
@@ -75,6 +86,7 @@ ForcedStart::Do ForcedStart::Update(const ForcedInput& in) {
         return owned_ ? Do::finish : Do::stop;
     }
     if (in.listed && !loaded_) { loaded_ = true; return Do::load; }
+    if (in.ready && !played_ && !owned_) { played_ = true; return Do::play; }
     return Do::nothing;
 }
 
@@ -157,7 +169,7 @@ SceneGate::Request* SceneGate::RequestOf(uint64_t peer, bool create) {
         if (!r.active) free = &r;
     }
     if (!create || !free) return nullptr;
-    *free = {peer, {}, false};
+    *free = {peer, {}, false, 0};
     return free;
 }
 
@@ -166,13 +178,19 @@ void SceneGate::Queue(SceneOrders& out, ScenePhase phase, SceneKey key, const fl
     EventMessage& m = out.send[out.sendCount++];
     m = {};
     m.type = EventType::scene;
-    m.scene = {key.unit, key.cine, phase, {position[0], position[1], position[2]}, {}};
+    m.scene = {key.unit, key.cine, phase, {position[0], position[1], position[2]}, {}, last_.locked};
+}
+
+// The game forgets a scene's actors at its end, before this gate is done with it: the answer is kept.
+bool SceneGate::Loose(const SceneInput& in) {
+    if (in.cast != Cast::unread || !engaged()) cast_ = in.cast;
+    return Open() && !(actor_ ? theirsLocked_ : in.locked);
 }
 
 void SceneGate::Began(SceneKey key, uint32_t now) {
     acting_ = true;
     ran_ = false;
-    scene_ = key;
+    Turn(key);
     beganAt_ = activeAt_ = now;
     sentAt_ = now - kSceneRepeatMs;  // announce with the next update
 }
@@ -187,17 +205,32 @@ bool SceneGate::Ask(SceneKey key, bool loading, const SceneInput& in) {
     }
     bool someone = false;
     for (const auto& f : in.friends) someone |= CanCome(f, key);
-    const bool chained = in.running || (everRan_ && in.now - runningAt_ <= kSceneChainMs);
-    if (actor_ || acting_ || loading || in.busy || chained || !someone || heldCount_ == kHeldMax) {
+    // From a scene that leaves the players free they may be far apart, so the next one gathers them again.
+    Loose(in);
+    const bool open = Open(), again = engaged() && key == scene_;
+    const bool chained = (in.running && !open) || (everTaken_ && in.now - takenAt_ <= kSceneChainMs);
+    if ((engaged() && (!open || again)) || loading || in.busy || chained || !someone || heldCount_ == kHeldMax) {
         if (!actor_ && !acting_) Began(key, in.now);
-        else if (acting_) { scene_ = key; sentAt_ = in.now - kSceneRepeatMs; }
-        else { announce_ = true; announceKey_ = key; }
+        else if (acting_) { Turn(key); sentAt_ = in.now - kSceneRepeatMs; }
+        else { GoOn(key, in.now); announce_ = true; announceKey_ = key; }
         return false;
     }
     uint64_t actor = self_;
     for (const auto& r : requests_) if (r.active && r.key == key) actor = r.peer;
     held_[heldCount_++] = {key, {in.position[0], in.position[1], in.position[2]}, actor, 0, false};
     return true;
+}
+
+void SceneGate::Follow(uint64_t from, const SceneEvent& e, uint32_t now) {
+    const SceneKey key{e.unit, e.cine};
+    actor_ = from;
+    Turn(key);
+    theirsLocked_ = e.locked != 0;
+    heardAt_ = followedAt_ = now;
+    memcpy(to_, e.position, sizeof to_);
+    moveDue_ = true;
+    missedFrom_ = 0;
+    playDue_ = overDue_ = dieDue_ = started_ = loose_ = shown_ = turned_ = false;
 }
 
 void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
@@ -210,6 +243,7 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
         if (HasPlayed(self_, key)) { announce_ = true; announceKey_ = key; }
         r->key = key;
         r->active = true;
+        r->at = now;
         // Both asked before hearing of each other: without this both would act.
         for (size_t i = 0; i < heldCount_; ++i)
             if (held_[i].key == key && held_[i].actor == self_ && from < self_) held_[i].actor = from;
@@ -219,12 +253,16 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
         if (Request* r = RequestOf(from, false)) r->active = false;
         TakeOver(from);
         if (from == actor_ && key == scene_ && !started_) StopWatching();
+        if (from == missedFrom_) missedFrom_ = 0;
         return;
     case ScenePhase::start:
         // Two scenes, or one asked for on both machines at once, can gather together: the lower id acts.
         if (acting_ || (gathering_ && self_ < from) || !CanJoin(from, key)) return;
         // Of three games two may ask at once, too: everyone follows the same one, and nobody changes over in a running scene.
-        if (actor_ && actor_ != from && (started_ || actor_ < from)) return;
+        if (actor_ && actor_ != from && (started_ || actor_ < from)) {
+            if (started_) { missedFrom_ = from; missedKey_ = key; }
+            return;
+        }
         if (gathering_) {
             // Whoever follows this game may not know the other one.
             gathering_ = false;
@@ -232,26 +270,30 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
             cancelKey_ = scene_;
             for (size_t i = 0; i < heldCount_; ++i) held_[i].sent = false;  // the cancel withdraws what was asked for
         }
-        actor_ = from;
-        scene_ = key;
-        heardAt_ = now;
-        memcpy(to_, e.position, sizeof to_);
-        moveDue_ = true;
-        playDue_ = overDue_ = dieDue_ = started_ = false;
+        Follow(from, e, now);
         return;
     case ScenePhase::playing:
         MarkPlayed(from, key);
+        HearScene(from, true, now);
         if (Request* r = RequestOf(from, false)) if (r->key == key) r->active = false;
+        if (from == missedFrom_ && key == missedKey_ && !engaged() && !gathering_ && CanJoin(from, key)) Follow(from, e, now);
         if (from != actor_) return;
         heardAt_ = now;
         if (key == scene_ && !started_) playDue_ = true;
+        // Who walks freely goes on doing so, whatever the friend gets into.
+        if (!(key == scene_) && started_ && !Open()) { GoOn(key, now); turned_ = true; }
+        theirsLocked_ = key == scene_ && e.locked;
         return;
     case ScenePhase::ended:  // also the answer to a request for a scene seen before
         MarkPlayed(from, key);
+        HearScene(from, false, now);
+        if (from == missedFrom_) missedFrom_ = 0;
         if (Request* r = RequestOf(from, false)) if (r->key == key) r->active = false;
         if (from == actor_ && (started_ || key == scene_)) overDue_ = true;
         return;
     case ScenePhase::actorDied:
+        HearScene(from, false, now);
+        if (from == missedFrom_) missedFrom_ = 0;
         if (from == actor_) dieDue_ = true;
         return;
     }
@@ -260,6 +302,7 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
 void SceneGate::PeerReloaded(uint64_t peer) {
     for (auto& p : played_) if (p.peer == peer) p = {};
     if (Request* r = RequestOf(peer, false)) r->active = false;
+    if (missedFrom_ == peer) missedFrom_ = 0;
     if (actor_ == peer) overDue_ = true;
 }
 
@@ -271,14 +314,15 @@ void SceneGate::TakeOver(uint64_t actor) {
 void SceneGate::StopWatching() {
     TakeOver(actor_);
     actor_ = 0;
-    moveDue_ = playDue_ = dieDue_ = overDue_ = started_ = false;
+    moveDue_ = playDue_ = dieDue_ = overDue_ = started_ = loose_ = turned_ = false;
 }
 
 void SceneGate::Reset() {
     if (heldCount_) { cancelled_ = true; cancelKey_ = gathering_ ? scene_ : held_[0].key; }
     heldCount_ = 0;
-    gathering_ = acting_ = ran_ = everRan_ = announce_ = false;
+    gathering_ = acting_ = ran_ = everRan_ = everTaken_ = announce_ = false;
     for (auto& p : played_) if (p.peer == self_) p = {};
+    missedFrom_ = 0;
     StopWatching();
 }
 
@@ -289,7 +333,7 @@ void SceneGate::Release(size_t i, SceneOrders& out) {
 }
 
 bool SceneGate::Invited(uint64_t* from) const {
-    if (actor_ || acting_) return false;
+    if (engaged() && !loose_) return false;
     for (const auto& r : requests_) {
         if (!r.active || HasPlayed(self_, r.key)) continue;
         *from = r.peer;
@@ -303,7 +347,9 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
     last_ = in;
     out.releaseCount = out.sendCount = 0;
     out.direct = out.move = out.die = false;
+    loose_ = Loose(in);
     if (in.running) { everRan_ = true; runningAt_ = now; }
+    if (in.running && !Open()) { everTaken_ = true; takenAt_ = now; }
     for (auto& r : requests_) {
         bool present = false;
         for (const auto& f : in.friends) present |= f.id == r.peer && f.present;
@@ -313,6 +359,7 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
     if (announce_) {
         announce_ = false;
         MarkPlayed(self_, announceKey_);
+        sentAt_ = now - kSceneRepeatMs;  // the friends take the latest word for what plays here
         Queue(out, acting_ ? ScenePhase::playing : ScenePhase::ended, announceKey_, in.position);
     }
 
@@ -321,8 +368,9 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
         for (const auto& f : in.friends) linked |= f.id == actor_;
         if (dieDue_) { out.die = !in.dead; StopWatching(); }
         else if (!linked || in.dead || !in.playing || now - heardAt_ > kSceneSilentMs) StopWatching();
+        else if (!(shown_ |= started_ && in.running && in.cast != Cast::unread) && now - followedAt_ > kSceneNoShowMs) StopWatching();
         else {
-            if (moveDue_) { moveDue_ = false; out.move = true; memcpy(out.to, to_, sizeof to_); }
+            if (moveDue_ && cast_ != Cast::unread) { moveDue_ = false; out.move = !loose_; memcpy(out.to, to_, sizeof to_); }
             if (playDue_) {
                 playDue_ = false;
                 started_ = true;
@@ -346,8 +394,9 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
             if (in.running || in.busy) activeAt_ = now;
             const bool over = ran_ ? now - activeAt_ > kSceneSettleMs : now - beganAt_ > kSceneBeginMs;
             if (over) { Queue(out, ScenePhase::ended, scene_, in.position); acting_ = false; }
-            else if (now - sentAt_ >= kSceneRepeatMs) {
+            else if (now - sentAt_ >= kSceneRepeatMs || sentLocked_ != in.locked) {
                 sentAt_ = now;
+                sentLocked_ = in.locked;
                 MarkPlayed(self_, scene_);
                 Queue(out, ScenePhase::playing, scene_, in.position);
             }
@@ -373,35 +422,41 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
         }
         return;
     }
-    if (acting_) return;
+    if (acting_ && !Open()) return;
 
+    const bool waits = Open() && (engaged() || in.running);
     for (size_t i = 0; i < heldCount_;) {
         Held& h = held_[i];
-        if (actor_) {
+        if (actor_ && (!Open() || h.key == scene_)) {
             // Tells the acting player that this machine's script is there.
             if (h.key == scene_ && !h.sent) { h.sent = true; Queue(out, ScenePhase::request, h.key, in.position); }
             ++i;
             continue;
         }
         const SceneFriend* actor = nullptr;
-        bool someone = false, together = true;
+        const bool missed = missedFrom_ && InScene(missedFrom_, now);  // joined with its next word
+        bool someone = missed && h.key == missedKey_, together = true, busy = missed, asks = false;
         for (const auto& f : in.friends) {
             if (!CanCome(f, h.key)) continue;
             someone = true;
+            busy |= InScene(f.id, now);  // it would not hear the start
             if (f.id == h.actor) actor = &f;
             together &= Close(f.position, in.position, kSceneRadius);
             for (const auto& g : in.friends) if (CanCome(g, h.key)) together &= Close(f.position, g.position, kSceneRadius);
         }
-        if (h.actor != self_ && !actor) { h.actor = self_; h.sent = false; }
+        // Who waits to act says so every second. Two can name each other, or one who has given up unheard.
+        for (const auto& r : requests_) asks |= r.active && r.peer == h.actor && r.key == h.key && now - r.at <= kSceneSilentMs;
+        if (h.actor != self_ && !(actor && asks)) { h.actor = self_; h.sent = false; }
         if (!someone) {
             const SceneKey key = h.key;
             Queue(out, ScenePhase::cancel, key, in.position);
             Release(i, out);
+            if (actor_) StopWatching();
             Began(key, now);
             return;
         }
         if (h.actor == self_) {
-            if (together && Close(h.spot, in.position, kSceneSpotRange)) {
+            if (!waits && !busy && together && Close(h.spot, in.position, kSceneSpotRange)) {
                 gathering_ = true;
                 gatheredAt_ = now;
                 scene_ = h.key;

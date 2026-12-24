@@ -1,4 +1,4 @@
-# trcoop story co-op prototype (protocol v9)
+# trcoop story co-op prototype (protocol v10)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
@@ -27,6 +27,8 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 
 - A cutscene starts when all connected, living players of the area are close together (about 1.7 m from each other). Until then the panel shows `<name> is too far: N m`, the distance between you and that friend, you keep full control, and Lara cannot walk past the spot where the scene waits. There is no key and no time limit. Hanging up (`F8`) ends the wait.
 - The first player who reached the scene plays it. The others see the same scene with their own Lara in the role, and their buttons do nothing until it ends (`Watching <name>`).
+- Some events play around you while you can walk as usual. A friend's event of this kind leaves you where you are, with full control, unless the game keeps the acting player from walking; then you watch. A cutscene someone reaches meanwhile waits for the end of the event.
+- When a friend's scene cannot be shown in your game, your controls come back after at most 15 seconds.
 - If the acting player dies in the scene, the watching players die too, and everyone restarts from their checkpoint.
 - A scene starts at once when no friend can come, while a level loads, right after another scene, and when a friend has already played it.
 - Struggles with animals in open space stay with the attacked player.
