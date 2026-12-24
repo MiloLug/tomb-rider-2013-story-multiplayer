@@ -14,20 +14,25 @@ namespace {
 using namespace engine;
 
 constexpr uint32_t kWindow = 0x107cd58;
+constexpr int kWidth = 1280, kHeight = 720;  // the game draws in the window's size, whatever its settings say
 bool g_on;
 
 HWND Window() { return reinterpret_cast<HWND>(uintptr_t(Get<uint32_t>(Base() + kWindow))); }
+
+void Fit(int& w, int& h) { if (w > kWidth || h > kHeight) { w = kWidth; h = kHeight; } }
 
 // The game suspends itself while this is not its own window.
 HWND WINAPI Foreground() { return Window() ? Window() : GetForegroundWindow(); }
 BOOL WINAPI ToForeground(HWND) { return TRUE; }
 HWND WINAPI Activate(HWND) { return nullptr; }
 HWND WINAPI Create(DWORD extended, LPCWSTR type, LPCWSTR title, DWORD style, int x, int y, int w, int h, HWND parent, HMENU menu, HINSTANCE instance, LPVOID data) {
+    Fit(w, h);
     HWND window = CreateWindowExW(extended | WS_EX_NOACTIVATE, type, title, style & ~WS_VISIBLE, x, y, w, h, parent, menu, instance, data);
     if (window && (style & WS_VISIBLE)) SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     return window;
 }
 BOOL WINAPI Place(HWND window, HWND, int x, int y, int w, int h, UINT flags) {
+    Fit(w, h);
     return SetWindowPos(window, HWND_BOTTOM, x, y, w, h, (flags & ~SWP_NOZORDER) | SWP_NOACTIVATE);
 }
 BOOL WINAPI Show(HWND window, int how) {
@@ -35,13 +40,13 @@ BOOL WINAPI Show(HWND window, int how) {
     MONITORINFO monitor{sizeof(MONITORINFO), {}, {}, 0};
     if (how == SW_MAXIMIZE && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
         const RECT& r = monitor.rcMonitor;
-        return SetWindowPos(window, HWND_BOTTOM, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        return Place(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_SHOWWINDOW);
     }
     return SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 BOOL WINAPI Restore(HWND window, const WINDOWPLACEMENT* at) {
     const RECT& r = at->rcNormalPosition;
-    return SetWindowPos(window, HWND_BOTTOM, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    return Place(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_SHOWWINDOW);
 }
 BOOL WINAPI MoveCursor(int, int) { return TRUE; }
 BOOL WINAPI Clip(const RECT*) { return TRUE; }

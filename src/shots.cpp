@@ -10,7 +10,7 @@
 namespace shots {
 namespace {
 
-constexpr uint32_t kEveryMs = 2000, kWidth = 960;
+constexpr uint32_t kEveryMs = 2000, kWidth = 1280;
 
 uint32_t Pixel(uint32_t v, DXGI_FORMAT format) {
     switch (format) {
