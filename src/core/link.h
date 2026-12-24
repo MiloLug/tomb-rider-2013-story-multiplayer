@@ -49,7 +49,6 @@ public:
 
     State state() const { return state_; }
     uint64_t peer() const { return peer_; }
-    bool isCaller() const { return caller_; }
     bool peerFiring() const { return state_ == State::connected && peerFiring_; }
     int pingMs() const { return ping_; }                       // -1 until measured
     uint8_t peerProtocol() const { return peerProtocol_; }     // 0 unless it differs

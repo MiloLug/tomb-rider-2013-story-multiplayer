@@ -19,6 +19,32 @@ $flags = '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-s', '-Wall', '-Wex
 if ($Mode -ne 'Release') { $flags += '-DTRCOOP_DEV' }
 if ($Mode -eq 'Autotest') { $flags += '-DTRCOOP_AUTOTEST' }
 
+# Who may include what in src/; see CLAUDE.md.
+$allowed = @{
+    core = 'core'; platform = 'core', 'platform'; engine = 'core', 'engine', 'platform/log.h'
+    features = 'core', 'engine', 'features', 'platform/log.h'; app = 'core', 'engine', 'features', 'platform', 'app'
+    selftest = 'core', 'engine', 'features', 'platform', 'app', 'selftest'
+}
+$wrong = foreach ($file in Get-ChildItem "$root\src" -Recurse -Include *.cpp, *.h) {
+    $folder = $file.Directory.Name
+    $open = [System.Collections.Generic.Stack[string]]::new()
+    $number = 0
+    foreach ($line in Get-Content $file) {
+        ++$number
+        $at = "$folder/$($file.Name) line ${number}: $line"
+        if ($line -match '^\s*#\s*if') { $open.Push($line.Trim()) }
+        elseif ($line -match '^\s*#\s*(else|elif)') { $null = $open.Pop(); $open.Push('else') }
+        elseif ($line -match '^\s*#\s*endif') { $null = $open.Pop() }
+        elseif ($line -match '^\s*#\s*include\s*<windows\.h>' -and $folder -eq 'core') { $at }
+        elseif ($line -match '^\s*#\s*include\s*"([^"]+)"') {
+            $path = $Matches[1]
+            $fits = $path -in $allowed[$folder] -or ($path.Contains('/') -and $path.Split('/')[0] -in $allowed[$folder])
+            if (-not $fits -and -not ($path -like 'selftest/*' -and $open.Contains('#ifdef TRCOOP_AUTOTEST'))) { $at }
+        }
+    }
+}
+if ($wrong) { throw "not allowed by the folder rules:`n$($wrong -join "`n")" }
+
 $targets = [System.Collections.Generic.List[object]]::new()
 function Add-Target($name, $arguments) { $targets.Add(@{ name = $name; arguments = @($arguments) }) }
 
@@ -48,6 +74,15 @@ $failed = $targets | ForEach-Object -ThrottleLimit 5 -Parallel {
 if ($failed) { throw "build failed: $($failed -join ', ')" }
 & $zig c++ @flags "$root\tests\load_test.cpp" '-lfaultrep' -o "$modeOut\load_test.exe"
 if ($LASTEXITCODE) { throw 'build failed: load_test.exe' }
+
+# Test code must not reach players.
+if ($Mode -ne 'Autotest') {
+    $bytes = [IO.File]::ReadAllBytes("$modeOut\faultrep.dll")
+    $text = [Text.Encoding]::Latin1.GetString($bytes).Replace("`0", '')
+    $words = @('selftest', 'sharedtest', 'simpeer', 'sceneprobe', 'simulated', 'background:') + $(if ($Mode -eq 'Release') { 'preview' })
+    $found = $words | Where-Object { $text.Contains($_, 'OrdinalIgnoreCase') }
+    if ($found) { throw "test code in the $Mode DLL: $($found -join ', ')" }
+}
 
 if ($Test) {
     & "$out\link_test.exe"

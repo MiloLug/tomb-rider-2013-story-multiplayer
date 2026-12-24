@@ -362,7 +362,7 @@ struct Chaos {
     float walk[2], camera;
     bool friendActs, copyWanted;
 } g_chaos;
-void Did(const char* what) { Log("sharedtest: random: %s", what); }
+void Did(const char* what) { Log("sharedtest: random: %s; enemy health %d", what, Hp(g_target)); }
 
 void PutMirror() {
     PickTarget();
@@ -388,7 +388,10 @@ void ChaosRules() {
         if (copy && !c.copyWanted && g_now - c.dropAt > 5000) Broken("a copy stayed after the friend's enemy was gone");
         const auto* mirror = simpeer::Npc(kMirror);
         const bool paired = g_target && Find(g_target) && mod::World().book().SharedOf(g_target) == kMirror;
-        if (mirror && paired && g_now - c.hitAt > 3000 && Hp(g_target) > 0 && Hp(g_target) != mirror->hp) Broken("the two sides disagree on an enemy's health");
+        if (mirror && paired && g_now - c.hitAt > 3000 && Hp(g_target) > 0 && Hp(g_target) != mirror->hp) {
+            Log("sharedtest: enemy %u has %d health here, %d with the friend", g_target, Hp(g_target), mirror->hp);
+            Broken("the two sides disagree on an enemy's health");
+        }
     }
 }
 void ChaosStep(uint32_t t, float& x, float& y) {

@@ -19,13 +19,19 @@ struct Mailbox {
     animation::Frame poses[coop::kMaxPeers];
     uint64_t peers[coop::kMaxPeers]{};
     uint32_t at = 0;
-    bool enabled = true, preview = false;
+    bool enabled = true, preview = false;  // preview: Dev and Autotest builds only
 } g_mail;
 volatile LONG g_visible;
 volatile LONG g_animated;
-volatile LONG g_drawn, g_spawned, g_removed;
+enum Counter { kDrawn, kSpawned, kRemoved };
 #ifdef TRCOOP_AUTOTEST
-volatile LONG g_boneFaults;
+volatile LONG g_boneFaults, g_counts[3];
+void Count(Counter what) { InterlockedIncrement(&g_counts[what]); }
+#else
+void Count(Counter) {}
+#endif
+#ifdef TRCOOP_DEV
+std::atomic<bool> g_preview{false};
 #endif
 std::atomic<const char*> g_status{"waiting"};
 std::atomic<bool> g_faulted{false};
@@ -276,7 +282,7 @@ bool ApplyBones(void* drawable) {
 #endif
         pose.initialized = true; pose.appliedAt = now;
         applied = true;
-        InterlockedIncrement(&g_drawn);
+        Count(kDrawn);
         break;
     }
     ReleaseSRWLockExclusive(&g_renderLock);
@@ -316,14 +322,14 @@ bool Owns(void* instance) {
 }
 void Remove(Slot& slot) {
     if (void* instance = Resolve(slot.handle)) {
-        if (!Owns(instance)) { InterlockedIncrement(&g_removed); slot = {}; return; }
+        if (!Owns(instance)) { Count(kRemoved); slot = {}; return; }
         if (!slot.removing) {
             Function<ThisVoid>(0x2f10d0)(instance); // normal deferred engine cleanup; never free a raw instance
             slot.removing = true;
             Log("models: remove peer %llu", static_cast<unsigned long long>(slot.peer));
         }
     } else {
-        if (slot.handle) InterlockedIncrement(&g_removed);
+        if (slot.handle) Count(kRemoved);
         slot = {};
     }
 }
@@ -393,7 +399,7 @@ void __thiscall Update(Callback*) {
             LocalPose(now, frame);
         }
         void* actor = Resolve(slot.handle);
-        if (slot.handle && !actor) { InterlockedIncrement(&g_removed); slot = {}; }
+        if (slot.handle && !actor) { Count(kRemoved); slot = {}; }
         if (actor && (Get<uint16_t>(reinterpret_cast<uintptr_t>(actor) + 0x5e) & 1)) slot.removing = true;
         const bool wanted = visualReady && object && streamId > 0 && peer &&
                             slot.pose.Update(local, &remote, dt);
@@ -439,7 +445,7 @@ void __thiscall Update(Callback*) {
                 InterlockedExchange(&g_visible, 0);
                 return;
             }
-            InterlockedIncrement(&g_spawned);
+            Count(kSpawned);
             Log("models: created slot %d handle %llu", i, static_cast<unsigned long long>(slot.handle));
         }
         if (!actor || !Owns(actor)) continue;
@@ -522,7 +528,7 @@ bool Matches(const uint8_t* base) {
     return true;
 }
 
-void Publish(const coop::Peers& peers, uint32_t now, bool enabled, bool preview) {
+void Publish(const coop::Peers& peers, uint32_t now, bool enabled) {
     if (!g_base) {
         g_base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
         if (!Matches(g_base)) { g_status = "unsupported build"; return; }
@@ -542,7 +548,10 @@ void Publish(const coop::Peers& peers, uint32_t now, bool enabled, bool preview)
         Log("models: registered visual family and game update callback");
     }
     Mailbox next;
-    next.at = now; next.enabled = enabled; next.preview = preview;
+    next.at = now; next.enabled = enabled;
+#ifdef TRCOOP_DEV
+    next.preview = g_preview;
+#endif
     for (int i = 0; i < coop::kMaxPeers; ++i) {
         const auto* snapshot = peers.at(i).peerSnapshot(now);
         if (!snapshot || g_incomingPeers[i] != peers.at(i).peer()) {
@@ -557,9 +566,9 @@ void Publish(const coop::Peers& peers, uint32_t now, bool enabled, bool preview)
 }
 int Visible() { return int(InterlockedCompareExchange(&g_visible, 0, 0)); }
 int Animated() { return int(InterlockedCompareExchange(&g_animated, 0, 0)); }
-uint32_t Drawn() { return uint32_t(InterlockedCompareExchange(&g_drawn, 0, 0)); }
-uint32_t Spawned() { return uint32_t(InterlockedCompareExchange(&g_spawned, 0, 0)); }
-uint32_t Removed() { return uint32_t(InterlockedCompareExchange(&g_removed, 0, 0)); }
+#ifdef TRCOOP_DEV
+void SetPreview(bool on) { g_preview = on; }
+#endif
 void ReceivePose(const coop::Peers& peers, uint64_t from, const void* data, size_t size, uint32_t now) {
     for (int i = 0; i < coop::kMaxPeers; ++i) if (peers.at(i).peer() == from) {
         const auto* expected = peers.at(i).peerSnapshot(now);
@@ -577,6 +586,9 @@ bool LocalPose(uint32_t now, animation::Frame& out) {
     return ok;
 }
 #ifdef TRCOOP_AUTOTEST
+uint32_t Drawn() { return uint32_t(g_counts[kDrawn]); }
+uint32_t Spawned() { return uint32_t(g_counts[kSpawned]); }
+uint32_t Removed() { return uint32_t(g_counts[kRemoved]); }
 uint32_t BoneFaults() { return uint32_t(g_boneFaults); }
 #endif
 const char* Status() { return g_status.load(); }

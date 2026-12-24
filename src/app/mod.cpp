@@ -54,7 +54,10 @@ coop::Peers g_peers(SendPacket, nullptr);
 coop::World g_world(SendWorld, nullptr);
 bool g_full;
 bool g_details = true;
-bool g_models = true, g_preview = false;
+bool g_models = true;
+#ifdef TRCOOP_DEV
+bool g_preview = false;
+#endif
 coop::Snapshot g_local;
 game::CaptureInfo g_capture;
 game::ShotDetector g_shots;
@@ -271,8 +274,11 @@ void Status(Text& text, bool ready, uint32_t now) {
         text.Add(L"offline (Steam not ready)");
         return;
     }
-    text.Add(L"%d/4 connected | Models %d, animated %d (%ls)", g_peers.connected() + 1, models::Visible(), models::Animated(),
-             g_models ? (g_preview ? L"preview" : L"on") : L"off");
+    const wchar_t* shown = g_models ? L"on" : L"off";
+#ifdef TRCOOP_DEV
+    if (g_models && g_preview) shown = L"preview";
+#endif
+    text.Add(L"%d/4 connected | Models %d, animated %d (%ls)", g_peers.connected() + 1, models::Visible(), models::Animated(), shown);
     SceneText(text, now);
     const bool details = g_details && g_selected < 0;
     if (details) {
@@ -411,6 +417,7 @@ void SetModels(bool on) {
 
 void SetPreview(bool on) {
     g_preview = on;
+    models::SetPreview(on);
     if (on) g_models = true;
     Log("keys: local model preview %s", on ? "on" : "off");
 }
@@ -457,7 +464,7 @@ void Tick() {
     npcs::Publish(g_world, g_peers, g_local);
     scenes::Publish(g_world, g_peers, steam::Self(), g_local);
     items::Tick(g_world, g_peers, g_local, now);
-    models::Publish(g_peers, now, g_models && !scenes::Playing(), g_preview);
+    models::Publish(g_peers, now, g_models && !scenes::Playing());
     if (ready) SendPose(now);
     LogChanges(ready);
 
