@@ -510,13 +510,9 @@ selftest::Seen Look() {
     s.sinceAct = stage::now - g_actAt;
     s.damages = simpeer::Damages();
     s.largeHits = simpeer::LargeHits();
-    static const bool scene = [] {
-        if (!stage::PickScene()) return false;
-        const int wanted = selftest::Option("scene", -1);
-        g_cine = wanted >= 0 && uint32_t(wanted) < stage::sceneCount ? uint32_t(wanted) : 0;
-        return true;
-    }();
-    s.sceneAvailable = scene;
+    s.sceneAvailable = stage::PickScene();
+    static const int wanted = selftest::Option("scene", -1);
+    g_cine = wanted > 0 ? uint32_t(wanted) : 0;
     const auto status = scenes::Current();
     s.holding = status.holding;
     s.watching = status.watching != 0;
@@ -541,6 +537,7 @@ selftest::Seen Look() {
     } else s.itemMissing = g_item.object && !items::Has(g_item.type);
     s.itemOwned = g_item.object && items::Has(g_item.type);
     LookAtMoves(s);
+    if (wanted >= 0 && (stage::unit != ~0u || s.connected) && g_cine >= stage::sceneCount) s.problem = "the level has no such scene";
     return s;
 }
 
@@ -566,6 +563,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     if (!(local.flags & coop::Playing) || (local.flags & coop::Dead)) {
         if (!g_moves.died) {
             g_moves.died = true;
+            if (!(local.flags & coop::Dead)) stage::ForgetLevel();
             Log("sharedtest: Lara is dead or the level is gone");
             EventMessage m{};
             m.type = EventType::reloaded;

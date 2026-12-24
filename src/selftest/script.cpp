@@ -19,6 +19,7 @@ constexpr Command kCommands[] = {
     {"friend-hurts", "n", Do::friendHurts}, {"friend-kills", "", Do::friendKills}, {"friend-scene", "n", Do::friendScene}, {"friend-scene-ends", "", Do::friendSceneEnds},
     {"enemy", "?n", Do::enemy}, {"enemy-at", "nn", Do::enemyAt}, {"same-enemy", "", Do::sameEnemy}, {"hurt", "n", Do::hurt},
     {"ask-scene", "n", Do::askScene}, {"drop-scene", "", Do::dropScene}, {"die", "", Do::die}, {"save", "", Do::save},
+    {"level", "l", Do::level}, {"may-leave", "", Do::mayLeave},
 };
 // Any other action goes by its number.
 constexpr ActionName kActions[] = {
@@ -68,6 +69,11 @@ bool Runner::Parse(char* text, Line& line, const Host& host) {
         if (*a == 'w') { rest += strspn(rest, " \t"); snprintf(line.text, sizeof line.text, "%s", rest); return true; }
         const char* word = Word(rest);
         if (!*word) return optional || Refuse(line.number, "something is missing after", name);
+        if (*a == 'l') {
+            if (strlen(word) >= sizeof line.text || strspn(word, "abcdefghijklmnopqrstuvwxyz0123456789_") != strlen(word)) return Refuse(line.number, "not a level name:", word);
+            snprintf(line.text, sizeof line.text, "%s", word);
+            continue;
+        }
         if (*a == 'v') line.against = NameIndex(host, word);
         if (*a == 'n' || *a == 'm' || *a == 'v') {
             if (!(*a == 'v' && line.against >= 0) && !Number(word, line.value[line.count])) return Refuse(line.number, "not a number:", word);

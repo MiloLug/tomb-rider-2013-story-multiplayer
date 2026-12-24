@@ -14,6 +14,8 @@
 - `-Set basic` (default) runs the steps above, `-Set moves` turning, walls from many sides and interruptions, `-Set scene` only the scene `-Scene N` of the level `-Level <name>` (about 90 s). `-Seed N` repeats the random choices. The random part stays within about 200 units of its start, because Lara once walked off a cliff there. Every fixed step starts by putting her back where the save left her when she is more than 100 units away; the log says so (`stage: put back`).
 - `-Script FILE` plays a script instead of a set: walking, jumping, aiming and shooting, up to three simulated friends, scenes, saving and dying, with checks. Commands and examples: [tests/ingame/scripts](../../tests/ingame/scripts/README.md). The language is pure (`src/selftest/script.cpp`, tested by `tests/script_test.cpp`); `scripted.cpp` carries the commands out, `hands.cpp` is Lara's controls and the camera, `stage.cpp` what scripts and sets share.
 - `run.ps1 -Slot N` continues from save slot N instead of the least complete one.
+- Saves. Slot 1 is the player's own: `run.ps1` compares it with the copy in `local-tmp/backups/slot1-keep/` after every run, and before the next one when a run was killed, and puts it back when it differs. When it was written outside the time of a run, the player has played: the next run stops until the copy is renewed by hand. `lastcamp.dat` and `profile.dat` are only backed up. Slot 2 is the test slot: before every run it is set to the copy in `local-tmp/backups/slot2-start/`, because levels save on their own when they begin. Without a copy nothing is compared. `remotecache.vdf` is not put back: Steam found the restored `save2.dat` different from its list, uploaded it and kept it (`cloud_log.txt`, change numbers 14 and 15).
+- Scenes of other levels: a script goes there with `level NAME`. `-Level NAME` alone only picks the level pieces. A scene number the level does not have fails the run.
 - A pass shows the lifecycle runs without a crash, the puppet is drawn and every created actor is removed. It does not show the model looks right.
 
 ## Findings (spike, this machine)
@@ -32,7 +34,21 @@
 | `kExpectedAnimated` mutated to 2, build 20261215-1236 | exit 1, `FAIL preview-on` after the 20 s limit |
 | game gone before the test started (earlier build, 12:33) | exit 2, result stayed `RUNNING` |
 
+Level changes, 2026-12-24, build 20261224-1347, slot 2 (`mountain_climb`):
+
+| Run | Result |
+|---|---|
+| `20261224-134858`, `other-level.txt` | pass: `ac_forest`, 10 s, scene 2:1 to its end, then `ww2sos_04`, 10 s; about 5 s per level change |
+| `20261224-135112`, `ww2sos_04` and its scene 57:2 | pass: 47 s to the end, 0 bones off, own pieces back |
+| `20261224-135326`, `scene-leaves.txt` | pass: scene 49:5 ends in the main menu |
+| `20261224-135522`, the same without `may-leave` | fails as it must: `the level was left` |
+| `20261224-135718`, `-Set scene -Scene 7` in a level with 6 | fails as it must: `the level has no such scene` |
+
+The first two runs each saved slot 2; slot 1 had the same hash after each, also after Steam had synced. The first call tried, `0x33FA70` with `levelDone` 4, worked, so the other two were not tried.
+
 ## Failures that chance can cause
+
+`-Set moves -Scene 4` always fails at `cut-hold` (run `20261224-140338`): that step asks for scene 4, and a scene the friend has already played is not held. Leave `-Scene` out there.
 
 The test's enemy is real and fights. Its fire can burn itself: in run `20261224-031724` it took two more hits during `npc-damage-out`, both games agreed on its health, and the step failed because it counted exactly one. The steps now allow more hits; what must not come back is a hit as large as the friend's own (100). In run `20261224-033029` it knocked Lara back three times into its own path, and `npc-drive` ended 1 unit over the limit; the step now has 25 s instead of 12. Look at `damage events` in the result and at the pictures before searching for a fault in the mod.
 
@@ -41,5 +57,5 @@ The test's enemy is real and fights. Its fire can burn itself: in run `20261224-
 - Exit 1 when the game vanishes after a step was logged (the code path exists, not run).
 - A stale result from another build id (the pre-run delete and the `RUNNING` marker were not tested against a planted file).
 - Foreground abort inside `run.ps1` (the guard fired in manual probes).
-- Steam Cloud behaviour: saves are backed up, not swapped or restored, so the question did not arise. Loading a save sets the profile's current slot, which can change what Continue loads afterwards.
+- Putting back slot 1 itself: tried on made-up folders only, and with slot 2 in the game. Loading a save sets the profile's current slot, which can change what Continue loads afterwards.
 - Checkpoint reload while connected is out of scope (see [README](README.md)).

@@ -1,0 +1,23 @@
+# From the save's level to another one and on to a third: Lara stands there, and a scene of the level plays.
+# Run with -Level ac_forest -Scene 1: the friend has the pieces of that scene.
+wait 1000
+show scenes
+level ac_forest
+wait 10000
+expect alive = 1
+expect own-input = 1
+expect scenes = 6
+friend-joins
+friend-at 0 0
+friend-scene 1
+until scene = 1 20000
+until scene-frame > 60 15000
+until scene = 0 60000
+friend-scene-ends
+until own-input = 1 10000
+friend-leaves
+level ww2sos_04
+wait 10000
+expect alive = 1
+show own-input
+show scenes

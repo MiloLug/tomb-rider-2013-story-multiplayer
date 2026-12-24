@@ -12,13 +12,14 @@ constexpr uint32_t kHuman = 300;
 extern uint32_t now;     // the test's clock: it stands still while the game is not drawn
 extern float lara[3];
 extern uint32_t target;  // id of the test's enemy, 0 for none
-extern uint32_t unit;    // the level with scenes; ~0 before PickScene
+extern uint32_t unit;    // the level she plays in; ~0 before PickScene finds it
 
 bool Clock(uint32_t ticks, uint32_t* waited);  // false: skip this tick. waited: ms the game was away until now, else 0
 bool FindLara();                               // reads where she is; false outside play
 void KeepAlive();
 void GoHome();       // back to where the save put her, unless a scene runs or waits
-void ForgetHome();   // after a reload
+void ForgetHome();   // after a death
+void ForgetLevel();  // after a level change: home and the scenes
 void FromHome(float x, float y, float out[3]);
 
 int Hp(uint32_t id);
@@ -27,7 +28,7 @@ bool PlaceOf(uint32_t id, float at[3]);
 void PickTarget();   // the nearest enemy
 bool PutMirror();    // gives the friend the test's enemy, picked or made; false until it is there
 
-bool PickScene();    // finds the level's scenes
+bool PickScene();    // finds the level and its scenes; false while it has none
 extern uint32_t sceneCount;
 void AskFor(uint32_t cine);                            // as the level's script would
 void Tell(coop::ScenePhase phase, uint32_t cine);      // the friend about a scene this level does not have

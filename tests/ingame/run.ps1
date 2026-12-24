@@ -17,6 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
 . "$PSScriptRoot\input.ps1"
+. "$PSScriptRoot\saves.ps1"
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $runDir = Join-Path $root "local-tmp\runs\$stamp"
@@ -25,11 +26,17 @@ $dllOut = Join-Path $root 'local-tmp\out\Autotest\faultrep.dll'
 $logFile = Join-Path $GameDir 'trcoop.log'
 $resultFile = Join-Path $GameDir 'trcoop-selftest.txt'
 $bonesFile = Join-Path $GameDir 'trcoop-selftest-bones.csv'
+# The player's own save, and the one tests start from. Both are copied there by hand, once.
+$playersSave = Join-Path $root 'local-tmp\backups\slot1-keep'
+$testSave = Join-Path $root 'local-tmp\backups\slot2-start'
+# There while a run may have changed the saves, with the latest time it could; it stays when run.ps1 is killed.
+$unfinished = Join-Path $root 'local-tmp\backups\run-unfinished'
 $code = 2
 $game = $null
 $played = $Set
 if ($Script) { $Script = (Resolve-Path $Script).Path; $played = 'script' }
 $autotestInstalled = $false
+$mayWrite = '^\s*(save|level|may-leave)\b'
 
 function Say($text) { Write-Host ("{0:HH:mm:ss} {1}" -f (Get-Date), $text) }
 
@@ -44,12 +51,18 @@ function Save-Redacted($from, $to) {
     if (Test-Path $from) { (Get-Content $from -Raw) -replace '7656119\d{10}', '<steamid>' | Set-Content $to -NoNewline }
 }
 
+function Restore-PlayersSave {
+    if ($saveDir) { foreach ($name in Restore-Saves $playersSave $saveDir.FullName) { Say "PUT BACK the player's $name, a run had changed it" } }
+}
+
 function Read-Result {
     if (-not (Test-Path $resultFile)) { return $null }
     try { Get-Content $resultFile -Raw -ErrorAction Stop } catch { $null }
 }
 
+$saveDir = Get-SaveDir
 try {
+    if ($Script -and $Slot -lt 2 -and (Select-String -Path $Script -Pattern $mayWrite -Quiet)) { throw 'this script can save, and slot 1 is the player''s own: name another with -Slot' }
     $old = @(Get-Process TombRaider -ErrorAction SilentlyContinue)
     if ($old) {
         Say "ending the running game (pid $($old.Id -join ', '))"
@@ -88,14 +101,21 @@ try {
     if ($Script) { Copy-Item $Script (Join-Path $GameDir 'trcoop-selftest-script.txt') }
 
     # The DLL continues from the least complete save, which sets the profile's current slot: keep a copy.
-    $saveDir = Get-SaveDir
     if ($saveDir) {
         New-Item -ItemType Directory -Force $backupDir | Out-Null
         Copy-Item $saveDir.FullName (Join-Path $backupDir 'remote') -Recurse
         Copy-Item (Join-Path $saveDir.Parent.FullName 'remotecache.vdf') $backupDir
         Say "saves backed up to $backupDir"
+        if (Compare-Saves $playersSave $saveDir.FullName) {
+            if (-not (Test-RunWrote (Join-Path $saveDir.FullName 'save1.dat') $unfinished)) {
+                throw "the player's save is not the kept one, and no run changed it: copy the new one to $playersSave first"
+            }
+            Restore-PlayersSave
+        }
+        foreach ($name in Restore-Saves $testSave $saveDir.FullName) { Say "$name is as at the start of the tests" }
     }
 
+    Set-Content $unfinished (Get-Date).AddSeconds($TimeoutSec + 120).ToString('o')
     $started = Get-Date
     Start-Process 'steam://rungameid/203160'
     for ($i = 0; $i -lt 60 -and -not $game; $i++) { Start-Sleep 1; $game = Get-Process TombRaider -ErrorAction SilentlyContinue | Select-Object -First 1 }
@@ -176,6 +196,9 @@ finally {
         Stop-Process -Id $game.Id -ErrorAction SilentlyContinue
         $game.WaitForExit(15000) | Out-Null
     }
+    if ($game -and $game.HasExited) { try { Restore-PlayersSave; Remove-Item -LiteralPath $unfinished } catch { Say $_.Exception.Message; $code = 2 } }
+    # A game that comes up only now is the player's: it gets the old DLL.
+    if ($started -and -not $game) { Remove-Item -LiteralPath $unfinished -ErrorAction SilentlyContinue }
     # The Autotest DLL replays kills and presses Continue on every game start: never leave it installed.
     if ($autotestInstalled) {
         Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), (Join-Path $GameDir 'trcoop-selftest-script.txt'), $bonesFile -ErrorAction SilentlyContinue

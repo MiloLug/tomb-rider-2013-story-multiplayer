@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app/mod.h"
 #include "engine/engine.h"
 #include "engine/input.h"
 #include "features/level_pieces.h"
@@ -30,7 +31,7 @@ Pieces pieces;
 
 namespace {
 float g_home[3];  // beyond the ground around it are cliffs
-bool g_haveHome;
+bool g_haveHome, g_pickedScene;
 constexpr int kKeptHealth = 5000;  // more than several hits within one tick
 }  // namespace
 
@@ -70,6 +71,7 @@ void GoHome() {
     memcpy(lara, g_home, sizeof lara);
 }
 void ForgetHome() { g_haveHome = false; }
+void ForgetLevel() { ForgetHome(); g_pickedScene = false; unit = ~0u; sceneCount = 0; }
 void FromHome(float x, float y, float out[3]) { out[0] = g_home[0] + x; out[1] = g_home[1] + y; out[2] = g_home[2]; }
 
 int Hp(uint32_t id) {
@@ -102,16 +104,20 @@ bool PutMirror() {
 }
 
 bool PickScene() {
+    if (g_pickedScene) return sceneCount != 0;
+    // Units around the one she plays in are loaded too, and may have scenes of their own.
     for (int i = 0; i < 16; ++i) {
+        char name[sizeof coop::Snapshot::area]{};
         const uintptr_t at = Base() + 0x1dc7c00 + i * 0xe4;
         if ((Get<uint8_t>(at + 8) & 0x7f) != 2) continue;
+        if (!ReadBytes(nullptr, uint32_t(at + 0x14), name, sizeof name - 1) || _stricmp(name, mod::Local().area)) continue;
         const uintptr_t data = Get<uint32_t>(Get<uint32_t>(at + 0xc) + 0x2c);
         const uint32_t count = data ? Get<uint32_t>(data + 0x74) : 0;
-        if (!count || count > 1000) continue;
         unit = Get<uint32_t>(at);
-        sceneCount = count;
+        sceneCount = count > 1000 ? 0 : count;
+        g_pickedScene = true;
         sceneprobe::LogReferences();
-        return true;
+        return sceneCount != 0;
     }
     return false;
 }

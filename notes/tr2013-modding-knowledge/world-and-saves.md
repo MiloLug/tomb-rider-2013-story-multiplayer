@@ -364,6 +364,8 @@ Checkpoint flow: marker or script sets the checkpoint on local players, `COLLECT
 | `0x318B10` | `STREAM_SetStartingCheckpointOverride` | `(int checkpointId)` | |
 | `0x67F1D0` | `MenuManager::ProcessCampsiteFastTravel` | thiscall `(PlayerMenuData*)` | Save, set override, level change |
 
+Tested 2026-12-24 (runs `20261224-134858` and the ones after it in [in-game-selftest.md](../progress/in-game-selftest.md)): `RequestLevelChangeByName(name, GameTracker, 4, true)` called from the mod's tick during play loads a level that is no neighbour, without a checkpoint override and without saving first. Lara is back in control 5 s later at the level's default start, and the level's scenes play. The game then writes the current save slot.
+
 Ordinary movement between neighbouring units is streaming only. A level change tears the whole world down, including any second player instance.
 
 How a mod would do it (unverified): detour `RequestLevelChangeByName`, send unit name, checkpoint ID and `levelDone` to the peer, have the peer call the same function, and hold both until both finish loading. The second player must be removed before and respawned after.

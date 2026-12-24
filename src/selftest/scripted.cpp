@@ -1,6 +1,7 @@
 #include "selftest/scripted.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "app/mod.h"
@@ -25,13 +26,15 @@ using script::Line;
 using script::Target;
 using coop::ScenePhase;
 
+constexpr uint32_t kLevelMs = 120000;
 constexpr uint32_t kFaceMs = 5000, kLookMs = 8000, kGoMs = 8000, kEnemyMs = 20000, kJoinMs = 15000, kRepeatMs = 500;
 constexpr int kAimAction = 167;
 constexpr uint32_t kRaiseMs = 700;                      // until the weapon is up
 constexpr float kChest = 110, kCalmPitch = -5;
 
 bool g_there, g_alive;    // Lara is in the level; and lives
-bool g_mayDie;
+bool g_mayDie, g_mayLeave, g_leaving;  // leaving: the script asked for another level
+uint32_t g_arrivals;                   // times Lara came back to life or into a level
 int g_friendScene = -1, g_sceneFriend;  // the scene a friend is in, and which friend
 uint32_t g_friendToldAt;
 
@@ -83,6 +86,7 @@ const SeenValue kSeen[] = {
     {"watching", [] { return double(scenes::Current().watching != 0); }},
     {"scene", [] { return double(scenes::Playing()); }},
     {"scene-frame", SceneFrame},
+    {"scenes", [] { return double(g_there && stage::PickScene() ? stage::sceneCount : 0); }},
     {"own-pieces", [] { return double(stage::Shows(stage::pieces.own)); }},
 };
 constexpr size_t kSeenCount = sizeof kSeen / sizeof *kSeen;
@@ -126,6 +130,8 @@ struct GameHost : script::Host {
             return mod::SeesSimulated();
         case Do::friendLeaves: if (g_sceneFriend == simpeer::Chosen()) g_friendScene = -1; simpeer::Leave(); return true;
         case Do::friendLate: simpeer::Delay(uint32_t(a)); return true;
+        case Do::mayLeave: g_mayLeave = true; return true;
+        case Do::level: return ToLevel(line.text, t, problem);
         case Do::friendSceneEnds: TellScene(ScenePhase::ended); g_friendScene = -1; return true;
         default: break;
         }
@@ -135,6 +141,25 @@ struct GameHost : script::Host {
 
 private:
     float target_[3];
+    uint32_t arrivals_ = 0;
+    bool ToLevel(const char* name, uint32_t t, const char** problem) {
+        if (!g_leaving) {
+            if (!g_alive) { if (t > kLevelMs) *problem = "Lara is not there to leave"; return false; }
+            arrivals_ = g_arrivals;
+            g_leaving = true;
+            Log("scripted: from %s to %s", mod::Local().area, name);
+            char unit[script::kNoteLength];
+            snprintf(unit, sizeof unit, "%s", name);
+            // 4: a level's own script leaves this way; the story's progress and what she owns stay.
+            engine::Function<void (__cdecl*)(char*, uintptr_t, int, bool)>(0x33fa70)(unit, engine::Base() + 0x1ddbe90, 4, true);
+            return false;
+        }
+        if (g_alive) stage::PickScene();
+        if (g_arrivals == arrivals_ || !g_alive || stage::unit == ~0u) { if (t > kLevelMs) *problem = "the level did not start"; return false; }
+        g_leaving = false;
+        if (strcmp(mod::Local().area, name)) *problem = "she is in another level";
+        return true;
+    }
     bool CarryWithLara(const Line& line, Do what, float a, float b, uint32_t t, const char** problem) {
         const uintptr_t enemy = stage::target ? engine::FindInstance(stage::target) : 0;
         switch (what) {
@@ -213,10 +238,7 @@ private:
         if (seen) memcpy(target_, seen->position, sizeof target_);
         return seen;
     }
-    static bool Known(uint32_t cine) {
-        static const bool scene = stage::PickScene();
-        return scene && cine < stage::sceneCount;
-    }
+    static bool Known(uint32_t cine) { return stage::PickScene() && cine < stage::sceneCount; }
 };
 GameHost g_host;
 script::Runner g_runner;
@@ -247,8 +269,13 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     const bool was = g_alive;
     g_there = (local.flags & coop::Playing) && stage::FindLara();
     g_alive = g_there && !(local.flags & coop::Dead);
-    if (was && !g_alive) { Died(); if (!g_mayDie) g_runner.Fail("Lara died or the level was left"); }
-    if (!was && g_alive) { stage::ForgetHome(); stage::FindLara(); stage::target = 0; g_mayDie = false; }
+    if (was && !g_alive) {
+        Died();
+        const bool dead = local.flags & coop::Dead;
+        if (!dead) { g_friendScene = -1; stage::ForgetLevel(); }
+        if (!g_mayDie && (dead || !(g_mayLeave || g_leaving))) g_runner.Fail(dead ? "Lara died" : "the level was left");
+    }
+    if (!was && g_alive) { stage::ForgetHome(); stage::FindLara(); stage::PickScene(); stage::target = 0; g_mayDie = false; ++g_arrivals; }
     if (g_alive && !g_mayDie) stage::KeepAlive();
     if (g_friendScene >= 0 && stage::now - g_friendToldAt >= kRepeatMs) {
         g_friendToldAt = stage::now;

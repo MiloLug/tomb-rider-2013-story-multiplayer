@@ -55,6 +55,13 @@ static void WrongScripts() {
     Refuses("repeat 2\nwait 1", "no end");
     Refuses("leave-if height > 2", "nothing to leave");
     Refuses("end", "nothing to close");
+    Refuses("level", "missing");
+    Refuses("level AC_Forest", "not a level name");
+    Refuses("level ac_forest.drm", "not a level name");
+    Refuses("level ac_forest 2", "too much");
+    char longest[120] = "level ";
+    memset(longest + 6, 'a', kNoteLength);
+    Refuses(longest, "not a level name");
 }
 
 static void InOrder() {
@@ -66,6 +73,17 @@ static void InOrder() {
     CHECK(p.game.carried == 2);
     p.Run(1000);
     CHECK(p.runner.finished() && !p.runner.failed() && !strcmp(p.game.log, "press walk press ") && p.game.lastAction == 7);
+}
+
+static void Levels() {
+    struct Named : Game {
+        char name[kNoteLength] = "";
+        bool Carry(const Line& line, uint32_t elapsed, const char** problem) override { strcpy(name, line.text); return Game::Carry(line, elapsed, problem); }
+    } game;
+    Runner runner;
+    CHECK(runner.Load("may-leave\nlevel ww2sos_04  # a comment", game));
+    runner.Step(1000, game);
+    CHECK(runner.finished() && !runner.failed() && !strcmp(game.log, "may-leave level ") && !strcmp(game.name, "ww2sos_04"));
 }
 
 static void Waits() {
@@ -137,7 +155,7 @@ static void Problems() {
 }
 
 int main() {
-    WrongScripts(); InOrder(); Waits(); Compares(); AgainstAnother(); SinceTheMark(); Repeats(); LeavesALoop(); Problems();
+    WrongScripts(); InOrder(); Levels(); Waits(); Compares(); AgainstAnother(); SinceTheMark(); Repeats(); LeavesALoop(); Problems();
     printf(failures ? "script_test: FAILED\n" : "script_test: ok\n");
     return failures != 0;
 }

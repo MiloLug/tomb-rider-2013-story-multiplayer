@@ -15,13 +15,13 @@ enum class Do : uint8_t {
     walk, go, face, place, press, hold, release, look, lookAt, aim,
     // the friend, enemies and scenes
     chooseFriend, friendJoins, friendLeaves, friendAt, friendLate, friendHurts, friendKills, friendScene, friendSceneEnds,
-    enemy, enemyAt, sameEnemy, hurt, askScene, dropScene, die, save
+    enemy, enemyAt, sameEnemy, hurt, askScene, dropScene, die, save, level, mayLeave
 };
 enum class Target : uint8_t { enemy, friendly, home };
 
 struct Command {
     const char* name;
-    const char* args;  // n number, m number from 0 to a million, a action, s seen value, o comparison, v number or seen value, t target, w rest of the line; the ones after ? may be missing
+    const char* args;  // n number, m number from 0 to a million, a action, s seen value, o comparison, v number or seen value, t target, l level name, w rest of the line; the ones after ? may be missing
     Do what;
 };
 struct ActionName { const char* name; int action; };
