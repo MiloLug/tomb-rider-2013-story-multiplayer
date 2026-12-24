@@ -195,7 +195,7 @@ void AreaClaim::Update(uint32_t now, uint32_t area, bool paused) {
     else if (decider_ || now - enteredAt_ >= kClaimWaitMs) decider_ = self_;
 }
 
-void DeathLog::Add(const DeathEvent& death, bool used, uint32_t now) {
+void DeathLog::Add(const DeathEvent& death, uint64_t teller, bool used, uint32_t now) {
     // Both sides send all their records at every connect; a second copy would kill one more enemy.
     for (size_t i = 0; i < count_; ++i) {
         const DeathEvent& d = entries_[i].death;
@@ -203,11 +203,19 @@ void DeathLog::Add(const DeathEvent& death, bool used, uint32_t now) {
             memcmp(d.position, death.position, sizeof d.position)) continue;
         return;
     }
+    // While the deciding game changes, both the old and the new one may tell the same death, each with its own id.
+    for (size_t i = 0; i < count_; ++i) {
+        Entry& e = entries_[i];
+        if (e.teller == teller || e.death.area != death.area || e.death.object != death.object ||
+            now - death.age - e.at + kSameBodyMs >= 2 * kSameBodyMs || !Within(e.death.position, death.position, kSameBodyRange)) continue;
+        if (used && !e.used) { e.used = true; e.usedAt = now; }
+        return;
+    }
     if (count_ == kDeathMax) {
         memmove(entries_, entries_ + 1, (kDeathMax - 1) * sizeof *entries_);
         --count_;
     }
-    entries_[count_++] = {death, now - death.age, now, used};
+    entries_[count_++] = {death, teller, now - death.age, now, used};
 }
 
 bool DeathLog::Take(uint32_t area, uint32_t object, const float position[3], uint32_t now) {
@@ -444,7 +452,7 @@ void NpcBook::Died(Local& local, uint32_t area, DeathLog& deaths, NpcOrders& out
         m.type = EventType::death;
         m.death = {local.npc.id, local.npc.object,
                    {local.npc.position[0], local.npc.position[1], local.npc.position[2]}, area, local.repeat, 0};
-        if (!local.repeat) deaths.Add(m.death, true, now);
+        if (!local.repeat) deaths.Add(m.death, self_, true, now);
         return;
     }
     Shared* shared = FindShared(local.shared);
@@ -867,7 +875,7 @@ bool World::ReceiveEvent(const Peers& peers, uint64_t from, const void* data, si
         const bool here = !claim_.deciding() && claim_.decider() == from && m.death.area == claim_.area();
         bool died = false;
         if (here) { died = book_.SharedDies(m.death.id); book_.Death(m.death.id); }
-        if (!m.death.again) deaths_.Add(m.death, died, now);
+        if (!m.death.again) deaths_.Add(m.death, from, died, now);
         else if (died) deaths_.Take(m.death.area, m.death.object, m.death.position, now);
         return false;
     }

@@ -16,6 +16,8 @@ constexpr float kPairRange = 3000.f;
 constexpr float kBirthRange = 5000.f;
 constexpr uint32_t kHurtSettleMs = 2000, kUnlistedMs = 1000, kBirthRetryMs = 10000, kTogetherMs = 30000;
 constexpr uint32_t kSameOfferMs = 2000, kFirstListMs = 2000, kTellAgainMs = 3000;
+constexpr uint32_t kSameBodyMs = 5000;
+constexpr float kSameBodyRange = 600.f;
 constexpr int kBirthTries = 3;
 constexpr size_t kOpenMax = 8, kDeathMax = 512;
 
@@ -178,7 +180,7 @@ private:
 class DeathLog {
 public:
     // used: the death already happened on this machine.
-    void Add(const DeathEvent& death, bool used, uint32_t now);
+    void Add(const DeathEvent& death, uint64_t teller, bool used, uint32_t now);
     // Marks and returns an unused record of this type within kPairRange, nearest first.
     bool Take(uint32_t area, uint32_t object, const float position[3], uint32_t now);
     // The local world went back to the checkpoint taken at `since`: later deaths did not happen here any more.
@@ -191,7 +193,7 @@ public:
 
 private:
     // at: when it died. usedAt: when it died in this game, which a reload to an earlier checkpoint undoes.
-    struct Entry { DeathEvent death; uint32_t at, usedAt; bool used; } entries_[kDeathMax]{};
+    struct Entry { DeathEvent death; uint64_t teller; uint32_t at, usedAt; bool used; } entries_[kDeathMax]{};
     size_t count_ = 0;
 };
 

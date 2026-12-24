@@ -36,9 +36,9 @@ struct Machine {
 };
 struct Net {
     Machine machines[4]{{this, 0}, {this, 1}, {this, 2}, {this, 3}};
-    struct Item { int from, to; int channel; size_t size; uint8_t data[1200]; } queue[2048];
+    struct Item { int from, to; int channel; size_t size; uint8_t data[1200]; uint32_t due; } queue[2048];
     int count = 0, lossEvery = 0, sent = 0;
-    uint32_t now = 100000;
+    uint32_t now = 100000, delay = 0;
     int players = 2;
     bool cut = false, pairCut[4][4]{};
 
@@ -47,7 +47,7 @@ struct Net {
         CHECK(count < 2048 && size <= 1200);
         if (channel == 10 && lossEvery && ++sent % lossEvery == 0) return;
         Item& item = queue[count++];
-        item = {from, int(to) - 1, channel, size, {}};
+        item = {from, int(to) - 1, channel, size, {}, now + delay};
         memcpy(item.data, data, size);
     }
     void Run(uint32_t ms) {
@@ -60,8 +60,10 @@ struct Net {
                 if ((m.sample.flags & Playing) && !(m.sample.flags & (Dead | Paused))) m.Engine(now);
             }
             const int n = count;
+            int kept = 0;
             for (int i = 0; i < n; ++i) {
                 const Item item = queue[i];
+                if (int32_t(now - item.due) < 0) { queue[kept++] = item; continue; }
                 if (item.to >= players) continue;
                 Machine& m = machines[item.to];
                 EventMessage e;
@@ -69,8 +71,8 @@ struct Net {
                 else if (item.channel == 10) m.world.ReceiveNpcs(m.peers, item.from + 1, item.data, item.size, now);
                 else if (m.world.ReceiveEvent(m.peers, item.from + 1, item.data, item.size, now, e)) ++(e.type == EventType::reloaded ? m.reloadsHeard : m.itemEvents);
             }
-            memmove(queue, queue + n, (count - n) * sizeof *queue);
-            count -= n;
+            memmove(queue + kept, queue + n, (count - n) * sizeof *queue);
+            count -= n - kept;
         }
     }
     void Connect(int n) {
@@ -324,15 +326,15 @@ static void Claims() {
 static void Deaths() {
     static DeathLog log;
     const float here[3] = {0, 0, 0}, far[3] = {9000, 0, 0};
-    log.Add({1, 300, {100, 0, 0}, 9, 0, 0}, false, 1000);
-    log.Add({2, 300, {10, 0, 0}, 9, 0, 0}, false, 2000);
-    log.Add({3, 300, {0, 0, 0}, 9, 0, 0}, true, 3000);
+    log.Add({1, 300, {100, 0, 0}, 9, 0, 0}, 1, false, 1000);
+    log.Add({2, 300, {10, 0, 0}, 9, 0, 0}, 1, false, 2000);
+    log.Add({3, 300, {0, 0, 0}, 9, 0, 0}, 1, true, 3000);
     CHECK(!log.Take(8, 300, here, 3000) && !log.Take(9, 301, here, 3000) && !log.Take(9, 300, far, 3000));
     CHECK(log.Take(9, 300, here, 3000) && log.Take(9, 300, here, 1500) && !log.Take(9, 300, here, 3000));
     log.Reopen(9, 2000);
     CHECK(log.Take(9, 300, here, 3000) && log.Take(9, 300, here, 3000) && !log.Take(9, 300, here, 3000));  // 2 and 3, not 1
     static DeathLog late;
-    late.Add({1, 300, {0, 0, 0}, 9, 0, 0}, false, 1000);
+    late.Add({1, 300, {0, 0, 0}, 9, 0, 0}, 1, false, 1000);
     CHECK(late.Take(9, 300, here, 3000));
     late.Reopen(9, 2000);
     CHECK(late.Take(9, 300, here, 4000));  // died here after the checkpoint, whenever it died elsewhere
@@ -342,7 +344,7 @@ static void Deaths() {
     CHECK(log.size() == 3);
     log.Drop(9, 0, 0x7fffffff);
     CHECK(log.size() == 0);
-    for (uint32_t i = 0; i <= kDeathMax; ++i) log.Add({i + 1, 300, {0, 0, 0}, 9, 0, 0}, true, 1);
+    for (uint32_t i = 0; i <= kDeathMax; ++i) log.Add({i + 1, 300, {0, 0, 0}, 9, 0, 0}, 1, true, 1);
     CHECK(log.size() == kDeathMax && log.at(0).id == 2);
 }
 
@@ -1337,6 +1339,31 @@ static void AKillDuringAPauseTakesOne() {
     CHECK(n.machines[0].world.claim().deciding() && n.machines[0].Alive() == 1);
 }
 
+// The paused game comes back just as the killer takes over, and both tell the death.
+static void ADeathToldByTwoTakesOne() {
+    for (uint32_t delay : {0, 100})
+        for (int players : {2, 3})
+            for (uint32_t at : {100, 1500})
+                for (uint32_t length = 2850; length <= 3250; length += 50) {
+                    const int killer = players - 1;
+                    Net& n = Fresh(players);
+                    n.delay = delay;
+                    for (int i = 0; i < players; ++i) for (float x : {0.f, 1500.f}) n.machines[i].Add(300, x);
+                    n.Run(2500);
+                    n.machines[0].sample.flags |= Paused;
+                    n.Run(at);
+                    n.machines[killer].npcs[0].hp = -1;
+                    n.Run(length - at);
+                    n.machines[0].sample.flags &= ~uint32_t(Paused);
+                    n.Run(14000);
+                    for (int i = 0; i < players; ++i) CHECK(n.machines[i].Alive() == 1);
+                    n.machines[0].sample = {};
+                    n.machines[0].count = 0;
+                    n.Run(16000);
+                    for (int i = 1; i < players; ++i) CHECK(n.machines[i].Alive() == 1);
+                }
+}
+
 static void DeciderChangesDuringAPause() {
     for (bool sameIds : {false, true}) {
         Net& n = Fresh(3);
@@ -1362,7 +1389,7 @@ int main() {
     FollowerReloads(); DeciderReloads(); NewDeciderKillsWhatIsDead(); BothReload(); EarlierCheckpointStays();
     NothingBeforeAClaim(); FourPlayers(); OnlyLinkedSenders(); Items(); LateJoiner(); ReconnectKillsNobody();
     ALongFrameIsNoGap(); AToldDeathIsSpent(); FriendElsewhereForgetsToo(); DropsWhatItReopened(); KilledBeforeTheyMetDiesAgain(); OldDeathsStayDeadElsewhere(); ThirdOneHearsOfTheDrop(); OfferedAnotherWithTheSameId(); DeathsOfAGapAreTold(); TwoOffersOfOneEnemy();
-    APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff(); KillsEarlyInAPauseCount(); AKillDuringAPauseTakesOne(); DeciderChangesDuringAPause();
+    APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff(); KillsEarlyInAPauseCount(); AKillDuringAPauseTakesOne(); ADeathToldByTwoTakesOne(); DeciderChangesDuringAPause();
     KillsAfterTheOwnReloadStay(); AReloadElsewhereUndoesNothingHere(); AReloadToldAgainAfterACall(); AReloadIsHeardOnce(); ACopyBornDeadKillsNobody();
     ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); KilledBeforeItsCopyWasListed();
     KilledBeforePairing(); AnOldKillIsNotTold(); OldOriginsAreForgotten(); OriginNeedsTypeAndPlace(); ItemsBelongToSomeone();
