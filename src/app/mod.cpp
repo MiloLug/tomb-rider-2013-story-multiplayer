@@ -187,7 +187,10 @@ bool Shooting(uint32_t now) {
     static uint32_t sampledAt = now - coop::kSendEveryMs;
     if (now - sampledAt >= coop::kSendEveryMs) {
         sampledAt = now;
-        if (game::ReadSnapshot(base, &g_local, &g_capture) && (g_local.flags & coop::Playing) && scenes::Playing()) g_local.flags |= coop::InScene;
+        if (game::ReadSnapshot(base, &g_local, &g_capture) && (g_local.flags & coop::Playing)) {
+            if (scenes::Playing()) g_local.flags |= coop::InScene;
+            if (!(g_local.flags & coop::Dead) && scenes::Busy()) g_local.flags |= coop::Busy;
+        }
         static game::CaptureInfo lastCapture;
         if (strcmp(lastCapture.reason, g_capture.reason) || lastCapture.failedAddress != g_capture.failedAddress ||
             lastCapture.mainState != g_capture.mainState || lastCapture.levelDone != g_capture.levelDone ||
@@ -339,7 +342,7 @@ void Tick() {
     npcs::Publish(g_world, g_peers, g_local);
     scenes::Publish(g_world, g_peers, steam::Self(), g_local);
     items::Tick(g_world, g_peers, g_local, now);
-    models::Publish(g_peers, now, g_models && !scenes::Playing());
+    models::Publish(g_peers, g_local, now, g_models && !scenes::Playing());
     if (ready) SendPose(now);
     LogChanges(ready);
 

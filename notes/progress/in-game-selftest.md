@@ -83,7 +83,7 @@ Scene 49:2 stood still at frame 626 once, until the time limit (run `20261224-16
 
 The test's enemy is real and fights. Its fire can burn itself: in run `20261224-031724` it took two more hits during `npc-damage-out`, both games agreed on its health, and the step failed because it counted exactly one. The steps now allow more hits; what must not come back is a hit as large as the friend's own (100). In run `20261224-033029` it knocked Lara back three times into its own path, and `npc-drive` ended 1 unit over the limit; the step now has 25 s instead of 12. Look at `damage events` in the result and at the pictures before searching for a fault in the mod.
 
-Lara stumbles a step or two on her own while she stands, up to 75 units. A friend placed at her start can then be outside the 50 units, and a held scene does not start (runs `20261224-154135` and `20261224-155122`): use `place 0 0` before `friend-at 0 0`.
+Lara stumbles a step or two on her own while she stands, up to 75 units. A friend placed at her start is then not where the script means it to be: use `place 0 0` before `friend-at 0 0`.
 
 Seen once each, cause not found: the previewed model went away 0.7 s after it appeared and `hold` failed (`20261224-152732`, the next `-Set basic` passed); twelve shots at the enemy behind the bridge rail did no damage (`20261224-153609`, two later runs passed that step).
 

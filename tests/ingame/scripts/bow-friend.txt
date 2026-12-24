@@ -1,0 +1,42 @@
+# An arrow flies through a friend's model into the enemy behind it. Needs a save with the bow (slot 1); saves nothing.
+wait 1000
+expect has-bow = 1
+place 0 0
+press bow 200
+wait 1500
+show weapon
+show ammo
+friend-joins
+friend-at 0 170
+until model = 1 5000
+until solid = 1 3000
+enemy
+same-enemy
+until enemy-shared = 1 8000
+enemy-at 0 270
+wait 400
+mark
+repeat 4
+  place 0 0
+  enemy-at 0 270
+  wait 60
+  aim enemy 100
+  hold bow-pull
+  wait 900
+  enemy-at 0 270
+  wait 60
+  expect enemy-distance > 240
+  press bow-release 200
+  release bow-pull
+  wait 700
+  leave-if +enemy-health < 0
+end
+release aim
+show +ammo
+show +shots
+show +let-through
+show enemy-distance
+expect solid = 1
+expect +shots > 0
+expect +enemy-health < 0
+expect +let-through > 0

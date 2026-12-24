@@ -8,8 +8,8 @@
 // acting player while the others watch. No Windows calls and no engine access.
 namespace coop {
 
-// Friends must be this close to each other; the puppet has no collision, so the user's half a metre works.
-constexpr float kSceneRadius = 50.f, kSceneSpotRange = 200.f;
+// Friends must be this close to each other: wide enough for four players who are solid to each other.
+constexpr float kSceneRadius = 170.f, kSceneSpotRange = 200.f;
 constexpr uint32_t kSceneSampleMs = 3000;  // a short lag must not count as "cannot come"
 constexpr uint32_t kSceneChainMs = 2000, kSceneJoinMs = 3000, kSceneRepeatMs = 1000, kSceneSilentMs = 5000;
 constexpr uint32_t kSceneBeginMs = 15000, kSceneSettleMs = 1000;
@@ -179,11 +179,11 @@ public:
     SceneKey acted() const { return scene_; }  // while acting
     uint64_t watching() const { return actor_; }  // the acting friend, 0 when not watching
     // A friend's held request the local player should walk to.
-    bool Invited(uint64_t* from, float spot[3]) const;
+    bool Invited(uint64_t* from) const;
 
 private:
     struct Held { SceneKey key; float spot[3]; uint64_t actor; uint32_t sentAt; bool sent; };
-    struct Request { uint64_t peer; SceneKey key; float spot[3]; bool active; };
+    struct Request { uint64_t peer; SceneKey key; bool active; };
     struct Played { uint64_t peer; SceneKey key; };
     bool CanCome(const SceneFriend& who, SceneKey key) const;
     bool HasPlayed(uint64_t peer, SceneKey key) const;

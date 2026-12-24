@@ -52,6 +52,8 @@ bool Hosted(uintptr_t lara) {
     return Function<int (__thiscall*)(void*, int)>(0xd7620)(animation, 0) == At(static_cast<const char*>(goal));
 }
 
+bool InMove(uintptr_t lara) { return lara && (npcs::InStruggle(lara) || Hosted(lara)); }
+
 coop::SceneInput Input(uint32_t now) {
     coop::SceneInput in{};
     coop::Snapshot local;
@@ -59,8 +61,7 @@ coop::SceneInput Input(uint32_t now) {
     in.running = SceneRuns() && !forced::pending();
     in.playing = game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local) && (local.flags & coop::Playing);
     in.dead = in.playing && (local.flags & coop::Dead);
-    const uintptr_t lara = LaraInstance();
-    in.busy = in.playing && !in.dead && lara && (npcs::InStruggle(lara) || Hosted(lara));
+    in.busy = in.playing && !in.dead && InMove(LaraInstance());
     memcpy(in.position, local.position, sizeof in.position);
     if (g_peers) coop::SeeFriends(*g_peers, local, in);
     return in;
@@ -296,6 +297,7 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
 }
 
 bool Playing() { return g_supported && SceneRuns() && !forced::pending(); }
+bool Busy() { return g_supported && InMove(LaraInstance()); }
 
 #ifdef TRCOOP_AUTOTEST
 void Drop() { DropHeld(); }
@@ -316,7 +318,7 @@ Status Current() {
     s.watching = g_gate.watching();
     s.holding = g_gate.holding() && !s.watching;
     if (s.holding) memcpy(s.spot, g_gate.spot(), sizeof s.spot);
-    else g_gate.Invited(&s.invitedBy, s.spot);
+    else g_gate.Invited(&s.invitedBy);
     return s;
 }
 

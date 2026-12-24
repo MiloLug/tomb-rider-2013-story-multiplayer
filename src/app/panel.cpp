@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "core/scene.h"
 #include "features/models.h"
 #include "features/npcs.h"
 #include "features/scenes.h"
@@ -27,8 +28,8 @@ struct Text {
     }
 };
 
-int Metres(const float a[3], const float b[3]) {
-    return int(sqrtf((a[0]-b[0])*(a[0]-b[0]) + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2])) / 100.f + .5f);
+float Distance(const float a[3], const float b[3]) {
+    return sqrtf((a[0]-b[0])*(a[0]-b[0]) + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2]));
 }
 
 void SceneText(Text& text, const View& v, uint32_t now) {
@@ -38,15 +39,31 @@ void SceneText(Text& text, const View& v, uint32_t now) {
         steam::Name(scene.watching, name, 64);
         text.Add(L"Watching %ls", name);
     } else if (scene.holding) {
+        const coop::Snapshot* near[coop::kMaxPeers]{};
+        int friends = 0;
+        bool named = false, apart = false;
         for (int i = 0; i < coop::kMaxPeers; ++i) {
             const auto* remote = v.peers.at(i).peerSnapshot(now, coop::kLostAfterMs);
-            if (!remote || !coop::SameArea(v.local, *remote)) continue;
+            if (!remote || (remote->flags & coop::Dead) || !coop::SameArea(v.local, *remote)) continue;
+            const float away = Distance(remote->position, v.local.position);
+            if (away <= coop::kSceneRadius) {
+                for (int j = 0; j < friends; ++j) apart |= Distance(near[j]->position, remote->position) > coop::kSceneRadius;
+                near[friends++] = remote;
+                continue;
+            }
+            named = true;
             steam::Name(v.peers.at(i).peer(), name, 64);
-            text.Add(L"%ls is too far: %d m", name, Metres(remote->position, scene.spot));
+            text.Add(L"%ls is too far: %.1f m", name, double(away / 100));
         }
+        if (!named && apart) text.Add(L"Friends are too far from each other");
+        else if (!named && Distance(v.local.position, scene.spot) > coop::kSceneSpotRange) text.Add(L"Go back to where the scene waits");
     } else if (scene.invitedBy) {
-        steam::Name(scene.invitedBy, name, 64);
-        text.Add(L"%ls waits for you: %d m", name, Metres(v.local.position, scene.spot));
+        for (int i = 0; i < coop::kMaxPeers; ++i) {
+            const auto* remote = v.peers.at(i).peer() == scene.invitedBy ? v.peers.at(i).peerSnapshot(now, coop::kLostAfterMs) : nullptr;
+            if (!remote) continue;
+            steam::Name(scene.invitedBy, name, 64);
+            text.Add(L"%ls waits for you: %.1f m", name, double(Distance(v.local.position, remote->position) / 100));
+        }
     }
 }
 

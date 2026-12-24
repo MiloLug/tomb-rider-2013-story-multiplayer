@@ -28,6 +28,8 @@ void Pose(uint32_t now, const animation::Frame& lara);  // they stand as Lara do
 
 void Quiet(uint32_t ms);  // its connection stalls: nothing arrives from it, and what may not get lost comes afterwards
 void Die();
+void Climb(bool on);  // or stops climbing
+void Walk(float angle, uint32_t ms);  // at her pace, until it touches Lara as this friend sees her
 void Reload();  // from the checkpoint; its NPCs stay as they are
 // Its level script asks for the scene. From then on this friend holds, starts and watches scenes by the mod's own rules.
 void AskScene(coop::SceneKey key);

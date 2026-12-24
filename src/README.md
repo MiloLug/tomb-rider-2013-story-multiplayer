@@ -1,4 +1,4 @@
-# trcoop story co-op prototype (protocol v8)
+# trcoop story co-op prototype (protocol v9)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
@@ -13,7 +13,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - `Models N, animated M` counts created instances and instances supplied with compatible pose data. It does not by itself prove a model reached the screen. `models: first animated draw` in the log confirms the drawable callback ran.
 - Poses stream at up to 20 Hz and interpolate between updates. The visual pose covers the body animation used for movement, aiming, jumping and other actions; these actions are not executed in the receiver's world. Remote death poses may be displayed until the sender loads the checkpoint.
 - The puppet uses your locally loaded Lara outfit, with its own render instance and bone buffers. Animation requires a matching object ID, model index and bone count. Remote outfit selection and conversion between rigs are not implemented. Weapons as separate objects, hair simulation, muzzle flashes, projectiles, impacts and interaction targets are not replicated yet.
-- Players walk through each other: the models are not solid.
+- Friends are solid: you cannot walk through them, but you slide around them. You can pass while the two of you overlap (after a respawn or a jump to the same place), and while either of you climbs, struggles or is in a cutscene. Bullets and arrows pass through friends.
 - Only complete frames render. Missing parts, old frames, invalid data and incompatible skeletons are discarded. Models use native no-save flags; durable cooperative saves are not implemented.
 
 ## Shared enemies
@@ -25,7 +25,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 
 ## Shared scenes
 
-- A cutscene starts when all connected, living players of the area are close together (half a metre). Until then the panel shows `<name> is too far: N m`, you keep full control, and Lara cannot walk past the spot where the scene waits. There is no key and no time limit. Hanging up (`F8`) ends the wait.
+- A cutscene starts when all connected, living players of the area are close together (about 1.7 m from each other). Until then the panel shows `<name> is too far: N m`, the distance between you and that friend, you keep full control, and Lara cannot walk past the spot where the scene waits. There is no key and no time limit. Hanging up (`F8`) ends the wait.
 - The first player who reached the scene plays it. The others see the same scene with their own Lara in the role, and their buttons do nothing until it ends (`Watching <name>`).
 - If the acting player dies in the scene, the watching players die too, and everyone restarts from their checkpoint.
 - A scene starts at once when no friend can come, while a level loads, right after another scene, and when a friend has already played it.

@@ -11,7 +11,17 @@ struct Memory {
         return false;
     }
 };
-constexpr uint32_t kManager = 0x20c96d8, kMain = 0x1ddc048, kTracker = 0x1ddbe90, kKeptSave = 0x1cdec40;
+constexpr uint32_t kManager = 0x20c96d8, kMain = 0x1ddc048, kTracker = 0x1ddbe90, kKeptSave = 0x1cdec40, kInstances = 0x1d249e0;
+
+// She hangs on a ledge, pole, rope or ladder. The engine forgets it once the object that carries the ledge is gone.
+bool Hangs(Memory& m, uint32_t base, uint32_t player) {
+    constexpr uint32_t kHanging = 0x4f480010;  // the engine's own list; she also attaches to beams and cover, on her feet
+    uint32_t markup, owner[2], alive[2], kind;
+    if (!m.Get(player + 0x1070, markup) || !markup || !m.Get(player + 0x1078, owner)) return false;
+    if (!m.Get(markup + 0x28, kind) || !(kind & kHanging)) return false;
+    if (!owner[0] && !owner[1]) return true;
+    return owner[0] < 3000 && m.Get(base + kInstances + owner[0] * 0xd0 + 0xc8, alive) && !memcmp(owner, alive, sizeof owner);
+}
 }
 
 bool Capture(ReadFn read, void* ctx, uint32_t base, coop::Snapshot* out, CaptureInfo* info) {
@@ -64,12 +74,13 @@ bool Capture(ReadFn read, void* ctx, uint32_t base, coop::Snapshot* out, Capture
         s.checkpointUnit = unit;
         s.checkpoint = checkpoint;
     }
+    if (Hangs(m, base, player)) s.flags |= coop::Busy;
     // Unlike the checkpoint's number, this also changes with a second save at the same camp.
     uint32_t save;
     uint64_t savedAt;
     if (m.Get(base + kKeptSave, save) && m.Get(save, savedAt)) diag.savedAt = savedAt;
     // Detect teardown/replacement between guarded reads. No pointer is retained across ticks.
-    diag.failedAddress = 0; // a failure to read the checkpoint or the save does not invalidate a player sample
+    diag.failedAddress = 0; // a failure to read these does not invalidate a player sample
     diag.reason = "state-changed";
     uint32_t after;
     uint8_t doneAfter;

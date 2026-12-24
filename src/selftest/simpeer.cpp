@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/model_state.h"
 #include "core/peers.h"
 #include "platform/log.h"
 #include "selftest/scenery.h"
@@ -48,7 +49,10 @@ struct Friend {
     coop::Snapshot own{};
     uint32_t posedAt = 0, poses = 0;
     uint32_t quietUntil = 0, playsAt = 0;  // playsAt: end of its reload
-    bool quiet = false, dead = false, loading = false;
+    float way[2]{}, laraShown[3]{};
+    uint32_t walkedAt = 0, walksUntil = 0;
+    models::Solid lara;  // Lara's model in this friend's game
+    bool quiet = false, dead = false, loading = false, climbs = false;
     coop::SceneGate gate;
     coop::SceneKey wanted{};
     bool asks = false, askDue = false, inScene = false, wasDead = false;  // asks: the gate is in use
@@ -172,6 +176,12 @@ void StopAll() {
 }
 void Quiet(uint32_t ms) { if (g_friend) { g_friend->quiet = true; g_friend->quietUntil = g_now + ms; } }
 void Die() { if (g_friend) g_friend->dead = true; }
+void Walk(float angle, uint32_t ms) {
+    if (!g_friend) return;
+    g_friend->way[0] = cosf(angle * .0174533f); g_friend->way[1] = sinf(angle * .0174533f);
+    g_friend->lara.Reset(); g_friend->walkedAt = g_now; g_friend->walksUntil = g_now + ms;
+}
+void Climb(bool on) { if (g_friend) g_friend->climbs = on; }
 void Reload() { if (g_friend) StartReload(*g_friend); }
 void AskScene(coop::SceneKey key) {
     if (!g_friend) return;
@@ -215,6 +225,21 @@ uint64_t WantsCall() {
     return 0;
 }
 
+static void WalkOn(Friend& f, uint32_t now) {
+    if (!f.placed || int32_t(f.walksUntil - now) <= 0) return;
+    constexpr float kPace = 240.f, kTouch = 45.f, kCatchUp = 15.f;
+    const float dt = float(now - f.walkedAt) / 1000.f, step = kPace * dt;
+    f.walkedAt = now;
+    const float to[2] = {f.position[0] + f.way[0] * step, f.position[1] + f.way[1] * step};
+    for (int i = 0; i < coop::kMaxPeers; ++i) if (f.peers.at(i).peer() == g_self)
+        if (const auto* lara = f.peers.at(i).peerSnapshot(now)) {
+            for (int k = 0; k < 3; ++k) f.laraShown[k] += (lara->position[k] - f.laraShown[k]) * (f.lara.solid() ? 1.f - expf(-dt * kCatchUp) : 1.f);
+            const bool solid = f.lara.Update(f.position, lara->position, f.laraShown, false);
+            const float x = f.laraShown[0] - to[0], y = f.laraShown[1] - to[1];
+            if (solid && x * x + y * y < kTouch * kTouch && x * f.way[0] + y * f.way[1] > 0) return;
+        }
+    f.position[0] = to[0]; f.position[1] = to[1];
+}
 static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& local) {
     size_t later = 0;
     for (size_t i = 0; i < f.inbox.count; ++i) {
@@ -236,9 +261,11 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
     if (f.quiet && int32_t(now - f.quietUntil) >= 0) f.quiet = false;
     if (f.loading && int32_t(now - f.playsAt) >= 0) f.loading = false;
     while (coop::Link* link = f.peers.Ringing()) link->Accept(now);
+    WalkOn(f, now);
     coop::Snapshot own = local;
     if (own.flags & coop::Playing) {
-        own.flags &= ~uint32_t(coop::Dead | coop::Paused);
+        own.flags &= ~uint32_t(coop::Dead | coop::Paused | coop::Busy);
+        if (f.climbs) own.flags |= coop::Busy;
         if (f.dead) own.flags |= coop::Dead;
         if (f.placed) memcpy(own.position, f.position, sizeof own.position);
         else own.position[0] += 1500.f + 300.f * float(index);

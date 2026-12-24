@@ -45,6 +45,7 @@ bool g_friendActs;
 coop::SceneKey g_friendScene;          // the scene a friend is in
 int g_sceneFriend;                     // and which friend
 uint32_t g_friendToldAt;
+float g_nearest = 1e9f;                // between Lara and the chosen friend since it was last placed, seen from above
 
 struct SeenValue { const char* name; double (*read)(); };
 double Yaw() { return hands::Wrap(mod::Local().yaw * hands::kDegrees - 90); }  // she faces -y at yaw 0
@@ -102,6 +103,10 @@ const SeenValue kSeen[] = {
     {"friend-scene-word", [] { return double(simpeer::LastPhase()); }},
     {"model", [] { return double(models::Visible()); }},
     {"model-drawn", [] { return double(models::Drawn()); }},
+    {"friend-nearest", [] { return double(g_nearest); }},
+    {"let-through", [] { return double(models::LetThrough()); }},
+    {"solid", [] { return double(models::SolidNow()); }},
+    {"busy", [] { return double((mod::Local().flags & coop::Busy) != 0); }},
     {"bone-faults", [] { return double(models::BoneFaults()); }},
     {"holding", [] { return double(scenes::Current().holding); }},
     {"watching", [] { return double(scenes::Current().watching != 0); }},
@@ -162,6 +167,8 @@ struct GameHost : script::Host {
         case Do::level: return ToLevel(line.text, t, problem);
         case Do::friendSceneEnds: TellScene(ScenePhase::ended); g_friendActs = false; simpeer::EndScene(); return true;
         case Do::friendQuiet: if (Friend(problem)) simpeer::Quiet(uint32_t(a)); return true;
+        case Do::friendWalks: if (Friend(problem)) simpeer::Walk(float(a), uint32_t(b)); return true;
+        case Do::friendClimbs: if (Friend(problem)) simpeer::Climb(a != 0); return true;
         case Do::friendReloads: if (Friend(problem)) simpeer::Reload(); return true;
         case Do::friendDies:
             if (!Friend(problem)) return true;
@@ -233,7 +240,7 @@ private:
             if (what == Do::look) return hands::TurnCameraTo(a, line.count > 1 ? b : kCalmPitch, 3, stage::now);
             return LookAt(target_, line.count ? a : kChest, what == Do::aim ? 1.f : 3.f) && (what != Do::aim || t > kRaiseMs);
         }
-        case Do::friendAt: stage::FromHome(a, b, target_); simpeer::Place(target_); return true;
+        case Do::friendAt: stage::FromHome(a, b, target_); simpeer::Place(target_); g_nearest = 1e9f; return true;
         case Do::enemy:
             if (!t) stage::target = 0;
             if (!t) npcs::Create(line.count ? uint32_t(a) : stage::kHuman);
@@ -334,6 +341,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     const bool was = g_alive;
     g_there = (local.flags & coop::Playing) && stage::FindLara();
     g_alive = g_there && !(local.flags & coop::Dead);
+    if (g_alive && simpeer::Connected()) g_nearest = fminf(g_nearest, hands::Distance(simpeer::Own()->position, stage::lara, 2));
     if (was && !g_alive) {
         Died();
         const bool dead = local.flags & coop::Dead;

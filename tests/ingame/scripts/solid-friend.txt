@@ -1,0 +1,123 @@
+# A friend's model stops Lara and lets shots through; it is passable while they overlap or the friend climbs.
+# North of the start is open ground; the first walk proves it.
+wait 1000
+place 0 0
+wait 300
+walk 90 1500
+expect y > 250
+friend-joins
+place 0 0
+friend-at 0 0
+until model = 1 5000
+wait 1000
+note born on her place: she can walk out of it, and then it is solid
+expect solid = 0
+mark
+walk 90 700
+expect +y > 60
+until solid = 1 2000
+note she walks against it from both sides; she may slide past, but not through
+place 0 0
+wait 1000
+place 0 0
+friend-at 0 150
+until solid = 1 3000
+walk 90 1500
+show x
+show y
+show friend-nearest
+expect friend-nearest > 30
+expect friend-nearest < 70
+place 0 300
+wait 1000
+place 0 300
+friend-at 0 150
+until solid = 1 3000
+walk -90 1500
+show x
+show y
+show friend-nearest
+expect friend-nearest > 30
+expect friend-nearest < 70
+expect solid = 1
+note stopped by a friend who then steps aside, she can walk on the same way
+repeat 5
+  place 0 0
+  friend-at 0 180
+  walk -90 200
+  wait 600
+  place 0 0
+  wait 400
+  friend-at 0 180
+  until solid = 1 3000
+  walk 90 1200
+  expect friend-nearest < 70
+  wait 700
+  friend-at 300 120
+  wait 500
+  mark
+  walk 90 800
+  expect +y > 100
+end
+note both run at each other over a slow connection; then she steps back and goes round
+repeat 4
+  place 0 0
+  wait 1000
+  place 0 0
+  friend-at 0 350
+  until solid = 1 3000
+  friend-late 100
+  friend-walks -90 1500
+  walk 90 1500
+  show x
+  show y
+  show friend-nearest
+  wait 500
+  mark
+  walk -90 600
+  expect +y < -50
+  walk 0 450
+  mark
+  walk 90 1200
+  show x
+  show +y
+  expect +y > 150
+  friend-late 0
+end
+note a friend who climbs is no obstacle
+place 0 0
+wait 1000
+place 0 0
+friend-at 0 150
+friend-climbs 1
+until solid = 0 2000
+walk 90 1500
+expect y > 250
+expect bone-faults = 0
+note she aims at the friend and shoots the enemy right behind it
+place 0 0
+wait 1000
+place 0 0
+friend-climbs 0
+friend-at 0 200
+until solid = 1 3000
+enemy
+same-enemy
+until enemy-shared = 1 8000
+enemy-at 0 270
+wait 400
+mark
+place 0 0
+aim friend 70
+enemy-at 0 270
+wait 300
+enemy-at 0 270
+wait 60
+expect enemy-distance > 240
+press fire 200
+wait 400
+release aim
+expect solid = 1
+expect +shots > 0
+expect +enemy-health < 0
+until friend-enemy-health = enemy-health 3000

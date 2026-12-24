@@ -17,7 +17,7 @@ constexpr Command kCommands[] = {
     {"look", "n?n", Do::look}, {"look-at", "t", Do::lookAt}, {"aim", "t?n", Do::aim},
     {"friend", "n", Do::chooseFriend}, {"friend-joins", "", Do::friendJoins}, {"friend-leaves", "", Do::friendLeaves}, {"friend-at", "nn", Do::friendAt}, {"friend-late", "m", Do::friendLate},
     {"friend-hurts", "n", Do::friendHurts}, {"friend-kills", "", Do::friendKills}, {"friend-scene", "n", Do::friendScene}, {"friend-scene-raw", "mm", Do::friendSceneRaw}, {"friend-scene-ends", "", Do::friendSceneEnds},
-    {"friend-asks", "n", Do::friendAsks}, {"friend-looks", "nnnn", Do::friendLooks}, {"friend-dies", "", Do::friendDies}, {"friend-reloads", "", Do::friendReloads}, {"friend-quiet", "m", Do::friendQuiet},
+    {"friend-asks", "n", Do::friendAsks}, {"friend-looks", "nnnn", Do::friendLooks}, {"friend-dies", "", Do::friendDies}, {"friend-reloads", "", Do::friendReloads}, {"friend-quiet", "m", Do::friendQuiet}, {"friend-climbs", "n", Do::friendClimbs}, {"friend-walks", "nn", Do::friendWalks},
     {"enemy", "?n", Do::enemy}, {"enemy-at", "nn", Do::enemyAt}, {"same-enemy", "", Do::sameEnemy}, {"hurt", "n", Do::hurt},
     {"ask-scene", "n", Do::askScene}, {"drop-scene", "", Do::dropScene}, {"die", "", Do::die}, {"save", "", Do::save}, {"save-part", "", Do::savePart},
     {"level", "l", Do::level}, {"may-leave", "", Do::mayLeave},
@@ -25,7 +25,7 @@ constexpr Command kCommands[] = {
 // Any other action goes by its number.
 constexpr ActionName kActions[] = {
     {"climb-over", 110}, {"crouch", 111}, {"drop", 114}, {"jump", 116}, {"roll", 118}, {"sprint", 120}, {"interact", 123}, {"axe", 135},
-    {"melee", 153}, {"aim", 167}, {"holster", 168}, {"bow-charge", 170}, {"bow-pull", 171}, {"fire", 176}, {"reload", 179}, {"evade", 184},
+    {"melee", 153}, {"aim", 167}, {"holster", 168}, {"bow-charge", 170}, {"bow-pull", 171}, {"bow-release", 173}, {"fire", 176}, {"reload", 179}, {"evade", 184},
     {"bow", 226}, {"gun", 227}, {"instinct", 489}, {"next-weapon", 508},
 };
 constexpr int kActionLimit = 532;

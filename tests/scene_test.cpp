@@ -90,16 +90,16 @@ static void TogetherWithOneActor() {
     n.m[0].position[0] = 500;
     n.Run(20000);
     CHECK(n.m[0].gate.holding() && !n.m[0].started && !n.m[1].started);  // no time limit
-    uint64_t from; float spot[3];
-    CHECK(n.m[1].gate.Invited(&from, spot) && from == 1 && spot[0] == 500);
+    uint64_t from;
+    CHECK(n.m[1].gate.Invited(&from) && from == 1);
     n.m[0].position[0] = 0;  // walks around meanwhile
     n.m[1].position[0] = 20;
     n.Run(3000);
     CHECK(!n.m[0].started);  // together, but away from the spot
     n.m[0].position[0] = 480;
-    n.m[1].position[0] = 580;
+    n.m[1].position[0] = 480 + 175;
     n.Run(1000);
-    CHECK(!n.m[0].started);  // a metre apart
+    CHECK(!n.m[0].started);  // too far
     n.m[1].armed = false;
     n.m[1].position[0] = 520;
     n.m[1].armed = true;
@@ -111,16 +111,16 @@ static void TogetherWithOneActor() {
     CHECK(n.m[1].gate.watching() == 1);
     n.Run(6000);
     CHECK(!n.m[1].gate.watching() && !n.m[0].gate.acting() && !n.m[0].gate.holding() && !n.m[1].gate.holding());
-    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && !n.m[1].gate.Invited(&from, spot));
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && !n.m[1].gate.Invited(&from));
 }
 
 static void WatchersScriptNeverAsks() {
     Net n(2);
     n.m[0].position[0] = 500;
     CHECK(n.Ask(0, kBow));
-    n.m[1].position[0] = 510;
+    n.m[1].position[0] = 500 + 165;
     n.Run(2500);
-    CHECK(!n.m[0].started && n.m[1].gate.watching() == 1);  // the watcher gets three seconds
+    CHECK(!n.m[0].started && n.m[1].gate.watching() == 1);  // near enough; the watcher gets three seconds
     n.Run(2000);
     CHECK(n.m[0].started == 1 && n.m[1].started == 1 && n.m[1].direct == 1);
 }
@@ -480,8 +480,8 @@ static void FourPlayers() {
     n.m[0].position[0] = n.m[1].position[0] = 490;
     n.Run(3000);
     CHECK(!n.m[2].started);  // the fourth can come and has to
-    n.m[3].position[0] = 530;
-    n.m[0].position[0] = 470;
+    n.m[3].position[0] = 600;
+    n.m[0].position[0] = 400;
     n.Run(4500);
     CHECK(!n.m[2].started);  // everyone close to the first, two of them not to each other
     n.m[0].position[0] = 500;
@@ -616,13 +616,13 @@ static void ActorsRequestIsGone() {
         n.m[0].position[0] = 500;
         CHECK(n.Ask(0, kBow));
         n.Run(500);
-        n.m[1].position[0] = 600;
+        n.m[1].position[0] = 700;
         CHECK(n.Ask(1, kBow));
         n.Run(500);
         n.m[0].gate.Reset();  // the first one reloaded and stands elsewhere, never having left the area
         if (way == 1) n.m[1].gate.PeerReloaded(1);
         n.Run(500);
-        n.m[0].position[0] = 590;
+        n.m[0].position[0] = 690;
         n.Run(5000);
         CHECK(n.m[1].gate.acting() && n.m[1].started == 1);
     }
@@ -631,7 +631,7 @@ static void ActorsRequestIsGone() {
 static void RequestsThatCrossed() {
     Net n(2);
     n.Run(100);
-    n.m[0].position[0] = 500; n.m[1].position[0] = 600;
+    n.m[0].position[0] = 500; n.m[1].position[0] = 700;
     n.Run(100);
     CHECK(n.Ask(0, kBow) && n.Ask(1, kBow));
     n.Run(1000);

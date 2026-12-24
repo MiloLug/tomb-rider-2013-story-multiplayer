@@ -1,13 +1,14 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 8. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 9. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
 - One game decides the enemies of an area; damage and deaths count for everyone; each player loots every body once.
 - The first player to reach a scene acts, the others watch their own copy, and their buttons do nothing. If the actor dies, all restart.
 - A scene waits, without a key or time limit, only while a friend can come. Lara is only kept from passing the spot.
-- Players must be within half a metre. 50 game units are used; that was reachable, so it was not widened.
+- Players must be within about 1.7 m of each other, 170 game units: four solid players do not fit into less.
+- Friends are solid while walking, always. They are passable only while they overlap, in cutscenes, after a respawn, and in climbs and struggles. Shots pass through friends.
 - Shared: story weapons, tools and abilities. Everything else is separate.
 - With three or four players the first acts and the rest watch; the lowest Steam ID wins a tie; every pair must be connected.
 
@@ -20,7 +21,7 @@ Status 2026-12-24: written, tested on one computer with a simulated friend. Prot
 | Hook the scene start | The type init slot fires after the DLL loads and the script table then holds the mod's function. A request made by a real level script was not seen yet | `20261223-201131` |
 | Hold and release a scene | Lara walked 563 units while the start was held for 2.5 s. After release scene 3 of unit 49 ran 13.3 s and control came back | `20261223-202438` |
 | Injected actions while the player's own input is off | Movement works. Struggles and script prompts are untested | `20261223-200945` |
-| Stand close to the puppet | Least distance 1 unit: the puppet does not block, so 50 units (about half a metre) is usable | `20261223-201705` |
+| Stand close to the puppet | Least distance 1 unit: the puppet does not block, measured while the models were passable | `20261223-201705` |
 | Give a story item | Object 68 (type 0) was owned 79 ms after `LoadItem`, whose return value was false. A second call is untested | `20261223-202438` |
 
 A scene starts only when its actors are loaded: the test had to activate their stream layers.
@@ -83,7 +84,7 @@ Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sess
 - When all players reloaded and one reload fell into a connection gap, the enemies killed before stayed dead. A reload is now told again after the gap (`ReloadedEvent::age`, protocol 6), and only what died before the first of these reloads is forgotten.
 - A watcher who missed the end of a scene kept watching without end while another player waited for the same scene.
 - A kill during the pause of the deciding game got lost, or was told by two games under two ids and then took a second enemy nearby. Deaths of one type within 600 units and 5 s, told by different games, now count as one, at most once per game, so a second death nearby stays a second one.
-- Friend models were solid. A friend on Lara's place pushed her 37 units away when standing and 56 when crouching in a fight, so a held scene could wait for ever for everyone to be within 50 units (run `20261224-024941`). The models no longer collide (`CollideComponent::EnableNoCollide` `0x12EBC0`, component from `0x2F4810`); she stays where she is (run `20261224-030013`).
+- Friend models were solid, also when they appeared on Lara's place. A friend on Lara's place pushed her 37 units away when standing and 56 when crouching in a fight, so a held scene could wait for ever for everyone to be within 50 units (run `20261224-024941`). A model is now solid only once it stood clear of her: see "Solid friends" below.
 - After a reload during a borrowed scene, the list of borrowed objects could be used again for the next scene and keep the player's own objects out of a save. Read from the code; the wrong save was not seen.
 - An answer to one scene request could end the watching of another scene.
 - A kill lost in a short gap was never repeated, so the enemy lived on in the other games.
@@ -110,6 +111,19 @@ A second save at one camp now counts as a new save. Runs on slot 2:
 | `20261224-194221`, `-Set basic`, same build | pass |
 | `20261224-192401`, `-Set moves`, build 20261224-1919, before the last two fixes of the rules for kills made apart | pass, the random minute included |
 
+### Solid friends, protocol 9
+
+How it works: [architecture](../dev-context/architecture.md#solid-friends). For bullets and arrows the second run is the same test without the line it guards, and it fails.
+
+| Question | Result | Run |
+|---|---|---|
+| Is it enough to make the model collide? | No, Lara walks through (y 377 behind a friend at 150): its limbs only take hits | `20261224-200238` |
+| Is she stopped, from both sides, and can she get off a friend who appears on her place? | Yes. She slides round, at the nearest 35 units away | `20261224-204249`, `20261224-211623` |
+| Does a bullet pass a friend? | Yes. Without the line flag the shot stops at the friend | `20261224-204249`, `20261224-204644` |
+| Does an arrow pass a friend? | Yes. With the filter off four arrows stop at the friend | `20261224-204105`, `20261224-204451` |
+| Stopped by a friend who then steps aside: can she walk on the same way? | Not at first: she stood still in 5 of 7 tries. With the shapes marked as gear 10 of 10 | `20261224-211300`, `20261224-212104`, `20261224-212316` |
+| Two run at each other, 100 ms late | Both are stopped, 8 of 8, though their true places are then less than 5 units apart. Stepping back and going round works, 8 of 8 | `20261224-214245`, `20261224-214507` |
+
 ## What a scene costs
 
 No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
@@ -122,6 +136,8 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - A death on record that no enemy matched can still kill one of the same type that a script creates later near that place, while no friend has it alive. Counting the survivors instead would bring killed enemies back.
 - After the players die together, kills are forgotten only when all reloads happen within 30 s.
 - Enemies follow the shared place loosely: up to 1 m is left alone, and the self-test accepts up to 2 m.
+- Friends block a narrow way, and only the friend can clear it. No narrow passage was tried.
+- After running into each other over a slow connection, a side step in place of a step back can be blocked once more, because the friend's true place is the same as hers (1 of 3, run `20261224-214028`). Enemies were not watched against solid friends. `Busy` was never read while a real Lara hangs, climbs or struggles; the tests set it for the simulated friend.
 - A friend who is connected and in the area but never comes keeps the scene waiting. Hanging up (F8) ends it.
 - Scripted sequences of the "hosted" kind are not held, only the acting player's inputs are copied. No such sequence was tested.
 - Struggles with animals in open space stay with the attacked player.
@@ -148,3 +164,4 @@ Both players: same `faultrep.dll`, same story point, connected before the first 
 7. Checkpoint reload on one side only, then on both: no enemy missing or killed twice.
 8. Disconnect and reconnect while watching: control comes back.
 9. A third player.
+10. Run at each other, squeeze past in a corridor, stand on one spot and reload, climb a ledge the friend hangs on, shoot past each other with pistol and bow: nobody stuck, nobody pushed, no shot stopped.

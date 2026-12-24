@@ -17,11 +17,12 @@ void Publish(coop::World& world, const coop::Peers& peers, uint64_t self, const 
 void Receive(uint64_t from, const coop::EventMessage& event, uint32_t now);
 
 bool Playing();  // a scene is on screen
+bool Busy();     // the living local player is in a struggle or a scripted move
 struct Status {
     bool holding;         // a scene waits here for friends
     uint64_t watching;    // the acting friend, 0 when not watching
     uint64_t invitedBy;   // a friend's scene waits for the local player, 0 for none
-    float spot[3];        // where it waits, for holding and invitedBy
+    float spot[3];        // where it waits, for holding
 };
 Status Current();
 

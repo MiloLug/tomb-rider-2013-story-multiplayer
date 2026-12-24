@@ -24,6 +24,8 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `friend N` | the lines below and the values `friend...` mean friend N of three (1) |
 | `friend-joins`, `friend-leaves` | this friend connects, or hangs up |
 | `friend-at x y`, `friend-late ms` | puts the friend there; delays what all friends send to this game |
+| `friend-climbs 1\|0` | the friend climbs, or no longer: a friend who does is not solid |
+| `friend-walks angle ms` | the friend walks that way at Lara's pace, and stops where it touches her |
 | `enemy [object]`, `same-enemy` | an enemy to test with (makes one, takes the nearest); gives the friend the same one |
 | `enemy-at X Y` | puts that enemy there, in the friend's game too |
 | `hurt N`, `friend-hurts N`, `friend-kills` | takes health from the enemy, in this game or in the friend's |
@@ -39,7 +41,7 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `level NAME` | leaves for that level, by its file name (`ac_forest`), and waits until Lara stands in it; what she owns and the story's progress stay |
 | `may-leave` | from here on, leaving the level does not end the run as failed; Lara's death still does |
 
-The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state. `missing-actors` and `given-up` count over all scenes the mod started; compare them with `mark`. `own-places` counts the actors that kept the joint places of their own model because the scene was made for another man's; `deformed-actors` those that began a scene with the joint places of another man. `lent-looks` is the number of actors that show the friend's draw groups now, `friend-seen-looks` how many this game last told the friend about. `scene-actors` is their number in the scene that plays, Lara and what she holds included. `ammo` belongs to the chosen weapon. `deaths` is the number of enemies on record as killed, `checkpoints` how many checkpoints and whole saves the mod has noticed.
+The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state. `missing-actors` and `given-up` count over all scenes the mod started; compare them with `mark`. `own-places` counts the actors that kept the joint places of their own model because the scene was made for another man's; `deformed-actors` those that began a scene with the joint places of another man. `lent-looks` is the number of actors that show the friend's draw groups now, `friend-seen-looks` how many this game last told the friend about. `scene-actors` is their number in the scene that plays, Lara and what she holds included. `solid` is the number of friends' models that stand in Lara's way, `let-through` how often an arrow met such a model and was not stopped, `busy` 1 while Lara climbs, struggles or is in a scripted move, `friend-nearest` the least distance to the friend, seen from above, since `friend-at`. `ammo` belongs to the chosen weapon. `deaths` is the number of enemies on record as killed, `checkpoints` how many checkpoints and whole saves the mod has noticed.
 
 These end the run as failed at any moment, without an `expect`:
 

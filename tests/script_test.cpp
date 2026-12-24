@@ -97,9 +97,9 @@ static void Levels() {
 }
 
 static void FriendCommands() {
-    Play p("friend-asks 2\nfriend-dies\nfriend-reloads\nfriend-quiet 4000\nfriend-scene-raw 57 2");
+    Play p("friend-asks 2\nfriend-dies\nfriend-reloads\nfriend-quiet 4000\nfriend-climbs 1\nfriend-walks 90 500\nfriend-scene-raw 57 2");
     p.Run(100);
-    CHECK(p.runner.finished() && !p.runner.failed() && !strcmp(p.game.log, "friend-asks friend-dies friend-reloads friend-quiet friend-scene-raw "));
+    CHECK(p.runner.finished() && !p.runner.failed() && !strcmp(p.game.log, "friend-asks friend-dies friend-reloads friend-quiet friend-climbs friend-walks friend-scene-raw "));
     Refuses("friend-asks", "missing");
     Refuses("friend-quiet", "missing");
     Refuses("friend-quiet -1", "not from 0");

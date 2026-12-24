@@ -157,7 +157,7 @@ SceneGate::Request* SceneGate::RequestOf(uint64_t peer, bool create) {
         if (!r.active) free = &r;
     }
     if (!create || !free) return nullptr;
-    *free = {peer, {}, {}, false};
+    *free = {peer, {}, false};
     return free;
 }
 
@@ -209,7 +209,6 @@ void SceneGate::Receive(uint64_t from, const SceneEvent& e, uint32_t now) {
         // Seen before the two connected, so nobody told the friend not to wait.
         if (HasPlayed(self_, key)) { announce_ = true; announceKey_ = key; }
         r->key = key;
-        memcpy(r->spot, e.position, sizeof r->spot);
         r->active = true;
         // Both asked before hearing of each other: without this both would act.
         for (size_t i = 0; i < heldCount_; ++i)
@@ -289,12 +288,11 @@ void SceneGate::Release(size_t i, SceneOrders& out) {
     --heldCount_;
 }
 
-bool SceneGate::Invited(uint64_t* from, float spot[3]) const {
+bool SceneGate::Invited(uint64_t* from) const {
     if (actor_ || acting_) return false;
     for (const auto& r : requests_) {
         if (!r.active || HasPlayed(self_, r.key)) continue;
         *from = r.peer;
-        memcpy(spot, r.spot, sizeof r.spot);
         return true;
     }
     return false;

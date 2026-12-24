@@ -56,14 +56,25 @@ int main() {
     CHECK(strcmp(s.area, "ac_forest") == 0 && strcmp(m.info.reason, "ok") == 0);
     CHECK(m.info.savedAt == 0x1dc0000000000005);
     const int reads = m.calls;
+    int whole = 0;
     // Every failed guarded read must either invalidate the sample or omit optional checkpoint data.
     for (int i = 1; i <= reads; ++i) {
         Memory broken; broken.failAt = i;
-        if (broken.Capture(s)) CHECK(!(s.flags & coop::Checkpoint) != !broken.info.savedAt);
+        if (broken.Capture(s)) { const int gone = !(s.flags & coop::Checkpoint) + !broken.info.savedAt; CHECK(gone < 2); whole += !gone; }
         else {
             CHECK(!s.flags && s.instance == 0 && s.area[0] == 0);
             CHECK(strcmp(broken.info.reason, "ok") != 0 && broken.info.failedAddress != 0);
         }
+    }
+    CHECK(whole == 1);  // the one read that tells whether she hangs somewhere
+    {   // hanging on a ledge: of the level, of a living object, of one that is gone
+        Memory hangs; hangs.Put(0x30000 + 0x1070, uint32_t(0x80000)); const uint32_t none[2]{}, thing[2]{5, 77}, other[2]{5, 78}, far[2]{3000, 1};
+        hangs.Put(0x30000 + 0x1078, none); hangs.Put(0x80000 + 0x28, uint32_t(0x10000)); CHECK(hangs.Capture(s) && !(s.flags & coop::Busy));  // on a beam
+        hangs.Put(0x80000 + 0x28, uint32_t(0x40000000)); CHECK(hangs.Capture(s) && (s.flags & coop::Busy));
+        hangs.Put(0x30000 + 0x1078, thing); CHECK(hangs.Capture(s) && !(s.flags & coop::Busy));
+        hangs.Put(0x1d249e0 + 5 * 0xd0 + 0xc8, thing); CHECK(hangs.Capture(s) && (s.flags & coop::Busy));
+        hangs.Put(0x1d249e0 + 5 * 0xd0 + 0xc8, other); CHECK(hangs.Capture(s) && !(s.flags & coop::Busy));
+        hangs.Put(0x30000 + 0x1078, far); hangs.Put(0x1d249e0 + 3000 * 0xd0 + 0xc8, far); CHECK(hangs.Capture(s) && !(s.flags & coop::Busy));
     }
     m.Put(0x1ddc048, uint32_t(3)); CHECK(!m.Capture(s)); CHECK(!s.flags);
     CHECK(strcmp(m.info.reason, "main-state") == 0 && m.info.mainState == 3 && !m.info.failedAddress);

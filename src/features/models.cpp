@@ -18,14 +18,14 @@ struct Mailbox {
     coop::Snapshot remote[coop::kMaxPeers];
     animation::Frame poses[coop::kMaxPeers];
     uint64_t peers[coop::kMaxPeers]{};
-    uint32_t at = 0;
+    uint32_t at = 0, localFlags = 0;
     bool enabled = true, preview = false;  // preview: Dev and Autotest builds only
 } g_mail;
 volatile LONG g_visible;
 volatile LONG g_animated;
-enum Counter { kDrawn, kSpawned, kRemoved };
+enum Counter { kDrawn, kSpawned, kRemoved, kLetThrough };
 #ifdef TRCOOP_AUTOTEST
-volatile LONG g_boneFaults, g_counts[3];
+volatile LONG g_boneFaults, g_counts[4], g_solid;
 void Count(Counter what) { InterlockedIncrement(&g_counts[what]); }
 #else
 void Count(Counter) {}
@@ -60,9 +60,24 @@ void __cdecl InitVisual(void* instance, void*) {
     // must not enter triggers; use the engine's idempotent removal, not a fake Player pointer.
     Function<void (__cdecl*)(void*)>(0x313d30)(instance);
 }
-// The game would push Lara away from a solid copy, farther than two players may stand apart when a scene starts.
-void MakePassable(void* instance) {
-    if (void* collide = Function<GetComponent>(0x2f4810)(instance)) Function<ThisVoid>(0x12ebc0)(collide);
+void SetSolid(void* instance, bool solid) {
+    constexpr uint32_t kNoLines = 1, kNoCollide = 8;
+    constexpr uint8_t kCapsule = 1, kBlocks = 0x06;
+    constexpr uint16_t kGear = 0x200;  // else she takes a friend for a wall and will not walk that way until she turns
+    void* collide = Function<GetComponent>(0x2f4810)(instance);
+    if (!collide) return;
+    uint32_t& flags = *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(collide) + 0x98);
+    flags |= kNoLines;  // bullets, crosshair and sight
+    if (solid == !(flags & kNoCollide)) return;
+    // What blocks a walker is a body made by the families of players and enemies. This one has only the limbs, which take
+    // hits but block nobody unless told to.
+    const uintptr_t shapes = Get<uint32_t>(reinterpret_cast<uintptr_t>(collide) + 0x54);
+    for (int i = 0, count = shapes ? Get<int>(shapes + 0x1f4) : 0; solid && i < count; ++i) {
+        const uintptr_t shape = Get<uint32_t>(Get<uint32_t>(shapes + uint32_t(i) * 4));
+        *reinterpret_cast<uint16_t*>(shape + 0x54) |= kGear;
+        if (Get<uint8_t>(shape + 0x70) == kCapsule) *reinterpret_cast<uint8_t*>(shape + 0x71) = kBlocks;
+    }
+    Function<ThisVoid>(solid ? 0x12eb40 : 0x12ebc0)(collide);
 }
 void __cdecl Noop(void*, void*) {}
 uint32_t __cdecl Query(void*, uint32_t) { return 0; }
@@ -104,6 +119,7 @@ struct Slot {
     bool drawHook = false;
     uint32_t renderMesh = 0;
     Pose pose;
+    Solid solid;
 } g_slots[coop::kMaxPeers];
 Retry g_retry[coop::kMaxPeers];
 
@@ -317,6 +333,29 @@ bool Owns(void* instance) {
     void* c = ObjectComponent(instance);
     return c && Get<int>(reinterpret_cast<uintptr_t>(c) + 0x34) == kFamily;
 }
+// Arrows and other missiles are bodies: the engine asks by collision category whether one may touch a thing.
+constexpr uint32_t kMissile = 10, kThing = 1, kMissileMeets = 0x4619f0;
+using MeetFn = bool (__cdecl*)(void*, uint8_t*, uint8_t*);
+bool OfFriend(const uint8_t* shape) {
+    void* const* owner = shape ? *reinterpret_cast<void* const* const*>(shape + 0x48) : nullptr;
+    return owner && *owner && Owns(*owner);
+}
+bool __cdecl MissileMeets(void* mesh, uint8_t* a, uint8_t* b) {
+    if (!Function<MeetFn>(kMissileMeets)(mesh, a, b)) return false;
+    if (!OfFriend(a) && !OfFriend(b)) return true;
+    Count(kLetThrough);
+    return false;
+}
+// The engine writes this table once, when the game starts.
+bool LetMissilesThrough() {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(g_base), physics = Get<uint32_t>(base + 0x1ddbaec), table = physics + 0x2c;
+    const uintptr_t cells[] = {table + (kMissile * 32 + kThing) * 8, table + (kThing * 32 + kMissile) * 8};
+    for (const uintptr_t cell : cells) if (Get<uint32_t>(cell) != base + kMissileMeets) return false;
+    for (const uintptr_t cell : cells) *reinterpret_cast<MeetFn*>(cell) = &MissileMeets;
+    return true;
+}
+bool g_mayBeSolid;
+
 void Remove(Slot& slot) {
     if (void* instance = Resolve(slot.handle)) {
         if (!Owns(instance)) { Count(kRemoved); slot = {}; return; }
@@ -382,6 +421,7 @@ void __thiscall Update(Callback*) {
         }
     }
     int visible = 0, animated = 0;
+    [[maybe_unused]] int solid = 0;
     VisualSource localVisual;
     const bool visualReady = active && instance && ReadVisualSource(instance, localVisual);
     for (int i = 0; i < coop::kMaxPeers; ++i) {
@@ -389,6 +429,8 @@ void __thiscall Update(Callback*) {
         coop::Snapshot remote = desired.remote[i];
         uint64_t peer = desired.peers[i];
         animation::Frame frame = desired.poses[i];
+        // Only the snapshot has all flags; the state in a pose lacks those the mod adds.
+        const bool passable = !g_mayBeSolid || (desired.localFlags & coop::Busy) || (remote.flags & (coop::Busy | coop::InScene | coop::Dead));
         if (animation::Valid(frame) && animation::SameActor(frame.state, remote)) remote = frame.state;
         if (desired.preview && i == 0 && !peer && active) {
             remote = local; remote.position[0] += 200.f; peer = ~uint64_t(0);
@@ -431,7 +473,8 @@ void __thiscall Update(Callback*) {
             }
             // Object initialization can reset flags after the family init callback.
             InitVisual(actor, nullptr);
-            MakePassable(actor);
+            SetSolid(actor, false);
+            slot.solid.Reset();
             slot.drawHook = InstallDraw(actor);
             if (!slot.drawHook) Log("models: drawable hook unavailable; static model only");
             AcquireSRWLockExclusive(&g_renderLock); g_render[i].initialized = false; ReleaseSRWLockExclusive(&g_renderLock);
@@ -456,6 +499,9 @@ void __thiscall Update(Callback*) {
         g_retry[i].Worked();
         KeepFromSave(reinterpret_cast<uintptr_t>(actor));
         Function<void (__cdecl*)(void*)>(0x313d30)(actor);
+        const bool blocks = slot.solid.Update(local.position, remote.position, slot.pose.position, passable);
+        SetSolid(actor, blocks);
+        solid += blocks;
         Vector pos{slot.pose.position[0], slot.pose.position[1], slot.pose.position[2], 0};
         Vector rot{0, 0, slot.pose.yaw, 0};
         Place(reinterpret_cast<uintptr_t>(actor), pos);
@@ -480,6 +526,9 @@ void __thiscall Update(Callback*) {
         }
         ++visible;
     }
+#ifdef TRCOOP_AUTOTEST
+    InterlockedExchange(&g_solid, solid);
+#endif
     if (InterlockedExchange(&g_visible, visible) != visible) Log("models: %d active instances", visible);
     if (InterlockedExchange(&g_animated, animated) != animated) Log("models: %d receiving animation", animated);
 }
@@ -492,6 +541,9 @@ bool Matches(const uint8_t* base) {
     // Exact entry/critical signatures checked on Steam build 9573671.
     const Signature signatures[] = {
         {0x3203c0, "\x53\x8b\xdc\x83\xec\x08\x83\xe4\xf0", 9},
+        {0x12eb40, "\x83\xa1\x98\x00\x00\x00\xf7", 7},
+        {0x12ebc0, "\x83\x89\x98\x00\x00\x00\x08", 7},
+        {0x4619f0, "\x55\x8b\xec\x8b\x45\x0c", 6},
         {0x1d5510, "\x55\x8b\xec\x8b\x0d", 5},
         {0x13ff90, "\x55\x8b\xec\x51\x89\x4d\xfc", 7},
         {0x298400, "\x8b\x40\x38\xc1\xe8\x0a\xa8\x01", 8},
@@ -522,27 +574,28 @@ bool Matches(const uint8_t* base) {
     return true;
 }
 
-void Publish(const coop::Peers& peers, uint32_t now, bool enabled) {
+void Publish(const coop::Peers& peers, const coop::Snapshot& local, uint32_t now, bool enabled) {
     if (!g_base) {
         g_base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
         if (!Matches(g_base)) { g_status = "unsupported build"; return; }
     }
     if (!g_registered && enabled) {
         if (strcmp(g_status.load(), "unsupported build") == 0 || g_faulted) return;
-        coop::Snapshot local;
-        if (!game::ReadSnapshot(g_base, &local)) { g_status = "waiting for level"; return; }
+        if (!(local.flags & coop::Playing)) { g_status = "waiting for level"; return; }
         const uintptr_t shell = Get<uint32_t>(reinterpret_cast<uintptr_t>(g_base) + 0x107c890);
         if (!shell || !FamilyAvailable()) { g_status = "engine not ready/family busy"; return; }
         if (!InstallRemovalFilter()) { g_status = "removal hook unavailable"; g_faulted = true; return; }
         Function<void (__cdecl*)(int, FamilyFn, FamilyFn, FamilyFn, FamilyFn, FamilyFn, QueryFn, MessageFn, FamilyFn)>
             (0x1d5510)(kFamily, InitVisual, Noop, Noop, Noop, Noop, Query, Message, Noop);
+        g_mayBeSolid = LetMissilesThrough();
+        if (!g_mayBeSolid) Log("models: arrows cannot be let through; friend models stay passable");
         CallEveryUpdate(g_callback);
         g_registered = true;
         g_status = "visual prototype";
         Log("models: registered visual family and game update callback");
     }
     Mailbox next;
-    next.at = now; next.enabled = enabled;
+    next.at = now; next.enabled = enabled; next.localFlags = local.flags;
 #ifdef TRCOOP_DEV
     next.preview = g_preview;
 #endif
@@ -583,6 +636,8 @@ bool LocalPose(uint32_t now, animation::Frame& out) {
 uint32_t Drawn() { return uint32_t(g_counts[kDrawn]); }
 uint32_t Spawned() { return uint32_t(g_counts[kSpawned]); }
 uint32_t Removed() { return uint32_t(g_counts[kRemoved]); }
+uint32_t LetThrough() { return uint32_t(g_counts[kLetThrough]); }
+int SolidNow() { return int(g_solid); }
 uint32_t BoneFaults() { return uint32_t(g_boneFaults); }
 #endif
 const char* Status() { return g_status.load(); }

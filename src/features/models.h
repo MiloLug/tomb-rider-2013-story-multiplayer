@@ -4,7 +4,8 @@
 
 namespace models {
 // Publishes desired poses. Engine mutation happens only in GameShell's update callback.
-void Publish(const coop::Peers& peers, uint32_t now, bool enabled);
+// local: with the flags this game sends to the others.
+void Publish(const coop::Peers& peers, const coop::Snapshot& local, uint32_t now, bool enabled);
 #ifdef TRCOOP_DEV
 void SetPreview(bool on);  // a copy of the local player beside them, without a friend
 #endif
@@ -18,6 +19,8 @@ int Animated();
 uint32_t Drawn();
 uint32_t Spawned();
 uint32_t Removed();
+uint32_t LetThrough();  // times a missile met a friend model and was not stopped
+int SolidNow();        // friend models that stand in the way
 uint32_t BoneFaults();  // deformed bones drawn on friend models since load
 #endif
 const char* Status();
