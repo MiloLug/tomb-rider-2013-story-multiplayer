@@ -193,6 +193,7 @@ static void MoveSteps() {
         {"forced-start", [](Seen& s) { ++s.missing; }}, {"forced-start", [](Seen& s) { s.lastFrame = false; }},
         {"forced-start", [](Seen& s) { s.piecesShown = false; }}, {"forced-start", [](Seen& s) { s.piecesBack = false; }}, {"forced-start", [](Seen& s) { s.offHome = 120; }}, {"forced-start", [](Seen& s) { s.fell = 122; }},
         {"cut-watch", [](Seen& s) { s.backAfter = 3000; }}, {"cut-hold", [](Seen& s) { s.backAfter = 3000; }},
+        {"actor-dies", [](Seen& s) { s.modelThere = false; }},
     };
     for (const auto& c : cases) {
         SharedWorld w = world();

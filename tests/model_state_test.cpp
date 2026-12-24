@@ -18,8 +18,20 @@ int main() {
     CHECK(pose.Update(local, &remote, .016f) && pose.position[0] == 200);
     remote.position[0] = 1500;
     CHECK(pose.Update(local, &remote, .016f) && pose.position[0] == 1500);
-    remote.position[0] = 2001;
+    remote.position[0] = 2201;
     CHECK(!pose.Update(local, &remote, .016f) && !pose.visible);
+    {   // on the border the model must not flicker
+        coop::Snapshot far = remote;
+        models::Pose edge;
+        far.position[0] = local.position[0] + 2100; far.position[1] = local.position[1]; far.position[2] = local.position[2];
+        CHECK(!edge.Update(local, &far, .016f));
+        far.position[0] = local.position[0] + 1990;
+        CHECK(edge.Update(local, &far, .016f));
+        far.position[0] = local.position[0] + 2100;
+        CHECK(edge.Update(local, &far, .016f));
+        far.position[0] = local.position[0] + 2210;
+        CHECK(!edge.Update(local, &far, .016f));
+    }
     remote.position[0] = 200;
     remote.flags |= coop::Dead;
     CHECK(pose.Update(local, &remote, .016f)); // remote death is a visual pose, not a local death event
@@ -47,6 +59,22 @@ int main() {
     CHECK(pose.Update(local, &remote, -1) && pose.position[0] == 100);
     CHECK(pose.Update(local, &remote, 100));
     CHECK(pose.position[0] > 100 && pose.position[0] < 180); // capped frame step
+    models::Retry retry;
+    uint32_t now = 0xfffffc00;  // the timer wraps during the first wait
+    CHECK(retry.Due(now));
+    uint32_t waited = 0;
+    for (int i = 0; i < 40; ++i) {
+        retry.Failed(now);
+        CHECK(retry.wait >= 1000 && retry.wait <= 30000 && retry.wait >= waited);
+        waited = retry.wait;
+        CHECK(!retry.Due(now) && !retry.Due(now + waited - 1) && retry.Due(now + waited));
+        now += waited;
+    }
+    CHECK(waited == 30000);
+    retry.Worked();
+    CHECK(retry.Due(now));
+    retry.Failed(now);
+    CHECK(retry.wait == 1000);
     printf("model_state_test: %s\n", failures ? "FAILED" : "ok");
     return failures != 0;
 }

@@ -80,6 +80,7 @@ Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sess
 - A paused game went on deciding, and its frozen enemies undid the damage of the others.
 - When both players reloaded and one reload fell into a connection gap, the enemies killed before stayed dead. A reload is now told again after the gap (`ReloadedEvent::age`, protocol 6).
 - A kill lost in a short gap was never repeated, so the enemy lived on in the other games.
+- One failed setup of a friend's model, as happens right after a reload, turned friend models off until the game was restarted. It is tried again now, first after 1 s, later up to 30 s apart (runs `20261224-010546` with the failure forced: passed; `20261224-011011` with the old behaviour: failed).
 - After a reload of the deciding game, offers made before its first list gave a second copy of an enemy.
 
 ## Limits

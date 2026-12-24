@@ -100,9 +100,9 @@ struct Slot {
     bool removing = false;
     bool drawHook = false;
     uint32_t renderMesh = 0;
-    uint32_t retryAt = 0;
     Pose pose;
 } g_slots[coop::kMaxPeers];
+Retry g_retry[coop::kMaxPeers];
 
 struct VisualSource {
     animation::Rig rig;
@@ -404,7 +404,7 @@ void __thiscall Update(Callback*) {
             Remove(slot); continue;
         }
         if (!slot.handle) {
-            if (slot.retryAt && int32_t(now - slot.retryAt) < 0) continue;
+            if (!g_retry[i].Due(now)) continue;
             // Omit optional modern components. The engine still initializes common model/transform
             // and legacy asset components; the custom family replaces all Player callbacks.
             uint32_t components[50]{};
@@ -416,8 +416,7 @@ void __thiscall Update(Callback*) {
             birth.streamId = streamId; birth.components = components;
             Log("models: spawning slot %d object %u stream %d", i, Get<uint32_t>(object + 12), streamId);
             actor = Function<void* (__cdecl*)(Birth*)>(0x3203c0)(&birth);
-            slot.retryAt = now + 5000;
-            if (!actor) { Log("models: spawn returned null"); continue; }
+            if (!actor) { g_retry[i].Failed(now); Log("models: spawn returned null"); continue; }
             slot.handle = Get<uint64_t>(reinterpret_cast<uintptr_t>(actor) + 0x50);
             slot.peer = peer; slot.sourceInstance = local.instance;
             slot.object = reinterpret_cast<void*>(object);
@@ -446,12 +445,12 @@ void __thiscall Update(Callback*) {
         if (!actor || !Owns(actor)) continue;
         if (!ConfigureVisual(actor, instance, slot)) {
             AcquireSRWLockExclusive(&g_renderLock); g_render[i].handle = 0; ReleaseSRWLockExclusive(&g_renderLock);
-            Log("models: visual configuration unavailable; removing slot %d", i);
+            g_retry[i].Failed(now);
+            Log("models: visual configuration unavailable; removing slot %d, next try in %u ms", i, unsigned(g_retry[i].wait));
             Remove(slot);
-            g_status = "visual configuration unavailable";
-            g_faulted = true;
             continue;
         }
+        g_retry[i].Worked();
         auto* component = static_cast<uint8_t*>(ObjectComponent(actor));
         *reinterpret_cast<uint32_t*>(component + 0x38) |= 0x400;
         Function<void (__cdecl*)(void*)>(0x313d30)(actor);

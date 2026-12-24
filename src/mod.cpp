@@ -9,6 +9,7 @@
 #include "link.h"
 #include "peers.h"
 #include "log.h"
+#include "model_state.h"
 #include "models.h"
 #include "npcs.h"
 #include "overlay.h"
@@ -174,7 +175,7 @@ void SendPose(uint32_t now) {
         for (int axis = 0; axis < 3; ++axis) {
             const float d = remote->position[axis] - frame.state.position[axis]; distance += d*d;
         }
-        if (distance > 2000.f*2000.f) continue;
+        if (distance > models::kKeepRange*models::kKeepRange) continue;
         animation::Chunk chunk;
         for (int part = 0; part < animation::Parts(frame.count); ++part)
             if (animation::MakeChunk(frame, sequence, part, chunk)) steam::SendPose(link.peer(), &chunk, sizeof chunk);

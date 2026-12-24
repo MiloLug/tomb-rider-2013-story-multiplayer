@@ -47,6 +47,7 @@ struct Seen {
     float offHome = 0, fell = 0; // sideways and down from where she stood before the forced scene; the ground may slope
     uint32_t backAfter = ~0u;       // ms from the cut to control, or to the start of the held scene
     bool reloaded = false;          // she died and is back
+    bool modelThere = true;         // the friend's model stands in the level
     char detail[200] = "";          // for the report
 };
 enum class Skip { never, noScene, noItem };
@@ -105,7 +106,7 @@ inline const SharedStep kMoveSteps[] = {
     {"cut-hold", Act::cutHold,
      [](const Seen& s, const Seen& b) { return s.acted && s.backAfter <= 1000 && s.forced == b.forced + 1 && s.lastFrame && !s.playing && s.ownInput; }, 1000, 60000, Skip::noScene},
     {"friend-returns", Act::friendDecides, Connected, 0, 15000, Skip::never},
-    {"actor-dies", Act::actorDies, [](const Seen& s, const Seen&) { return s.reloaded && s.connected && !s.watching && s.ownInput; }, 3000, 45000, Skip::never},
+    {"actor-dies", Act::actorDies, [](const Seen& s, const Seen&) { return s.reloaded && s.connected && !s.watching && s.ownInput && s.modelThere; }, 3000, 45000, Skip::never},
     {"random", Act::random, [](const Seen& s, const Seen&) { return s.acted; }, 0, 75000, Skip::never},
     {"friend-leaves", Act::disconnect, [](const Seen& s, const Seen&) { return !s.connected && s.ownInput; }, 500, 10000, Skip::never},
 };

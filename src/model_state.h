@@ -2,7 +2,15 @@
 #include "snapshot.h"
 
 namespace models {
-constexpr float kRange = 2000.f;
+constexpr float kRange = 2000.f, kKeepRange = 2200.f;  // shown from the first on, hidden beyond the second
+// When to create a friend's model again after it could not be set up. Right after a level load the source may not be
+// readable yet, so this never gives up.
+struct Retry {
+    uint32_t at = 0, wait = 0;
+    bool Due(uint32_t now) const { return !wait || int32_t(now - at) >= 0; }
+    void Failed(uint32_t now) { wait = !wait ? 1000 : wait < 16000 ? wait * 2 : 30000; at = now + wait; }
+    void Worked() { wait = 0; }
+};
 struct Pose {
     float position[3]{};
     float yaw = 0;
@@ -16,7 +24,8 @@ struct Pose {
             const float d = remote->position[i] - local.position[i]; distance += d*d;
             const float j = remote->position[i] - position[i]; jump += j*j;
         }
-        if (distance > kRange*kRange) { visible = false; return false; }
+        const float range = visible ? kKeepRange : kRange;
+        if (distance > range*range) { visible = false; return false; }
         const bool snap = !visible || identity != remote->instance || jump > 1000.f*1000.f;
         if (!isfinite(dt) || dt < 0) dt = 0;
         if (dt > .1f) dt = .1f;

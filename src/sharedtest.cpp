@@ -111,6 +111,9 @@ struct Moves {
     const char* problem;
     float turned[2], yawError, cameraTurned[2];
     float lastYaw, lastCamera;
+    int step;                    // of the turn on the spot
+    uint32_t stepAt;
+    float stepFrom;
     int half;                    // of the camera's way
     uint32_t drawnAt, drawnAfter;
     uint32_t walkTicks, unseenTicks;
@@ -189,11 +192,18 @@ void Turn(uint32_t t, float& x, float& y) {
     float degrees = 360.f * float(t) / kCircle;
     bool walk = true;
     if (t >= kCircle) {
-        const uint32_t step = (t - kCircle) / kStep, part = (t - kCircle) % kStep;
-        if (step >= 16) { g_moves.acted = true; return; }
-        degrees = step < 8 ? 45.f * float(step + 1) : 315.f - 45.f * float(step - 8);
-        walk = part < 300;
-        if (part >= 750)
+        Moves& m = g_moves;
+        uint32_t part = g_now - m.stepAt;
+        if (!m.stepAt || (part >= kStep && (m.turned[m.step >= 8] - m.stepFrom > 30 || part > 2 * kStep))) {
+            if (m.stepAt) ++m.step;
+            m.stepAt = g_now;
+            m.stepFrom = m.turned[m.step >= 8];
+            part = 0;
+        }
+        if (m.step >= 16) { m.acted = true; return; }
+        degrees = m.step < 8 ? 45.f * float(m.step + 1) : 315.f - 45.f * float(m.step - 8);
+        walk = part % kStep < 300;  // once more if the ground kept her from turning
+        if (part % kStep >= 750)
             if (const auto* seen = simpeer::Sees(g_now))
                 g_moves.yawError = fmaxf(g_moves.yawError, fabsf(Wrap((seen->yaw - mod::Local().yaw) * kDegrees)));
     }
@@ -581,6 +591,7 @@ selftest::Seen Look() {
     s.now = g_now;
     auto& world = mod::World();
     s.connected = simpeer::Connected();
+    s.modelThere = models::Visible() > 0;
     s.deciding = world.claim().deciding();
     s.following = world.claim().decider() && !s.deciding;
     s.alive = npcs::Alive();
@@ -679,7 +690,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
             Log("sharedtest: Lara is dead or the level is gone");
             EventMessage m{};
             m.type = EventType::reloaded;
-            m.reloaded = {coop::AreaHash(local.area), 0};
+            m.reloaded = {coop::AreaHash(local.area), 0, 0};
             simpeer::Tell(m);
         }
         return;
