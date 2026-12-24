@@ -19,7 +19,7 @@ constexpr Command kCommands[] = {
     {"friend-hurts", "n", Do::friendHurts}, {"friend-kills", "", Do::friendKills}, {"friend-scene", "n", Do::friendScene}, {"friend-scene-raw", "mm", Do::friendSceneRaw}, {"friend-scene-ends", "", Do::friendSceneEnds},
     {"friend-asks", "n", Do::friendAsks}, {"friend-looks", "nnnn", Do::friendLooks}, {"friend-dies", "", Do::friendDies}, {"friend-reloads", "", Do::friendReloads}, {"friend-quiet", "m", Do::friendQuiet},
     {"enemy", "?n", Do::enemy}, {"enemy-at", "nn", Do::enemyAt}, {"same-enemy", "", Do::sameEnemy}, {"hurt", "n", Do::hurt},
-    {"ask-scene", "n", Do::askScene}, {"drop-scene", "", Do::dropScene}, {"die", "", Do::die}, {"save", "", Do::save},
+    {"ask-scene", "n", Do::askScene}, {"drop-scene", "", Do::dropScene}, {"die", "", Do::die}, {"save", "", Do::save}, {"save-part", "", Do::savePart},
     {"level", "l", Do::level}, {"may-leave", "", Do::mayLeave},
 };
 // Any other action goes by its number.
@@ -167,7 +167,8 @@ void Runner::Step(uint32_t now, Host& host) {
     for (int n = 0; n < 50 && !finished_; ++n) {
         if (at_ == count_) { finished_ = true; return; }
         const Line& line = lines_[at_];
-        if (!entered_) { entered_ = true; enteredAt_ = now; }
+        const bool first = !entered_;
+        if (first) { entered_ = true; enteredAt_ = now; }
         const uint32_t elapsed = now - enteredAt_;
         size_t next = at_ + 1;
         switch (line.command->what) {
@@ -190,7 +191,7 @@ void Runner::Step(uint32_t now, Host& host) {
         case Do::end: if (--rounds_[line.partner] > 0) next = line.partner + 1; break;
         default: {
             const char* problem = nullptr;
-            const bool done = host.Carry(line, elapsed, &problem);
+            const bool done = host.Carry(line, first || elapsed ? elapsed : 1, &problem);
             if (problem) { Fail(problem); return; }
             if (!done) return;
         }

@@ -298,7 +298,7 @@ A world relocation shifts coordinates on the machine where the script ran it, so
 
 ### Data model
 
-`gSaveInfo` holds the live persistent world as a list of typed blocks plus a dead-object bit array. `SAVE_SaveGame` snapshots it into a second copy (`savedInfoTracker.savedSaveInfo`), and every reload restores from that copy. The global header (checkpoint, difficulty, birth ID counter, player data) is itself a block (`GlobalSave`).
+`gSaveInfo` holds the live persistent world as a list of typed blocks plus a dead-object bit array. `SAVE_SaveGame` snapshots it into a second copy (`savedInfoTracker.savedSaveInfo`), and every reload restores from that copy. The copy's address is at `0x1CDEC40`, and its first 8 bytes are the local time of the save (100 ns units). A partial save (both request flags set, `0x1CDEC44` and `0x1CDEC45`; `SAVE_RetroSave` `0x297B00`) writes progress and collectibles only and leaves that time alone (**local**, run `20261224-185941`). The global header (checkpoint, difficulty, birth ID counter, player data) is itself a block (`GlobalSave`).
 
 | Block type | Content |
 |---|---|

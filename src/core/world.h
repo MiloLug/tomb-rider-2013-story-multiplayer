@@ -19,7 +19,8 @@ constexpr uint32_t kSameOfferMs = 2000, kFirstListMs = 2000, kTellAgainMs = 3000
 constexpr uint32_t kSameBodyMs = 5000;
 constexpr float kSameBodyRange = 600.f;
 constexpr int kBirthTries = 3;
-constexpr size_t kOpenMax = 8, kDeathMax = 512;
+constexpr size_t kOpenMax = 8, kDeathMax = 512, kHitMax = 96, kMarks = kMaxPeers + 1;
+constexpr uint32_t kSureAliveMs = kUnpairedMs + 1000;
 
 // FNV-1a 32; 0 means unknown and is never returned for a non-empty name.
 uint32_t AreaHash(const char* area);
@@ -36,6 +37,8 @@ struct NpcEntry {
     uint32_t originId;    // set on a copy made for another machine's offer: that machine's id
     uint32_t originPeer;  // and its account
 };
+// Every game numbers its hits. The health in a list contains those of this account up to this number; account 0: unused.
+struct HitMark { uint32_t account, number; };
 enum class NpcKind : uint8_t { list = 1, offer = 2 };
 struct NpcMessage {
     uint32_t magic;
@@ -45,21 +48,24 @@ struct NpcMessage {
     uint32_t count;  // entries in this part
     uint32_t area;
     uint32_t sequence;
+    HitMark marks[kMarks];
     NpcEntry entries[kNpcPerPart];
 };
-constexpr size_t kNpcHeader = 20;
+constexpr size_t kNpcHeader = 20 + 8 * kMarks;
 static_assert(sizeof(NpcEntry) == 40 && sizeof(NpcMessage) == kNpcHeader + 40 * kNpcPerPart, "wire size; bump kProtocol on change");
 
 // Bytes written to out, 0 on invalid arguments.
 size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int parts, const NpcEntry* entries, size_t count,
-                  NpcMessage& out);
+                  const HitMark* marks, NpcMessage& out);  // marks: kMarks of them, or nullptr
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive };
 enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
-struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed; };  // id: the deciding game's
+struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed, number; };  // id: the deciding game's; number: see HitMark
+struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy lives in the sender's game
 // again: a death already on record was repeated in the deciding game after a reload, so it makes no new record.
-struct DeathEvent { uint32_t id, object; float position[3]; uint32_t area, again, age; };  // age: ms since it happened
+// open: not dead in the sender's own game, which only heard of it or went back to an earlier save. age: ms since it happened.
+struct DeathEvent { uint32_t id, object; float position[3]; uint32_t area, again, age, open; };
 struct ItemEvent { uint32_t object, type; };
 struct TraitEvent { uint32_t id; };
 // Level pieces ("stream layers") of one unit that are switched on; bit = layer + 1, bit 0 is the part always there.
@@ -101,6 +107,7 @@ struct EventMessage {
         StruggleEvent struggle;
         ReloadedEvent reloaded;
         LooksEvent looks;
+        AliveEvent alive;
     };
 };
 constexpr size_t kEventHeader = 8;
@@ -124,11 +131,13 @@ public:
     bool Receive(const NpcMessage& message, uint32_t now);
     const NpcEntry* entries() const { return done_; }
     size_t count() const { return doneCount_; }
+    const HitMark* marks() const { return marks_; }
     uint32_t area() const { return area_; }
     void Reset() { *this = {}; }
 
 private:
     NpcEntry parts_[kNpcParts][kNpcPerPart]{}, done_[kNpcMax]{};
+    HitMark marks_[kMarks]{};
     uint8_t counts_[kNpcParts]{};
     uint32_t have_ = 0, sequence_ = 0, area_ = 0, doneSequence_ = 0, heardAt_ = 0;
     size_t doneCount_ = 0;
@@ -190,6 +199,15 @@ public:
     void Add(const DeathEvent& death, uint64_t teller, bool used, uint32_t now);
     // Marks and returns an unused record of this type within kPairRange, nearest first.
     bool Take(uint32_t area, uint32_t object, const float position[3], uint32_t now);
+    // The same for a living NPC that may be the dead one. A record counts only once it was known for kUnpairedMs, so that
+    // others can say that theirs lives, and not when it is older than aliveAt, when the NPC was last known alive elsewhere.
+    bool TakeFor(uint32_t area, uint32_t object, const float position[3], const uint32_t* aliveAt, uint32_t now);
+    // Whether an unused record fits, and when the latest of them was heard. Leaves out what is dead in the game of `except`.
+    bool Open(uint32_t area, uint32_t object, const float position[3], uint64_t except, uint32_t* heardAt) const;
+    // Whether something within `range` died here that lives in the game of `peer`.
+    bool DeadOnlyHere(uint32_t area, uint32_t object, const float position[3], float range, uint64_t peer) const;
+    // That game went back to a checkpoint or left: what is dead there is unknown.
+    void PeerReloaded(uint64_t peer);
     // The local world went back to the checkpoint taken at `since`: later deaths did not happen here any more.
     void Reopen(uint32_t area, uint32_t since);
     // Nobody in the area remembers what died from `since` to `until`.
@@ -197,14 +215,19 @@ public:
     size_t size() const { return count_; }
     const DeathEvent& at(size_t i) const { return entries_[i].death; }
     uint32_t when(size_t i) const { return entries_[i].at; }
+    bool used(size_t i) const { return entries_[i].used; }
 
 private:
     // at: when it died. usedAt: when it died in this game, which a reload to an earlier checkpoint undoes.
     // others: the same death as further games told it, at most once each.
     struct Told { uint64_t teller; uint32_t id; float position[3]; };
-    struct Entry { DeathEvent death; uint64_t teller; uint32_t at, usedAt; bool used; Told others[kMaxPeers]; size_t otherCount; } entries_[kDeathMax]{};
+    struct Entry { DeathEvent death; uint64_t teller; uint32_t at, usedAt, heardAt; bool used; Told others[kMaxPeers]; size_t otherCount; uint64_t deadIn[kMaxPeers + 1]; } entries_[kDeathMax]{};
+    static bool Fits(const Entry& e, uint32_t area, uint32_t object, const float position[3]);
+    Entry* Nearest(uint32_t area, uint32_t object, const float position[3], const uint32_t* aliveAt, const uint32_t* now);
     static bool Knows(const Entry& e, const DeathEvent& death);
     static bool ToldBy(const Entry& e, uint64_t teller);
+    static void SetDeadIn(Entry& e, uint64_t peer, bool dead);
+    static bool DeadIn(const Entry& e, uint64_t peer);
     size_t count_ = 0;
 };
 
@@ -218,7 +241,7 @@ struct NpcOrders {
     uint32_t kills[kNpcMax], removals[kNpcMax];
     Birth births[kOpenMax];
     size_t driveCount = 0, healthCount = 0, killCount = 0, removalCount = 0, birthCount = 0;
-    EventMessage events[kNpcMax];  // damage to the deciding game, deaths to everyone
+    EventMessage events[kNpcMax];  // deaths to everyone, the others to the deciding game
     size_t eventCount = 0;
     NpcEntry offers[kOpenMax];
     size_t offerCount = 0;
@@ -233,17 +256,22 @@ public:
     // lara: the local player's position. Orders repeat every step until the locals show their effect.
     void Step(uint32_t now, uint32_t area, bool deciding, const float lara[3], const LocalNpc* locals, size_t count,
               DeathLog& deaths, NpcOrders& out);
-    void SetShared(const NpcEntry* entries, size_t count, uint32_t now);
+    // marks: kMarks of the list. metAt: when the link to the deciding game began.
+    void SetShared(uint64_t decider, const NpcEntry* entries, size_t count, const HitMark* marks, uint32_t metAt, uint32_t now);
+    // kMaxPeers accounts, 0 for an empty slot: their marks are kept.
+    void SetFriends(const uint32_t* accounts) { for (int i = 0; i < kMaxPeers; ++i) friends_[i] = accounts[i]; }
     // Deciding game: another machine's NPC that has no counterpart here.
     void Offer(uint64_t from, const NpcEntry& entry, uint32_t now);
-    // Deciding game: damage reported by another machine.
-    void Damage(const DamageEvent& damage);
+    // Deciding game, also before its first step as one: damage reported by another machine.
+    void Damage(uint64_t from, const DamageEvent& damage);
+    // Deciding game: the NPC lives in another machine's game too.
+    void Alive(uint32_t id, uint32_t now);
     // An id of the deciding game died.
     void Death(uint32_t sharedId);
     // Whether that death happens on this machine too: the id is paired here.
     bool SharedDies(uint32_t sharedId) const;
-    // Another machine decides now: every pair is dissolved, copies made here stay as local NPCs.
-    void Forget(uint32_t now);
+    // Another machine decides now, or this one: every pair is dissolved, copies made here stay as local NPCs.
+    void Forget(uint32_t now, bool deciding);
     // False once a birth order lapsed, because its NPC died, left or was paired meanwhile.
     bool Wanted(uint32_t key) const;
     // Answer to NpcOrders::Birth; local 0 means it could not be created now. False: not wanted any more, remove it.
@@ -251,6 +279,7 @@ public:
     // That machine's engine hands out its NPC ids again.
     void PeerReloaded(uint64_t peer);
     size_t List(NpcEntry* out) const;
+    void Marks(HitMark (&out)[kMarks]) const;  // of that list
     void Clear();
     size_t paired() const;
     size_t missing() const { return missing_; }
@@ -259,17 +288,29 @@ public:
 private:
     struct Local {
         LocalNpc npc;
-        uint32_t shared, since, originId, originPeer, hurtAt, diedAt;
-        int32_t hp, ordered, pending, owed;  // last seen; last order; damage sent and not yet in the list; reported by others
-        bool birthed, dead, kill, repeat, seen, untold;  // untold: died here before it had a counterpart to report
+        uint32_t shared, since, originId, originPeer, hurtAt, diedAt, aliveAt;  // aliveAt: valid with aliveElsewhere
+        int32_t hp, ordered, owed;  // last seen; last order; reported by others
+        bool birthed, dead, kill, repeat, seen, aliveElsewhere, toldAlive, judged, doubtful, untold;  // untold: died here before it had a counterpart to report
     };
-    struct Shared { NpcEntry entry; uint32_t since, local; bool dead, failed, listed, told; };  // told: its death was reported from here, unpaired
+    struct Shared { NpcEntry entry; uint32_t since, firstAt, local; bool dead, failed, listed, told; };  // told: its death was reported from here, unpaired
     struct Birthing {
         uint32_t key, shared, originId, originPeer, at, local;
         NpcEntry entry;
         int tries;
         bool sent;
     };
+    // Damage done in this game. It is kept after the deciding game counted it, because the next one may not have seen that.
+    // number: 0 until it is told or this game decides, then fixed; hits_ and the messages keep the numbers in order.
+    struct Hit { uint32_t local, number, at; int32_t amount; bool untold, contained; };
+    void SetMark(HitMark (&marks)[kMarks], HitMark mark) const;
+    static const HitMark* MarkOf(const HitMark* marks, uint32_t account);
+    void AddHit(const Local& local, int32_t amount, uint32_t now);
+    void DropHits(uint32_t local);
+    int32_t NotContained(uint32_t local) const;
+    void CompareHits(const HitMark* marks, uint32_t metAt);
+    void TellHits(NpcOrders& out, uint32_t now);
+    void TellHit(size_t i, uint32_t shared, NpcOrders& out);
+    void TellAlive(Local& local, const Shared& shared, uint32_t area, const DeathLog& deaths, NpcOrders& out);
     Local* FindLocal(uint32_t id);
     Shared* FindShared(uint32_t id);
     void Pair(Local& local, Shared& shared);
@@ -291,9 +332,15 @@ private:
     size_t localCount_ = 0, sharedCount_ = 0, missing_ = 0;
     unsigned nextFailed_ = 0;
     uint32_t nextKey_ = 0;
-    uint64_t self_;
+    uint64_t self_, decider_ = 0;  // decider_: who sent the latest list
+    uint32_t friends_[kMaxPeers]{};
     bool deciding_ = false;
     uint32_t listedAt_ = 0;  // of the latest list
+    Hit hits_[kHitMax]{};
+    size_t hitCount_ = 0;
+    uint32_t number_ = 0;  // of this game's last hit
+    HitMark marks_[kMarks]{}, listed_[kMarks]{};  // contained in the local health; in the latest list
+    bool newDecider_ = true, newList_ = false;
 };
 
 // Story item types and abilities the local player gained, or a connected friend has. A friend's entries go with the link.
@@ -347,7 +394,8 @@ public:
     World(WorldSendFn send, void* ctx) : send_(send), ctx_(ctx) {}
     void SetSelf(uint64_t self);
     // Every tick, after Peers::Tick.
-    void Tick(uint32_t now, const Peers& peers, const Snapshot& local);
+    // savedAt: identifies the save a reload would go back to, 0 when unknown.
+    void Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64_t savedAt);
     void ReceiveNpcs(const Peers& peers, uint64_t from, const void* data, size_t size, uint32_t now);
     // True when message holds a valid event of a linked peer that the caller has to act on too (scenes, inputs, items, traits, reloads).
     bool ReceiveEvent(const Peers& peers, uint64_t from, const void* data, size_t size, uint32_t now, EventMessage& message);
@@ -365,6 +413,8 @@ public:
     uint32_t reloads() const { return reloads_; }
     // Rises whenever play stopped, also for another level or save.
     uint32_t leaves() const { return leaves_; }
+    // Rises with every new checkpoint or save.
+    uint32_t checkpoints() const { return checkpoints_; }
 
 private:
     void Send(uint64_t to, EventMessage& message);
@@ -379,6 +429,7 @@ private:
     ItemSet items_;
     NpcAssembler lists_[kMaxPeers];
     uint64_t listPeer_[kMaxPeers]{}, greeted_[kMaxPeers]{};
+    uint32_t metAt_[kMaxPeers]{};
     struct Reload { uint32_t at, area; };  // at 0: none heard of
     Reload reload_{}, peerReload_[kMaxPeers]{};
     uint32_t peerArea_[kMaxPeers]{};  // where that friend last played
@@ -386,7 +437,8 @@ private:
     size_t offerCount_ = 0;
     uint32_t notDecidingAt_ = 0;  // the last time this game did not decide
     bool paused_ = false;
-    uint32_t sequence_ = 0, sentAt_ = 0, checkpointAt_ = 0, reopenedFrom_ = 0, reloads_ = 0, leaves_ = 0, playedArea_ = 0;
+    uint32_t sequence_ = 0, sentAt_ = 0, checkpointAt_ = 0, reopenedFrom_ = 0, reloads_ = 0, leaves_ = 0, playedArea_ = 0, checkpoints_ = 0;
+    uint64_t savedAt_ = 0;
     int32_t checkpointUnit_ = -1, checkpoint_ = -1;
     uint64_t followed_ = 0;
     PlayGap gap_;

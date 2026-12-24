@@ -42,6 +42,7 @@ struct Memory {
         char wrongField[128]{}; Put(0x1ddbe90 + 0x24, wrongField);
         char area[128] = "ac_forest"; area[40] = 'x'; Put(0x1ddbe90 + 0x109, area);
         Put(0x1cdd544, uint32_t(0x60000)); Put(0x60090, int32_t(12)); Put(0x60094, int32_t(7));
+        Put(0x1cdec40, uint32_t(0x70000)); Put(0x70000, uint64_t(0x1dc0000000000005));
     }
     bool Capture(coop::Snapshot& out) { calls = 0; return game::Capture(Read, this, 0, &out, &info); }
 };
@@ -53,11 +54,12 @@ int main() {
     CHECK(s.flags == (coop::Playing | coop::Checkpoint) && s.checkpoint == 7);
     CHECK(s.area[40] == 0);
     CHECK(strcmp(s.area, "ac_forest") == 0 && strcmp(m.info.reason, "ok") == 0);
+    CHECK(m.info.savedAt == 0x1dc0000000000005);
     const int reads = m.calls;
     // Every failed guarded read must either invalidate the sample or omit optional checkpoint data.
     for (int i = 1; i <= reads; ++i) {
         Memory broken; broken.failAt = i;
-        if (broken.Capture(s)) CHECK(!(s.flags & coop::Checkpoint));
+        if (broken.Capture(s)) CHECK(!(s.flags & coop::Checkpoint) != !broken.info.savedAt);
         else {
             CHECK(!s.flags && s.instance == 0 && s.area[0] == 0);
             CHECK(strcmp(broken.info.reason, "ok") != 0 && broken.info.failedAddress != 0);

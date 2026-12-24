@@ -93,6 +93,8 @@ const SeenValue kSeen[] = {
     {"enemy-health", EnemyHealth},
     {"enemy-distance", EnemyDistance},
     {"enemy-shared", [] { return double(stage::target && mod::World().book().SharedOf(stage::target) == stage::kMirror); }},
+    {"deaths", [] { return double(mod::World().deaths().size()); }},
+    {"checkpoints", [] { return double(mod::World().checkpoints()); }},
     {"friend", [] { return double(simpeer::Connected()); }},
     {"friend-enemy-health", FriendEnemyHealth},
     {"friend-enemies", [] { return double(simpeer::Alive()); }},
@@ -175,7 +177,7 @@ struct GameHost : script::Host {
 private:
     float target_[3];
     uint32_t arrivals_ = 0;
-    bool asking_ = false;  // t can stay 0 for several ticks
+    bool asking_ = false;
     bool ToLevel(const char* name, uint32_t t, const char** problem) {
         if (!g_leaving) {
             if (!g_alive) { if (t > kLevelMs) *problem = "Lara is not there to leave"; return false; }
@@ -272,6 +274,12 @@ private:
         }
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
         case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;
+        case Do::savePart: {
+            const uint8_t requested = 1;  // the save, and that it is a partial one
+            memcpy(reinterpret_cast<void*>(engine::Base() + 0x1cdec44), &requested, 1);
+            memcpy(reinterpret_cast<void*>(engine::Base() + 0x1cdec45), &requested, 1);
+            return true;
+        }
         default: *problem = "not a command for the game"; return true;
         }
     }

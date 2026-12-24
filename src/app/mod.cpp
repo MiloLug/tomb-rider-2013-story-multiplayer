@@ -333,7 +333,7 @@ void Tick() {
     if (ready) g_peers.Tick(now, shooting, g_local);
     if (ready) {
         g_world.SetSelf(steam::Self());
-        g_world.Tick(now, g_peers, g_local);
+        g_world.Tick(now, g_peers, g_local, g_capture.savedAt);
     }
     LogWorld();
     npcs::Publish(g_world, g_peers, g_local);

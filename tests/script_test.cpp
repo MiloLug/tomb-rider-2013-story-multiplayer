@@ -64,6 +64,16 @@ static void WrongScripts() {
     Refuses(longest, "not a level name");
 }
 
+// Two ticks can fall in one step of the system clock; a command must not start twice.
+static void StartsOnce() {
+    Play p("press jump 200");
+    p.game.takes = 50;
+    for (int i = 0; i < 3; ++i) p.runner.Step(p.now, p.game);
+    CHECK(p.game.carried == 1);
+    p.Run(50);
+    CHECK(p.runner.finished());
+}
+
 static void InOrder() {
     Play p("# a comment\r\n  press jump 200  # with one behind\r\nwalk 90 500\r\npress 7\r\n");
     p.game.takes = 200;
@@ -167,7 +177,7 @@ static void Problems() {
 }
 
 int main() {
-    WrongScripts(); InOrder(); Levels(); FriendCommands(); Waits(); Compares(); AgainstAnother(); SinceTheMark(); Repeats(); LeavesALoop(); Problems();
+    WrongScripts(); StartsOnce(); InOrder(); Levels(); FriendCommands(); Waits(); Compares(); AgainstAnother(); SinceTheMark(); Repeats(); LeavesALoop(); Problems();
     printf(failures ? "script_test: FAILED\n" : "script_test: ok\n");
     return failures != 0;
 }

@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 
 namespace coop {
 namespace {
@@ -41,7 +42,7 @@ bool Linked(const Peers& peers, uint64_t from) {
 }
 
 size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int parts, const NpcEntry* entries, size_t count,
-                  NpcMessage& out) {
+                  const HitMark* marks, NpcMessage& out) {
     if (!area || part < 0 || part >= parts || parts > int(kNpcParts) || count > kNpcPerPart) return 0;
     memset(&out, 0, sizeof out);
     out.magic = kNpcMagic;
@@ -52,6 +53,7 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
     out.count = uint32_t(count);
     out.area = area;
     out.sequence = sequence;
+    if (marks) memcpy(out.marks, marks, sizeof out.marks);
     if (count) memcpy(out.entries, entries, count * sizeof *entries);
     return kNpcHeader + count * sizeof *entries;
 }
@@ -84,6 +86,7 @@ size_t EventSize(const EventMessage& m) {
     case EventType::struggle: return kEventHeader + sizeof m.struggle;
     case EventType::reloaded: return kEventHeader + sizeof m.reloaded;
     case EventType::looks: return m.looks.count <= kLookMax ? kEventHeader + kLooksHeader + m.looks.count * sizeof(LookEntry) : 0;
+    case EventType::alive: return kEventHeader + sizeof m.alive;
     }
     return 0;
 }
@@ -111,9 +114,10 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
     case EventType::damage:
         return out.damage.id && out.damage.id <= INT_MAX && out.damage.amount >= 0 && out.damage.amount <= 10000000 &&
                out.damage.killed <= 1 && (out.damage.amount || out.damage.killed);
+    case EventType::alive: return out.alive.id && out.alive.id <= INT_MAX;
     case EventType::death:
         return out.death.id && out.death.id <= INT_MAX && out.death.object && out.death.object <= 0xffff && out.death.area &&
-               out.death.again <= 1 && Finite(out.death.position, 3, kFar);
+               out.death.again <= 1 && out.death.open <= 1 && Finite(out.death.position, 3, kFar);
     case EventType::item: return out.item.object && out.item.object <= 0xffff && SharedItemType(out.item.type);
     case EventType::trait: return out.trait.id < kTraitCount;
     case EventType::scene:
@@ -155,6 +159,7 @@ bool NpcAssembler::Receive(const NpcMessage& m, uint32_t now) {
         memcpy(done_ + doneCount_, parts_[part], counts_[part] * sizeof(NpcEntry));
         doneCount_ += counts_[part];
     }
+    memcpy(marks_, m.marks, sizeof marks_);
     have_ = 0;
     any_ = true;
     doneSequence_ = m.sequence;
@@ -194,7 +199,7 @@ void AreaClaim::Update(uint32_t now, uint32_t area, bool paused) {
     if (deciding()) {
         if (lowest && lowest < self_) decider_ = lowest;
         for (const auto& claim : claims_)
-            if (paused && claim.peer && claim.area == area_ && int32_t(claim.at - playedAt_) > 0) decider_ = claim.peer;
+            if (paused && claim.peer && claim.area == area_ && now - claim.at <= kClaimLostMs && int32_t(claim.at - playedAt_) > 0) decider_ = claim.peer;
     } else if (lowest) decider_ = lowest;
     else if (decider_ || now - enteredAt_ >= kClaimWaitMs) decider_ = self_;
 }
@@ -213,9 +218,26 @@ bool DeathLog::ToldBy(const Entry& e, uint64_t teller) {
     return told;
 }
 
+void DeathLog::SetDeadIn(Entry& e, uint64_t peer, bool dead) {
+    size_t at = 0;
+    while (at < kMaxPeers && e.deadIn[at] != peer) ++at;
+    if (!dead && e.deadIn[at] != peer) return;
+    memmove(e.deadIn + 1, e.deadIn, at * sizeof *e.deadIn);
+    e.deadIn[0] = dead ? peer : 0;
+}
+
+bool DeathLog::DeadIn(const Entry& e, uint64_t peer) {
+    for (uint64_t each : e.deadIn) if (peer && each == peer) return true;
+    return false;
+}
+
+void DeathLog::PeerReloaded(uint64_t peer) {
+    for (size_t i = 0; i < count_; ++i) SetDeadIn(entries_[i], peer, false);
+}
+
 void DeathLog::Add(const DeathEvent& death, uint64_t teller, bool used, uint32_t now) {
     // Both sides send all their records at every connect; a second copy would kill one more enemy.
-    for (size_t i = 0; i < count_; ++i) if (Knows(entries_[i], death)) return;
+    for (size_t i = 0; i < count_; ++i) if (Knows(entries_[i], death)) { SetDeadIn(entries_[i], teller, !death.open); return; }
     // While the deciding game changes, both the old and the new one may tell the same death, each with its own id.
     Entry* same = nullptr;
     float least = kSameBodyRange * kSameBodyRange;
@@ -230,26 +252,60 @@ void DeathLog::Add(const DeathEvent& death, uint64_t teller, bool used, uint32_t
         Told& told = same->others[same->otherCount++];
         told = {teller, death.id, {death.position[0], death.position[1], death.position[2]}};
         if (used && !same->used) { same->used = true; same->usedAt = now; }
+        SetDeadIn(*same, teller, !death.open);
         return;
     }
     if (count_ == kDeathMax) {
         memmove(entries_, entries_ + 1, (kDeathMax - 1) * sizeof *entries_);
         --count_;
     }
-    entries_[count_++] = {death, teller, now - death.age, now, used, {}, 0};
+    entries_[count_++] = {death, teller, now - death.age, now, now, used, {}, 0, {}};
+    SetDeadIn(entries_[count_ - 1], teller, !death.open);
+}
+
+bool DeathLog::Fits(const Entry& e, uint32_t area, uint32_t object, const float position[3]) {
+    return !e.used && e.death.area == area && e.death.object == object && Within(e.death.position, position, kPairRange);
+}
+
+// now: nullptr takes a record however short it is known.
+DeathLog::Entry* DeathLog::Nearest(uint32_t area, uint32_t object, const float position[3], const uint32_t* aliveAt, const uint32_t* now) {
+    Entry* best = nullptr;
+    for (size_t i = 0; i < count_; ++i) {
+        Entry& e = entries_[i];
+        if (!Fits(e, area, object, position) || (now && *now - e.heardAt < kUnpairedMs) || (aliveAt && int32_t(e.at - *aliveAt) < 0)) continue;
+        if (!best || Squared(e.death.position, position) <= Squared(best->death.position, position)) best = &e;
+    }
+    return best;
 }
 
 bool DeathLog::Take(uint32_t area, uint32_t object, const float position[3], uint32_t now) {
-    Entry* best = nullptr;
-    float least = kPairRange * kPairRange;
+    Entry* found = Nearest(area, object, position, nullptr, nullptr);
+    if (found) { found->used = true; found->usedAt = now; }
+    return found != nullptr;
+}
+
+bool DeathLog::TakeFor(uint32_t area, uint32_t object, const float position[3], const uint32_t* aliveAt, uint32_t now) {
+    Entry* found = Nearest(area, object, position, aliveAt, &now);
+    if (found) { found->used = true; found->usedAt = now; }
+    return found != nullptr;
+}
+
+bool DeathLog::Open(uint32_t area, uint32_t object, const float position[3], uint64_t except, uint32_t* heardAt) const {
+    bool open = false;
     for (size_t i = 0; i < count_; ++i) {
-        Entry& e = entries_[i];
-        if (e.used || e.death.area != area || e.death.object != object) continue;
-        const float distance = Squared(e.death.position, position);
-        if (distance <= least) { least = distance; best = &e; }
+        if (!Fits(entries_[i], area, object, position) || DeadIn(entries_[i], except)) continue;
+        if (!open || int32_t(entries_[i].heardAt - *heardAt) > 0) *heardAt = entries_[i].heardAt;
+        open = true;
     }
-    if (best) { best->used = true; best->usedAt = now; }
-    return best != nullptr;
+    return open;
+}
+
+bool DeathLog::DeadOnlyHere(uint32_t area, uint32_t object, const float position[3], float range, uint64_t peer) const {
+    for (size_t i = 0; i < count_; ++i) {
+        const Entry& e = entries_[i];
+        if (e.used && e.death.area == area && e.death.object == object && Within(e.death.position, position, range) && !DeadIn(e, peer)) return true;
+    }
+    return false;
 }
 
 void DeathLog::Reopen(uint32_t area, uint32_t since) {
@@ -286,14 +342,16 @@ size_t NpcBook::paired() const {
 }
 
 void NpcBook::Clear() {
-    localCount_ = sharedCount_ = 0;
+    localCount_ = sharedCount_ = hitCount_ = 0;
+    memset(marks_, 0, sizeof marks_);  // the enemies of the save were never hit by anyone
+    newList_ = false;
     for (auto& birth : births_) birth = {};
 }
 
 void NpcBook::Pair(Local& local, Shared& shared) {
     local.shared = shared.entry.id;
     shared.local = local.npc.id;
-    local.pending = 0;
+    local.toldAlive = local.judged = false;
 }
 
 void NpcBook::Unpair(Local& local, uint32_t now) {
@@ -304,11 +362,11 @@ void NpcBook::Unpair(Local& local, uint32_t now) {
     }
     local.shared = 0;
     local.since = now;
-    local.pending = 0;
 }
 
 void NpcBook::DropLocal(size_t i, uint32_t now) {
     Unpair(locals_[i], now);
+    DropHits(locals_[i].npc.id);
     locals_[i] = locals_[--localCount_];
 }
 
@@ -325,17 +383,155 @@ void NpcBook::Adopt(Local& local) {
     }
 }
 
+const HitMark* NpcBook::MarkOf(const HitMark* marks, uint32_t account) {
+    for (size_t i = 0; i < kMarks; ++i) if (account && marks[i].account == account) return &marks[i];
+    return nullptr;
+}
+
+// The latest change stands last. With all taken, the oldest goes that belongs to nobody connected.
+void NpcBook::SetMark(HitMark (&marks)[kMarks], HitMark mark) const {
+    size_t at = kMarks;
+    for (size_t i = kMarks; i-- > 0;) if (marks[i].account == mark.account) at = i;
+    if (at == kMarks) for (size_t i = 0; i < kMarks; ++i) if (!marks[i].account) at = i;
+    if (at == kMarks) {
+        at = 0;
+        for (size_t i = kMarks; i-- > 0;) {
+            bool needed = marks[i].account == Account(self_);
+            for (uint32_t account : friends_) needed |= marks[i].account == account;
+            if (!needed) at = i;
+        }
+    }
+    memmove(marks + at, marks + at + 1, (kMarks - 1 - at) * sizeof *marks);
+    marks[kMarks - 1] = mark;
+}
+
+void NpcBook::AddHit(const Local& local, int32_t amount, uint32_t now) {
+    if (hitCount_ == kHitMax) {
+        size_t old = 0;
+        while (old < hitCount_ && !hits_[old].contained) ++old;
+        if (old == hitCount_) old = 0;
+        --hitCount_;
+        memmove(hits_ + old, hits_ + old + 1, (hitCount_ - old) * sizeof *hits_);
+    }
+    hits_[hitCount_++] = {local.npc.id, deciding_ ? ++number_ : 0, now, amount, !deciding_, false};
+}
+
+void NpcBook::DropHits(uint32_t local) {
+    size_t kept = 0;
+    for (size_t i = 0; i < hitCount_; ++i) if (hits_[i].local != local) hits_[kept++] = hits_[i];
+    hitCount_ = kept;
+}
+
+int32_t NpcBook::NotContained(uint32_t local) const {
+    int32_t sum = 0;
+    for (size_t i = 0; i < hitCount_; ++i) if (hits_[i].local == local && !hits_[i].contained) sum += hits_[i].amount;
+    return sum;
+}
+
+// Which of this game's hits the latest list contains. With a new deciding game all others have to be told again.
+void NpcBook::CompareHits(const HitMark* marks, uint32_t metAt) {
+    const HitMark* own = MarkOf(marks, Account(self_));
+    size_t kept = 0;
+    for (size_t i = 0; i < hitCount_; ++i) {
+        Hit hit = hits_[i];
+        const bool contained = own && hit.number && int32_t(hit.number - own->number) <= 0;
+        if (newDecider_) {
+            // Without a mark it never followed a game that knew this one: its enemies have a history of their own.
+            if (!own && int32_t(hit.at - metAt) < 0) continue;
+            hit.contained = contained;
+            hit.untold = !contained;
+        } else if (!hit.untold) hit.contained |= contained;
+        hits_[kept++] = hit;
+    }
+    hitCount_ = kept;
+    newDecider_ = false;
+}
+
+void NpcBook::TellHit(size_t i, uint32_t shared, NpcOrders& out) {
+    Hit hit = hits_[i];
+    hit.untold = false;
+    if (hit.number) hits_[i] = hit;
+    else {
+        hit.number = ++number_;
+        memmove(hits_ + i, hits_ + i + 1, (hitCount_ - 1 - i) * sizeof *hits_);
+        hits_[hitCount_ - 1] = hit;
+    }
+    EventMessage& m = out.events[out.eventCount++];
+    m.type = EventType::damage;
+    m.damage = {shared, hit.amount, 0, hit.number};
+}
+
+void NpcBook::TellHits(NpcOrders& out, uint32_t now) {
+    // First those another deciding game was told already: after a higher number they would count as contained.
+    for (int pass = 0; pass < 2; ++pass)
+        for (size_t i = 0, left = hitCount_; left-- > 0 && out.eventCount < kNpcMax;) {
+            const bool again = pass == 0;
+            if (!hits_[i].untold || (hits_[i].number != 0) != again) { ++i; continue; }
+            Local* local = FindLocal(hits_[i].local);
+            const Shared* shared = local && !local->dead ? FindShared(local->shared) : nullptr;
+            if (!shared || !shared->listed) {
+                if (again) hits_[i].untold = false;  // the new deciding game has no such NPC
+                ++i;
+                continue;
+            }
+            local->hurtAt = now ? now : 1;
+            TellHit(i, shared->entry.id, out);
+            i += again;  // a new one went to the end
+        }
+}
+
+void NpcBook::TellAlive(Local& local, const Shared& shared, uint32_t area, const DeathLog& deaths, NpcOrders& out) {
+    // While a record may still kill this NPC, only a list that kept it alive for longer than that proves anything.
+    // A death that already happened in the deciding game was that of another NPC.
+    if (!local.judged) {
+        // Judged before the first order moves this NPC. One killed here and nearer to the listed one is its true counterpart.
+        local.judged = true;
+        local.doubtful = deaths.DeadOnlyHere(area, local.npc.object, shared.entry.position,
+                                             sqrtf(Squared(local.npc.position, shared.entry.position)), decider_);
+    }
+    uint32_t heardAt = shared.firstAt;
+    const bool open = deaths.Open(area, local.npc.object, local.npc.position, decider_, &heardAt);
+    if ((open || local.doubtful) &&
+        (int32_t(listedAt_ - shared.firstAt) < int32_t(kSureAliveMs) || int32_t(listedAt_ - heardAt) < int32_t(kSureAliveMs))) return;
+    local.aliveAt = listedAt_;
+    local.aliveElsewhere = true;
+    if (local.toldAlive || out.eventCount == kNpcMax) return;
+    local.toldAlive = true;
+    EventMessage& m = out.events[out.eventCount++];
+    m.type = EventType::alive;
+    m.alive = {shared.entry.id};
+}
+
+void NpcBook::Marks(HitMark (&out)[kMarks]) const {
+    memcpy(out, marks_, sizeof out);
+    if (number_) SetMark(out, {Account(self_), number_});
+}
+
 size_t NpcBook::List(NpcEntry* out) const {
     for (size_t i = 0; i < localCount_; ++i) {
         const Local& l = locals_[i];
+        // The marks count reported damage at once, the engine shows it later. 0 would be a death.
+        int32_t hp = (l.ordered < l.npc.hp ? l.ordered : l.npc.hp) - l.owed;
+        if (l.npc.hp > 0 && (l.kill || hp <= 0)) hp = 1;
         out[i] = {l.npc.id, l.npc.object, {l.npc.position[0], l.npc.position[1], l.npc.position[2]}, l.npc.yaw,
-                  l.dead ? -1 : l.npc.hp, l.npc.flags, l.originId, l.originPeer};
+                  l.dead ? -1 : hp, l.npc.flags, l.originId, l.originPeer};
     }
     return localCount_;
 }
 
-void NpcBook::SetShared(const NpcEntry* entries, size_t count, uint32_t now) {
+void NpcBook::SetShared(uint64_t decider, const NpcEntry* entries, size_t count, const HitMark* marks, uint32_t metAt, uint32_t now) {
+    // The deciding game went back to a save and knows none of this game's hits any more.
+    if (decider == decider_ && !newDecider_ && MarkOf(listed_, Account(self_)) && !MarkOf(marks, Account(self_))) {
+        bool copies[kNpcMax];
+        for (size_t i = 0; i < localCount_; ++i) copies[i] = locals_[i].birthed;
+        Forget(now, false);
+        for (size_t i = 0; i < localCount_; ++i) locals_[i].birthed = copies[i];
+    }
+    decider_ = decider;
     listedAt_ = now;
+    memcpy(listed_, marks, sizeof listed_);
+    // The first list after a load can be empty. It holds no health to compare with.
+    if (count || !newDecider_) { newList_ = true; CompareHits(marks, metAt); }
     for (size_t i = 0; i < sharedCount_; ++i) shared_[i].listed = false;
     for (size_t i = 0; i < count; ++i) {
         Shared* shared = FindShared(entries[i].id);
@@ -343,10 +539,7 @@ void NpcBook::SetShared(const NpcEntry* entries, size_t count, uint32_t now) {
             if (sharedCount_ == kNpcMax) continue;
             shared = &shared_[sharedCount_++];
             *shared = {};
-            shared->since = now;
-        } else if (Local* local = FindLocal(shared->local)) {
-            const int32_t drop = shared->entry.hp - entries[i].hp;
-            if (drop > 0) local->pending = local->pending > drop ? local->pending - drop : 0;
+            shared->since = shared->firstAt = now;
         }
         shared->entry = entries[i];
         shared->listed = true;
@@ -374,12 +567,25 @@ void NpcBook::Offer(uint64_t from, const NpcEntry& entry, uint32_t now) {
     OpenBirth(entry, 0, entry.id, peer, now);
 }
 
-void NpcBook::Damage(const DamageEvent& damage) {
-    Local* local = deciding_ ? FindLocal(damage.id) : nullptr;
+void NpcBook::Damage(uint64_t from, const DamageEvent& damage) {
+    if (!damage.killed) {
+        // A hit told before a gap in the connection can arrive after it, next to its repetition.
+        const HitMark* mark = MarkOf(marks_, Account(from));
+        if (mark && int32_t(damage.number - mark->number) <= 0) return;
+        SetMark(marks_, {Account(from), damage.number});
+    }
+    Local* local = FindLocal(damage.id);
     if (!local || local->dead) return;
     if (damage.killed) local->kill = true;
     // Subtracted from the health of the next scan: this game may have hurt the NPC since the last one.
     else local->owed += damage.amount;
+}
+
+void NpcBook::Alive(uint32_t id, uint32_t now) {
+    Local* local = FindLocal(id);
+    if (!local || local->dead) return;
+    local->aliveAt = now;
+    local->aliveElsewhere = true;
 }
 
 void NpcBook::Death(uint32_t sharedId) {
@@ -392,7 +598,7 @@ bool NpcBook::SharedDies(uint32_t sharedId) const {
     return false;
 }
 
-void NpcBook::Forget(uint32_t now) {
+void NpcBook::Forget(uint32_t now, bool deciding) {
     for (size_t i = 0; i < localCount_; ++i) {
         // The deciding game may have gone before it passed this kill on.
         const Shared* shared = locals_[i].dead && locals_[i].diedAt ? FindShared(locals_[i].shared) : nullptr;
@@ -404,9 +610,11 @@ void NpcBook::Forget(uint32_t now) {
         Local& local = locals_[i];
         local.shared = local.originId = local.originPeer = 0;
         local.since = now;
-        local.pending = 0;
         local.birthed = false;
     }
+    newDecider_ = true;
+    newList_ = false;
+    if (deciding) for (size_t i = 0; i < hitCount_; ++i) if (!hits_[i].number) { hits_[i].number = ++number_; hits_[i].untold = false; }
 }
 
 void NpcBook::OpenBirth(const NpcEntry& entry, uint32_t shared, uint32_t originId, uint32_t originPeer, uint32_t now) {
@@ -472,7 +680,7 @@ void NpcBook::Died(Local& local, uint32_t area, DeathLog& deaths, NpcOrders& out
         EventMessage& m = out.events[out.eventCount++];
         m.type = EventType::death;
         m.death = {local.npc.id, local.npc.object,
-                   {local.npc.position[0], local.npc.position[1], local.npc.position[2]}, area, local.repeat, 0};
+                   {local.npc.position[0], local.npc.position[1], local.npc.position[2]}, area, local.repeat, 0, 0};
         if (!local.repeat) deaths.Add(m.death, self_, true, now);
         return;
     }
@@ -486,7 +694,7 @@ void NpcBook::Died(Local& local, uint32_t area, DeathLog& deaths, NpcOrders& out
     if (!local.kill && !shared->dead) {
         EventMessage& m = out.events[out.eventCount++];
         m.type = EventType::damage;
-        m.damage = {shared->entry.id, local.hp > 0 ? local.hp : 0, 1};
+        m.damage = {shared->entry.id, local.hp > 0 ? local.hp : 0, 1, 0};
     }
     shared->dead = true;
 }
@@ -514,7 +722,7 @@ void NpcBook::TellDeaths(uint32_t now, NpcOrders& out) {
         if (!found || out.eventCount == kNpcMax) continue;
         EventMessage& m = out.events[out.eventCount++];
         m.type = EventType::damage;
-        m.damage = {found->entry.id, 0, 1};
+        m.damage = {found->entry.id, 0, 1, 0};
         found->dead = found->told = true;
         local.untold = false;
     }
@@ -564,11 +772,12 @@ void NpcBook::Follow(uint32_t now, uint32_t area, const float lara[3], DeathLog&
         Local* local = FindLocal(shared.local);
         if (local && shared.dead && !local->dead) local->kill = true;
         if (shared.listed || (local && shared.dead && !local->dead) || now - shared.since < kUnlistedMs) { ++i; continue; }
-        if (local) { local->shared = 0; local->since = now; local->pending = 0; }
+        if (local) { local->shared = 0; local->since = now; }
         shared_[i] = shared_[--sharedCount_];
     }
     PairNearest();
     TellDeaths(now, out);
+    if (newList_) { memcpy(marks_, listed_, sizeof marks_); newList_ = false; TellHits(out, now); }
     for (size_t i = 0; i < localCount_; ++i) {
         Local& local = locals_[i];
         Shared* shared = FindShared(local.shared);
@@ -578,38 +787,46 @@ void NpcBook::Follow(uint32_t now, uint32_t area, const float lara[3], DeathLog&
             local.diedAt = now ? now : 1;
             EventMessage& m = out.events[out.eventCount++];
             m.type = EventType::damage;
-            m.damage = {shared->entry.id, 0, 1};
+            m.damage = {shared->entry.id, 0, 1, 0};
             continue;
         }
         if (!shared) {
             if (local.birthed) { out.removals[out.removalCount++] = local.npc.id; continue; }
             if (local.kill || now - local.since < kUnpairedMs) continue;
-            if (deaths.Take(area, local.npc.object, local.npc.position, now)) { local.kill = local.repeat = true; continue; }
+            if (deaths.TakeFor(area, local.npc.object, local.npc.position, local.aliveElsewhere ? &local.aliveAt : nullptr, now)) { local.kill = local.repeat = true; continue; }
+            uint32_t heardAt = 0;  // a death told just now may still be this one's: an offer would bring it back
+            if (deaths.Open(area, local.npc.object, local.npc.position, 0, &heardAt) && now - heardAt < kUnpairedMs) continue;
             if (out.offerCount < kOpenMax) {
+                DropHits(local.npc.id);  // the offered health contains them
                 const LocalNpc& n = local.npc;
                 out.offers[out.offerCount++] = {n.id, n.object, {n.position[0], n.position[1], n.position[2]}, n.yaw, n.hp, n.flags, 0, 0};
             }
             continue;
         }
         if (local.kill || !shared->listed) continue;
+        if (shared->entry.hp > 0) TellAlive(local, *shared, area, deaths, out);
         NpcOrders::Drive& drive = out.drives[out.driveCount++];
         drive = {local.npc.id, {shared->entry.position[0], shared->entry.position[1], shared->entry.position[2]}};
         // Not by the time alone: a paused or lagging game's last list knows nothing of the damage.
         const bool settled = !local.hurtAt || int32_t(listedAt_ - local.hurtAt) >= int32_t(kHurtSettleMs);
-        if (settled) local.pending = 0;
-        const int32_t target = shared->entry.hp - local.pending;
-        if (target > 0 && (target < local.hp || (target > local.hp && settled))) local.ordered = target;
+        if (settled) for (size_t h = 0; h < hitCount_; ++h) if (hits_[h].local == local.npc.id && !hits_[h].untold) hits_[h].contained = true;
+        const int32_t target = shared->entry.hp - NotContained(local.npc.id);
+        if (target > 0) local.ordered = target != local.hp ? target : INT_MAX;
     }
     for (size_t j = 0; j < sharedCount_; ++j) {
         const Shared& shared = shared_[j];
         if (shared.local || shared.dead || shared.failed || !shared.listed || now - shared.since < kUnpairedMs) continue;
+        // Killed here: the deciding game may just be waiting to carry that death out.
+        if (now - shared.since < 2 * kUnpairedMs && deaths.DeadOnlyHere(area, shared.entry.object, shared.entry.position, kPairRange, decider_)) continue;
         if (Within(shared.entry.position, lara, kBirthRange)) OpenBirth(shared.entry, shared.entry.id, 0, 0, now);
     }
 }
 
 void NpcBook::Step(uint32_t now, uint32_t area, bool deciding, const float lara[3], const LocalNpc* locals, size_t count,
                    DeathLog& deaths, NpcOrders& out) {
-    if (deciding != deciding_) { deciding_ = deciding; Forget(now); }
+    // By the clock, higher than in an earlier run of this game, which others may remember; 64 hits a second stay below it.
+    if (!number_) number_ = uint32_t(time(nullptr)) * 64 + 1;
+    if (deciding != deciding_) { deciding_ = deciding; Forget(now, deciding); }
     for (size_t i = 0; i < localCount_; ++i) locals_[i].seen = false;
     for (size_t i = 0; i < count; ++i) {
         const LocalNpc& npc = locals[i];
@@ -630,13 +847,12 @@ void NpcBook::Step(uint32_t now, uint32_t area, bool deciding, const float lara[
         if (npc.hp <= 0) { Died(*local, area, deaths, out, now); continue; }
         // An order may not have been carried out yet, so only a value below both counts as damage done here.
         const int32_t reference = local->ordered < local->hp ? local->ordered : local->hp;
-        if (npc.hp < reference && local->shared && !deciding_) {
-            const int32_t amount = reference - npc.hp;
-            local->pending += amount;
-            local->hurtAt = now ? now : 1;
-            EventMessage& m = out.events[out.eventCount++];
-            m.type = EventType::damage;
-            m.damage = {local->shared, amount, 0};
+        if (npc.hp < reference) {
+            AddHit(*local, reference - npc.hp, now);
+            if (local->shared && !deciding_) {
+                local->hurtAt = now ? now : 1;
+                TellHit(hitCount_ - 1, local->shared, out);
+            }
         }
         local->hp = npc.hp;
         local->ordered = INT_MAX;
@@ -651,7 +867,7 @@ void NpcBook::Step(uint32_t now, uint32_t area, bool deciding, const float lara[
             Local& local = locals_[i];
             if (local.untold && out.eventCount < kNpcMax) { local.untold = false; Died(local, area, deaths, out, now); }
             if (local.dead || local.kill || now - local.since < kUnpairedMs) continue;
-            if (deaths.Take(area, local.npc.object, local.npc.position, now)) local.kill = local.repeat = true;
+            if (deaths.TakeFor(area, local.npc.object, local.npc.position, local.aliveElsewhere ? &local.aliveAt : nullptr, now)) local.kill = local.repeat = true;
         }
         for (auto& birth : births_)
             if (birth.key && !birth.sent && !Within(birth.entry.position, lara, kBirthRange)) birth = {};
@@ -794,7 +1010,7 @@ void World::Reloaded(uint32_t now, const Peers& peers) {
     DropIfAllReloaded(now, peers);
 }
 
-void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
+void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64_t savedAt) {
     const bool playing = (local.flags & Playing) != 0, dead = playing && (local.flags & Dead);
     const uint32_t area = playing ? AreaHash(local.area) : 0;
     paused_ = playing && (local.flags & Paused);
@@ -805,7 +1021,10 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
         if (area == playedArea_ && (left_ || (wasDead_ && !dead))) Reloaded(now, peers);
         else if (left_) book_.Clear();
         left_ = false;
-        if (area != playedArea_ || local.checkpointUnit != checkpointUnit_ || local.checkpoint != checkpoint_) checkpointAt_ = now;
+        // A second save at one camp keeps the checkpoint's number.
+        const bool saved = savedAt && savedAt_ && savedAt != savedAt_;
+        if (savedAt) savedAt_ = savedAt;
+        if (saved || area != playedArea_ || local.checkpointUnit != checkpointUnit_ || local.checkpoint != checkpoint_) { checkpointAt_ = now; ++checkpoints_; }
         playedArea_ = area;
         checkpointUnit_ = local.checkpointUnit;
         checkpoint_ = local.checkpoint;
@@ -817,6 +1036,7 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
         const bool live = link.state() == State::connected || link.state() == State::lost;
         if (listPeer_[i] && (listPeer_[i] != link.peer() || !live)) {
             claim_.Forget(listPeer_[i]);
+            deaths_.PeerReloaded(listPeer_[i]);
             listPeer_[i] = 0;
             lists_[i].Reset();
             peerReload_[i] = {};
@@ -824,6 +1044,7 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
             items_.ForgetPeer(i);
         }
         if (link.state() != State::connected) { greeted_[i] = 0; continue; }  // events of a gap are lost: tell all again after it
+        if (listPeer_[i] != link.peer()) metAt_[i] = now;
         listPeer_[i] = link.peer();
         if (greeted_[i] == link.peer()) continue;
         greeted_[i] = link.peer();
@@ -833,16 +1054,19 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
             m.reloaded = {reload_.area, 0, now - reload_.at + 1};
             Send(link.peer(), m);
         }
-        for (size_t n = 0; n < deaths_.size(); ++n) { m.type = EventType::death; m.death = deaths_.at(n); m.death.age = now - deaths_.when(n); Send(link.peer(), m); }
+        for (size_t n = 0; n < deaths_.size(); ++n) { m.type = EventType::death; m.death = deaths_.at(n); m.death.age = now - deaths_.when(n); m.death.open = !deaths_.used(n); Send(link.peer(), m); }
         for (size_t n = 0; n < items_.items(); ++n) if (items_.ownItem(n)) { m.type = EventType::item; m.item = items_.item(n); Send(link.peer(), m); }
         for (size_t n = 0; n < items_.traits(); ++n) if (items_.ownTrait(n)) { m.type = EventType::trait; m.trait = {items_.trait(n)}; Send(link.peer(), m); }
     }
+    uint32_t friends[kMaxPeers];
+    for (int i = 0; i < kMaxPeers; ++i) friends[i] = Account(listPeer_[i]);
+    book_.SetFriends(friends);
     claim_.Update(now, dead ? 0 : area, paused_);
     if (!claim_.deciding()) notDecidingAt_ = now;
     if (claim_.decider() && followed_ != claim_.decider()) {
         // Ids of the previous deciding game mean nothing in the next one.
         followed_ = claim_.decider();
-        book_.Forget(now);
+        book_.Forget(now, claim_.deciding());
     }
     // A paused game's enemies stand still, so another one takes over when its lists stop.
     if (now - sentAt_ >= kListEveryMs && !paused_) { sentAt_ = now; SendNpcs(peers, now); }
@@ -851,11 +1075,13 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local) {
 void World::SendNpcs(const Peers& peers, uint32_t) {
     if (!claim_.decider()) return;
     NpcEntry entries[kNpcMax];
+    HitMark marks[kMarks]{};
     size_t count = offerCount_;
     NpcKind kind = NpcKind::offer;
     if (claim_.deciding()) {
         kind = NpcKind::list;
         count = book_.List(entries);
+        book_.Marks(marks);
     } else if (!count) return;
     else memcpy(entries, offers_, count * sizeof *entries);
     ++sequence_;
@@ -863,7 +1089,7 @@ void World::SendNpcs(const Peers& peers, uint32_t) {
     for (int part = 0; part < parts; ++part) {
         const size_t from = size_t(part) * kNpcPerPart, left = count - from;
         NpcMessage m;
-        const size_t bytes = EncodeNpcs(kind, claim_.area(), sequence_, part, parts, entries + from, left < kNpcPerPart ? left : kNpcPerPart, m);
+        const size_t bytes = EncodeNpcs(kind, claim_.area(), sequence_, part, parts, entries + from, left < kNpcPerPart ? left : kNpcPerPart, marks, m);
         for (int i = 0; i < kMaxPeers; ++i) {
             const Link& link = peers.at(i);
             if (bytes && link.state() == State::connected && (kind == NpcKind::list || link.peer() == claim_.decider()))
@@ -884,14 +1110,15 @@ void World::ReceiveNpcs(const Peers& peers, uint64_t from, const void* data, siz
     for (int i = 0; i < kMaxPeers; ++i) {
         if (peers.at(i).peer() != from || !lists_[i].Receive(m, now)) continue;
         claim_.Heard(from, lists_[i].area(), now);
-        if (claim_.decider() == from && lists_[i].area() == claim_.area()) book_.SetShared(lists_[i].entries(), lists_[i].count(), now);
+        if (claim_.decider() == from && lists_[i].area() == claim_.area()) book_.SetShared(from, lists_[i].entries(), lists_[i].count(), lists_[i].marks(), metAt_[i], now);
     }
 }
 
 bool World::ReceiveEvent(const Peers& peers, uint64_t from, const void* data, size_t size, uint32_t now, EventMessage& m) {
     if (!Linked(peers, from) || !DecodeEvent(data, size, m)) return false;
     switch (m.type) {
-    case EventType::damage: if (claim_.deciding()) book_.Damage(m.damage); return false;
+    case EventType::damage: if (claim_.deciding()) book_.Damage(from, m.damage); return false;
+    case EventType::alive: if (claim_.deciding()) book_.Alive(m.alive.id, now); return false;
     case EventType::death: {
         const bool here = !claim_.deciding() && claim_.decider() == from && m.death.area == claim_.area();
         bool died = false;
@@ -907,6 +1134,7 @@ bool World::ReceiveEvent(const Peers& peers, uint64_t from, const void* data, si
             if (m.reloaded.dropAge) break;  // no reload of its own
             if (m.reloaded.age && peerReload_[i].at && at - peerReload_[i].at + 3000 < 6000) return false;  // told twice
             peerReload_[i] = {at, m.reloaded.area};
+            deaths_.PeerReloaded(from);
         }
         book_.PeerReloaded(from);
         if (m.reloaded.dropAge && m.reloaded.area != playedArea_) deaths_.Drop(m.reloaded.area, now - m.reloaded.dropAge, now - m.reloaded.age);
@@ -928,7 +1156,7 @@ void World::Step(uint32_t now, const Peers& peers, const float lara[3], const Lo
     if (!claim_.decider()) return;
     book_.Step(now, claim_.area(), claim_.deciding(), lara, locals, count, deaths_, out);
     for (size_t i = 0; i < out.eventCount; ++i) {
-        if (out.events[i].type == EventType::damage) Send(claim_.decider(), out.events[i]);
+        if (out.events[i].type != EventType::death) Send(claim_.decider(), out.events[i]);
         else SendToAll(peers, out.events[i]);
     }
     offerCount_ = out.offerCount;

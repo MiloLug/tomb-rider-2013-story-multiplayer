@@ -11,6 +11,7 @@ struct CaptureInfo {
     uint32_t failedAddress = 0;
     uint32_t mainState = ~0u;
     uint8_t levelDone = 255, mode = 255;
+    uint64_t savedAt = 0;  // when the save a reload goes back to was made, 0 when unknown
 };
 // Caller must verify the executable before using these RVAs. No writes or engine calls.
 // Always clears out on failure, so an old position cannot survive a menu/load.

@@ -246,7 +246,7 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
     if (f.loading) own.flags &= ~uint32_t(coop::Playing);
     f.own = own;
     f.peers.Tick(now, false, own);
-    f.world.Tick(now, f.peers, own);
+    f.world.Tick(now, f.peers, own, 0);
     if (own.flags & coop::Playing) Step(f, now, own.position);
     if (f.asks) StepScenes(f, now);
 }

@@ -1,0 +1,45 @@
+# The game that decides about the enemies changes; what was hit around that moment counts once, and only the dead stay dead.
+# An animal, because the people of this level throw fire and burn.
+wait 1000
+friend-joins
+friend-at 600 0
+place 0 0
+enemy 146
+same-enemy
+until enemy-shared = 1 8000
+show enemy-health
+note the friend falls silent, this game takes over and hits; then the friend decides again
+mark
+friend-quiet 3600
+hurt 30
+until enemy-shared = 0 3500
+expect +enemy-health = -30
+hurt 70
+until enemy-shared = 1 5000
+wait 3000
+expect +enemy-health = -100
+expect friend-enemy-health = enemy-health
+note a hit while the friend comes back, before it decides
+friend-leaves
+wait 1000
+mark
+friend-joins
+same-enemy
+hurt 40
+until enemy-shared = 1 8000
+wait 3000
+expect +enemy-health = -40
+expect friend-enemy-health = enemy-health
+note one dies while the friend is away; the friend comes back with the other one, which has to live
+friend-leaves
+wait 500
+hurt 100000
+until deaths = 1 3000
+enemy 146
+wait 6000
+friend-joins
+same-enemy
+until enemy-shared = 1 8000
+wait 9000
+expect enemy-health > 0
+expect friend-enemy-health = enemy-health

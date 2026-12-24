@@ -5,7 +5,7 @@
 #include "core/scene.h"
 
 // Random sessions of two to four games over a network that loses, delays and reorders, against the real link, world and
-// scene code. Each session ends with a quiet time, after which everyone must agree. soak_test.exe <session> repeats one.
+// scene code. Each session ends with a quiet time, after which everyone must agree. soak_test.exe <session> repeats one, <first> <last> a range.
 using namespace coop;
 
 static int failures;
@@ -24,6 +24,7 @@ struct Machine {
     SceneGate gate;
     PlayGap gap;
     Snapshot sample{};
+    uint64_t savedAt = 0;
     LocalNpc npcs[64]{};
     size_t count = 0;
     uint32_t nextId, runUntil = 0, backAt = 0, aloneSince = 0, watchedAlone = 0, facingSince = 0;
@@ -86,7 +87,7 @@ struct Net {
                 if (a.backAt && int32_t(now - a.backAt) >= 0) a.Load();
                 a.peers.Tick(now, false, a.sample);
                 while (Link* link = a.peers.Ringing()) link->Accept(now);
-                a.world.Tick(now, a.peers, a.sample);
+                a.world.Tick(now, a.peers, a.sample, a.savedAt);
                 if (a.playing() && !a.dead() && !(a.sample.flags & Paused)) a.Engine();
                 a.Scenes();
             }
@@ -187,7 +188,7 @@ static void Session(int players) {
         const int i = int(Random(uint32_t(players))), j = (i + 1 + int(Random(uint32_t(players - 1)))) % players;
         Machine& a = n.m[i];
         const bool up = a.playing() && !a.dead();
-        switch (Random(11)) {
+        switch (Random(12)) {
         case 0: case 1:
             if (up && a.count) { auto& npc = a.npcs[Random(uint32_t(a.count))]; if (npc.hp > 0) npc.hp -= int(10 + Random(60)); if (npc.hp <= 0) npc.hp = -1; }
             break;
@@ -207,6 +208,7 @@ static void Session(int players) {
         case 7: n.cut[i][j] = n.cut[j][i] = true; break;
         case 8: n.Link2(i, j); break;
         case 10: if (up) a.sample.flags ^= Paused; break;
+        case 11: if (up) ++a.savedAt; break;
         case 9: n.loss = Random(4) * 10; n.delay = Random(4) * 80; break;
         }
         n.Run(200 + Random(2500));
@@ -249,8 +251,8 @@ static void Session(int players) {
 }
 
 int main(int argc, char** argv) {
-    const uint32_t only = argc > 1 ? uint32_t(atoi(argv[1])) : 0;
-    for (session = only ? only : 1; session <= (only ? only : 2000) && failures < 10; ++session) {
+    const uint32_t first = argc > 1 ? uint32_t(atoi(argv[1])) : 1, last = argc > 2 ? uint32_t(atoi(argv[2])) : argc > 1 ? first : 2000;
+    for (session = first; session <= last && failures < 10; ++session) {
         g_seed = session * 7919;
         Session(session % 2 ? 2 : 4);
     }

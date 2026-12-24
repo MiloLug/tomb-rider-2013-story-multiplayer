@@ -1,0 +1,35 @@
+# A second save at the same camp keeps the kills before it when everyone reloads; a partial save does not.
+wait 1000
+friend-joins
+friend-at 3000 0
+save
+wait 3000
+note a second save where the first one was
+mark
+save
+until +checkpoints = 1 5000
+enemy
+same-enemy
+until enemy-shared = 1 8000
+hurt 100000
+until deaths = 1 3000
+until friend-enemy-health < 1 3000
+save
+until +checkpoints = 2 5000
+note only part of the save is written: a reload goes back to the one before
+enemy
+until friend-enemies = 1 10000
+wait 1000
+hurt 100000
+until deaths = 2 3000
+save-part
+wait 4000
+expect +checkpoints = 2
+wait 6000
+die
+until alive = 0 5000
+until alive = 1 40000
+wait 3000
+show +checkpoints
+note the first kill is part of the save, the second is undone
+expect deaths = 1

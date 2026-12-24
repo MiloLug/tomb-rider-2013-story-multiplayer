@@ -1,6 +1,6 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 6. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 8. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
@@ -90,13 +90,36 @@ Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sess
 - One failed setup of a friend's model, as happens right after a reload, turned friend models off until the game was restarted. It is tried again now, first after 1 s, later up to 30 s apart (runs `20261224-010546` with the failure forced: passed; `20261224-011011` with the old behaviour: failed).
 - After a reload of the deciding game, offers made before its first list gave a second copy of an enemy.
 
+### Health and kills when the deciding game changes, protocol 8
+
+Two faults of the random test, both explained by the logs and replayed by unit tests that fail on the old code:
+
+- Run `20261224-011125`, "the two sides disagree on an enemy's health": the friend came back, decided, and had one death on record. 5 s later it killed the only living enemy of that type, which was another one.
+- Run `20261224-012018`: Lara hit an enemy for 40 (2103 to 2063) 0.1 s before the friend's game took over, and the hit was undone.
+
+How it works now is in [architecture](../dev-context/architecture.md#shared-world). `EveryHitCountsOnce` in `tests/world_test.cpp` plays random fights with pauses, lost lists, delays and stalled connections for three and four players and demands the exact sum of all hits. In 3000 such fights five missed a hit, all for the last reason in the first entry under Limits: with that rule changed for the test, none did.
+
+Found on the way and fixed: a paused game whose friend fell silent changed its deciding game on every tick, because a claim older than 3 s still counted there.
+
+A second save at one camp now counts as a new save. Runs on slot 2:
+
+| Run | Result |
+|---|---|
+| `20261224-194013`, `save-twice.txt`, build 20261224-1936 | pass: the save's time changes at the second save and not at a partial one; after the reload the enemy killed before the second save is dead, the one killed after it lives |
+| `20261224-193801`, `handover.txt`, same build | pass: hits of 30, 70 and 40 around a change of the deciding game count once; the living neighbour of a dead one lives |
+| `20261224-194221`, `-Set basic`, same build | pass |
+| `20261224-192401`, `-Set moves`, build 20261224-1919, before the last two fixes of the rules for kills made apart | pass, the random minute included |
+
 ## What a scene costs
 
 No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
 
 ## Limits
 
-- With three or four players, damage that does not kill can be lost in the first 3 s of the deciding player's pause, when a player other than the one who hit takes the area over. A kill counts: the killer tells it to whoever decides next, or records it when it decides itself.
+- A hit is lost when the player who made it leaves or reloads before the next deciding game heard of it, when Steam drops it in a gap of the connection without a change of the deciding game, and when it is made in the moment before the first list with a copy of an enemy this game had offered. A hit in the same frame in which the mod raises that enemy's health counts only as far as it goes below the old value.
+- An enemy that was hit in two games before they met keeps the health of the game that decides.
+- After the deciding game reloads and repeats an earlier kill, an enemy of that type which only its script creates near that place shows up in the friend's game after 10 s instead of 5 s, until the next reconnect.
+- A death on record that no enemy matched can still kill one of the same type that a script creates later near that place, while no friend has it alive. Counting the survivors instead would bring killed enemies back.
 - After the players die together, kills are forgotten only when all reloads happen within 30 s.
 - Enemies follow the shared place loosely: up to 1 m is left alone, and the self-test accepts up to 2 m.
 - A friend who is connected and in the area but never comes keeps the scene waiting. Hanging up (F8) ends it.
@@ -109,7 +132,6 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - A checkpoint object inside a borrowed level piece, touched while the scene runs, would become the watcher's checkpoint. Not seen in a run; Lara is led by the scene during that time.
 - A save made during the scene is told from an older one by its level pieces. If the friend's pieces equal those of the watcher's older save, but not the pieces shown before the scene, it is not corrected.
 - A scene asked for in the first 0.2 s after two games connect starts alone, because the friend's place is not known yet.
-- The mod takes a new save for one only when the checkpoint changes. A second save at the same checkpoint does not count, so kills between the two are treated as undone after a reload. Read from the code (`World::Tick`); saving once more left the checkpoint number unchanged in the one run that tried it (`20261224-023811`). The effect in play was not seen.
 - Inputs in struggles and script button prompts on the watcher's side are written but were never seen working in the game.
 - The main-menu hang after a reload ([notes](../tr2013-modding-knowledge/placed-npcs-and-kills.md#main-menu-hang)) has no known cause. The listener of protocol 4 is gone, which may or may not matter.
 

@@ -16,7 +16,7 @@ enum class Do : uint8_t {
     // the friend, enemies and scenes
     chooseFriend, friendJoins, friendLeaves, friendAt, friendLate, friendHurts, friendKills, friendScene, friendSceneRaw, friendSceneEnds,
     friendAsks, friendLooks, friendDies, friendReloads, friendQuiet,
-    enemy, enemyAt, sameEnemy, hurt, askScene, dropScene, die, save, level, mayLeave
+    enemy, enemyAt, sameEnemy, hurt, askScene, dropScene, die, save, savePart, level, mayLeave
 };
 enum class Target : uint8_t { enemy, friendly, home };
 
@@ -46,7 +46,8 @@ public:
     virtual ~Host() = default;
     virtual const char* const* SeenNames() const = 0;  // ends with nullptr
     virtual double See(int index) = 0;
-    // Called every tick until it returns true. elapsed: ms since the first call. Sets problem when it cannot be done.
+    // Called every tick until it returns true. elapsed: ms since the first call, 0 only in
+    // that call though the clock may stand still for several ticks. Sets problem when it cannot be done.
     virtual bool Carry(const Line& line, uint32_t elapsed, const char** problem) = 0;
 };
 

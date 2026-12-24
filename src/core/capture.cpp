@@ -11,7 +11,7 @@ struct Memory {
         return false;
     }
 };
-constexpr uint32_t kManager = 0x20c96d8, kMain = 0x1ddc048, kTracker = 0x1ddbe90;
+constexpr uint32_t kManager = 0x20c96d8, kMain = 0x1ddc048, kTracker = 0x1ddbe90, kKeptSave = 0x1cdec40;
 }
 
 bool Capture(ReadFn read, void* ctx, uint32_t base, coop::Snapshot* out, CaptureInfo* info) {
@@ -64,8 +64,12 @@ bool Capture(ReadFn read, void* ctx, uint32_t base, coop::Snapshot* out, Capture
         s.checkpointUnit = unit;
         s.checkpoint = checkpoint;
     }
+    // Unlike the checkpoint's number, this also changes with a second save at the same camp.
+    uint32_t save;
+    uint64_t savedAt;
+    if (m.Get(base + kKeptSave, save) && m.Get(save, savedAt)) diag.savedAt = savedAt;
     // Detect teardown/replacement between guarded reads. No pointer is retained across ticks.
-    diag.failedAddress = 0; // optional checkpoint failure does not invalidate a player sample
+    diag.failedAddress = 0; // a failure to read the checkpoint or the save does not invalidate a player sample
     diag.reason = "state-changed";
     uint32_t after;
     uint8_t doneAfter;
