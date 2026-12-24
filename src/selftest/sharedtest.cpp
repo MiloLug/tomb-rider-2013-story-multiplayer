@@ -6,6 +6,7 @@
 
 #include "selftest/background.h"
 #include "engine/engine.h"
+#include "engine/input.h"
 #include "features/items.h"
 #include "platform/log.h"
 #include "app/mod.h"
@@ -31,7 +32,7 @@ using coop::ScenePhase;
 constexpr uint32_t kMirror = 5001, kExtra = 5002, kOffered = 7001;
 constexpr uint32_t kHuman = 300, kAnimal = 146;
 constexpr uint32_t kLookAwayMs = 4000;  // the camera turns first
-constexpr int kMoveRate = 205, kMoveDirection = 208, kOwnSource = 0, kTestSource = 2;
+constexpr int kMoveRate = 205, kMoveDirection = 208;
 
 selftest::SharedRunner& Runner() {
     static char set[16];
@@ -49,10 +50,8 @@ bool g_atWall, g_walking, g_started, g_asked;
 uint32_t g_unit = ~0u, g_cine;
 coop::ItemEvent g_item{0, ~0u};
 
-uintptr_t Find(uint32_t id) { return Function<uintptr_t (__cdecl*)(int)>(0x2f3240)(int(id)); }
-uintptr_t Health(uintptr_t instance) { return Function<uintptr_t (__cdecl*)(uintptr_t)>(0xdd8d0)(instance); }
 int Hp(uint32_t id) {
-    const uintptr_t instance = id ? Find(id) : 0, health = instance ? Health(instance) : 0;
+    const uintptr_t instance = id ? FindInstance(id) : 0, health = instance ? Health(instance) : 0;
     return health ? Get<int>(health + 0x18) : 0;
 }
 float Distance(const float a[3], const float b[3], int axes = 3) {
@@ -60,19 +59,16 @@ float Distance(const float a[3], const float b[3], int axes = 3) {
     for (int i = 0; i < axes; ++i) sum += (a[i] - b[i]) * (a[i] - b[i]);
     return sqrtf(sum);
 }
-uintptr_t Controller() { return Get<uint32_t>(LaraPlayer() + 0x2338); }
 
 void Walk(float x, float y) {
-    void* c = reinterpret_cast<void*>(Controller());
-    auto enable = Function<void (__thiscall*)(void*, int)>(0x32aa10), disable = Function<void (__thiscall*)(void*, int)>(0x32a0a0);
+    const uintptr_t c = Controller();
     const bool on = x != 0 || y != 0;
     if (!on && !g_walking) return;
-    if (on && !g_walking) { enable(c, kTestSource); disable(c, kOwnSource); }
-    Vector direction{x, y, 0, 0}, none{};
-    Function<void (__thiscall*)(void*, int, int, float)>(0x342700)(c, kTestSource, kMoveRate, on ? 1.f : 0.f);
-    Function<void (__thiscall*)(void*, int, int, float)>(0x342700)(c, kTestSource, kMoveDirection, on ? 1.f : 0.f);
-    Function<void (__thiscall*)(void*, int, int, Vector*, bool)>(0x342950)(c, kTestSource, kMoveDirection, on ? &direction : &none, false);
-    if (!on) { disable(c, kTestSource); enable(c, kOwnSource); }
+    if (on && !g_walking) TakeControls(c, true);
+    SetAnalog(c, kMoveRate, on ? 1.f : 0.f);
+    SetAnalog(c, kMoveDirection, on ? 1.f : 0.f);
+    SetDirection(c, kMoveDirection, {x, y, 0, 0});
+    if (!on) TakeControls(c, false);
     g_walking = on;
 }
 
@@ -143,14 +139,12 @@ float CameraYaw() {
 void TurnCamera(float side, float up) {
     const uintptr_t camera = CameraComponent(), controller = camera ? Get<uint32_t>(camera + 0xa00) : 0;
     if (!controller) return;
-    void* c = reinterpret_cast<void*>(controller);
     const bool on = side != 0 || up != 0;
     if (!on && !g_cameraOn) return;
-    auto enable = Function<void (__thiscall*)(void*, int)>(0x32aa10), disable = Function<void (__thiscall*)(void*, int)>(0x32a0a0);
-    if (on && !g_cameraOn) { enable(c, kTestSource); disable(c, kOwnSource); }
-    Function<void (__thiscall*)(void*, int, int, float)>(0x342700)(c, kTestSource, kCameraSide, side);
-    Function<void (__thiscall*)(void*, int, int, float)>(0x342700)(c, kTestSource, kCameraUp, up);
-    if (!on) { disable(c, kTestSource); enable(c, kOwnSource); }
+    if (on && !g_cameraOn) TakeControls(controller, true);
+    SetAnalog(controller, kCameraSide, side);
+    SetAnalog(controller, kCameraUp, up);
+    if (!on) TakeControls(controller, false);
     g_cameraOn = on;
 }
 
@@ -194,7 +188,7 @@ void Turn(uint32_t t, float& x, float& y) {
     if (t >= kCircle) {
         Moves& m = g_moves;
         uint32_t part = g_now - m.stepAt;
-        if (!m.stepAt || (part >= kStep && (m.turned[m.step >= 8] - m.stepFrom > 30 || part > 2 * kStep))) {
+        if (!m.stepAt || (part >= kStep && (m.turned[m.step >= 8] - m.stepFrom > 41.25f || part > 3 * kStep))) {
             if (m.stepAt) ++m.step;
             m.stepAt = g_now;
             m.stepFrom = m.turned[m.step >= 8];
@@ -227,7 +221,7 @@ void LookAround() {
 
 // Turns the camera until the test's enemy is behind it.
 void LookAwayFromTarget(bool count) {
-    const Vector at = Find(g_target) ? Get<Vector>(Find(g_target)) : Vector{};
+    const Vector at = FindInstance(g_target) ? Get<Vector>(FindInstance(g_target)) : Vector{};
     const float off = fabsf(Wrap(atan2f(at.y - g_lara[1], at.x - g_lara[0]) * kDegrees - CameraYaw()));
     TurnCamera(off < 130.f ? 1.f : 0.f, 0);
     if (count) { ++g_moves.walkTicks; g_moves.unseenTicks += off > 90.f; }
@@ -354,7 +348,7 @@ void Cut() {
     g_moves.lost = true;
     g_moves.lostAt = g_now;
 }
-bool OwnInput() { return Get<uint8_t>(Controller() + 0x18 + kOwnSource) && !Get<uint8_t>(Controller() + 0x18 + kTestSource); }
+bool OwnInput() { return Get<uint8_t>(Controller() + 0x18 + kOwnDevice) && !Get<uint8_t>(Controller() + 0x18 + kNetworkSource); }
 
 // Anything in any order. The rules are checked on every tick.
 struct Chaos {
@@ -367,10 +361,10 @@ void Did(const char* what) { Log("sharedtest: random: %s; enemy health %d", what
 void PutMirror() {
     PickTarget();
     if (!g_target) { npcs::Create(kHuman); return; }
-    const Vector p = Get<Vector>(Find(g_target));
+    const Vector p = Get<Vector>(FindInstance(g_target));
     const float at[3] = {p.x, p.y, p.z};
     simpeer::DropNpc(kMirror);
-    simpeer::PutNpc(kMirror, Get<uint32_t>(Get<uint32_t>(Find(g_target) + 0x40) + 0xc), at, Hp(g_target));
+    simpeer::PutNpc(kMirror, Get<uint32_t>(Get<uint32_t>(FindInstance(g_target) + 0x40) + 0xc), at, Hp(g_target));
     g_chaos.hitAt = g_now;
 }
 void ChaosRules() {
@@ -387,7 +381,7 @@ void ChaosRules() {
         for (size_t i = 0; i < count; ++i) copy |= mod::World().book().SharedOf(list[i].id) == kExtra;
         if (copy && !c.copyWanted && g_now - c.dropAt > 5000) Broken("a copy stayed after the friend's enemy was gone");
         const auto* mirror = simpeer::Npc(kMirror);
-        const bool paired = g_target && Find(g_target) && mod::World().book().SharedOf(g_target) == kMirror;
+        const bool paired = g_target && FindInstance(g_target) && mod::World().book().SharedOf(g_target) == kMirror;
         if (mirror && paired && g_now - c.hitAt > 3000 && Hp(g_target) > 0 && Hp(g_target) != mirror->hp) {
             Log("sharedtest: enemy %u has %d health here, %d with the friend", g_target, Hp(g_target), mirror->hp);
             Broken("the two sides disagree on an enemy's health");
@@ -414,7 +408,7 @@ void ChaosStep(uint32_t t, float& x, float& y) {
         case 3: c.walk[0] = c.walk[1] = 0; Did("stand"); break;
         case 4: c.camera = float(int(Random(3)) - 1); Did("camera"); break;
         case 5: if (auto* npc = simpeer::Npc(kMirror); npc && npc->hp > 120) { npc->hp -= 50; c.hitAt = g_now; Did("the friend hurts the enemy"); } break;
-        case 6: if (Find(g_target) && Hp(g_target) > 120) { npcs::Hurt(Find(g_target), 40); c.hitAt = g_now; Did("Lara hurts the enemy"); } break;
+        case 6: if (FindInstance(g_target) && Hp(g_target) > 120) { npcs::Hurt(FindInstance(g_target), 40); c.hitAt = g_now; Did("Lara hurts the enemy"); } break;
         case 7: PlaceFriend(Random(2) ? 3000.f : 200.f, 100); Did("the friend moves"); break;
         case 8: if (linked && !scenes::Current().holding && !scenes::Current().watching) { AskFor(5); Did("a scene is asked for"); } break;
         case 9: if (scenes::Current().holding) { scenes::Drop(); Did("the scene is dropped"); } break;
@@ -529,12 +523,12 @@ void Begin(Act act) {
     g_mostWalked = g_drift = 0;
     g_atWall = false;
     memcpy(g_actFrom, g_lara, sizeof g_actFrom);
-    const uint32_t object = g_target && Find(g_target) ? Get<uint32_t>(Get<uint32_t>(Find(g_target) + 0x40) + 0xc) : kHuman;
+    const uint32_t object = g_target && FindInstance(g_target) ? Get<uint32_t>(Get<uint32_t>(FindInstance(g_target) + 0x40) + 0xc) : kHuman;
     switch (act) {
     case Act::friendDecides: mod::ConnectSimulated(true); break;
     case Act::needNpc: if (!npcs::Nearest(1e6f)) npcs::Create(kHuman); break;
     case Act::mirrorNpc:
-        if (const uintptr_t at = Find(g_target)) {
+        if (const uintptr_t at = FindInstance(g_target)) {
             const Vector p = Get<Vector>(at);
             const float where[3] = {p.x, p.y, p.z};
             memcpy(g_moveFrom, where, sizeof where);
@@ -542,7 +536,7 @@ void Begin(Act act) {
             simpeer::PutNpc(kMirror, object, where, Hp(g_target));
         }
         break;
-    case Act::hurtLocal: if (Find(g_target)) npcs::Hurt(Find(g_target), 50); break;
+    case Act::hurtLocal: if (FindInstance(g_target)) npcs::Hurt(FindInstance(g_target), 50); break;
     case Act::hurtShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp -= 100; break;
     case Act::killShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp = -1; break;
     case Act::addShared: { const float at[3] = {g_lara[0] + 500, g_lara[1], g_lara[2] + 20}; simpeer::PutNpc(kExtra, object, at, 1000); break; }
@@ -566,7 +560,7 @@ void Continue() {
     ContinueMove(t, x, y);
     if (g_act == Act::moveNpcBehind) t = t > kLookAwayMs ? t - kLookAwayMs : 0;
     if (g_act == Act::moveNpc || g_act == Act::moveNpcBehind) {
-        const Vector at = Find(g_target) ? Get<Vector>(Find(g_target)) : Vector{};
+        const Vector at = FindInstance(g_target) ? Get<Vector>(FindInstance(g_target)) : Vector{};
         if (auto* npc = simpeer::Npc(kMirror)) {
             // Toward Lara and back, over ground that is known to be free, with a stop at the far end.
             const float along = t < 5000 ? fminf(t / 3000.f, 1) : fmaxf(0, (8000.f - float(t)) / 3000.f);
@@ -605,13 +599,13 @@ selftest::Seen Look() {
         if (list[i].originId == kOffered) { s.offered = true; g_target = list[i].id; }
     }
     if (!g_target && !s.offered) PickTarget();
-    s.haveTarget = g_target && Find(g_target);
+    s.haveTarget = g_target && FindInstance(g_target);
     s.paired = g_target && world.book().SharedOf(g_target) == kMirror;
     s.localHp = Hp(g_target);
     const auto* mirror = simpeer::Npc(s.offered ? kOffered : kMirror);
     if (mirror) {
         s.sharedHp = mirror->hp;
-        if (s.haveTarget) { const Vector p = Get<Vector>(Find(g_target)); const float at[3] = {p.x, p.y, p.z}; s.error = Distance(at, mirror->position); }
+        if (s.haveTarget) { const Vector p = Get<Vector>(FindInstance(g_target)); const float at[3] = {p.x, p.y, p.z}; s.error = Distance(at, mirror->position); }
     }
     s.farEnd = g_farEnd;
     s.undone = npcs::Undone();

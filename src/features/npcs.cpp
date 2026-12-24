@@ -52,13 +52,7 @@ coop::NpcOrders g_orders;
 
 uint32_t Id(uintptr_t instance) { return Get<uint32_t>(instance + 0x44); }
 uint32_t ObjectOf(uintptr_t instance) { return Get<uint32_t>(Get<uint32_t>(instance + 0x40) + 0xc); }
-uintptr_t Find(uint32_t id) {
-    return reinterpret_cast<uintptr_t>(Function<void* (__cdecl*)(int)>(0x2f3240)(int(id)));
-}
 uintptr_t NpcComponent(uintptr_t instance) { return Function<uintptr_t (__cdecl*)(uintptr_t)>(0x1d8770)(instance); }
-uintptr_t Health(uintptr_t instance) {
-    return Function<uintptr_t (__cdecl*)(uintptr_t)>(0xdd8d0)(instance);
-}
 bool IsNpc(uint16_t flags) { return (flags & kNpc) && !(flags & (kPlayer | kRemoving)); }
 
 // Mirrors the engine's DamageData constructor, then sets what the damage needs.
@@ -82,7 +76,7 @@ void BuildDamage(uint8_t (&dd)[0xb0], int amount, bool fatal, uint64_t lara) {
 }
 
 void Kill(uint32_t id, uint32_t now) {
-    const uintptr_t instance = Find(id), health = instance ? Health(instance) : 0;
+    const uintptr_t instance = FindInstance(id), health = instance ? Health(instance) : 0;
     if (!health || !IsNpc(Get<uint16_t>(instance + 0x5e))) return;
     Try* entry = nullptr;
     for (auto& t : g_tries) if (t.id == id) entry = &t;
@@ -112,7 +106,7 @@ void Drive(const coop::NpcOrders::Drive& order, float dt, uint32_t now) {
 #ifdef TRCOOP_AUTOTEST
     if (!g_driving) return;
 #endif
-    const uintptr_t instance = Find(order.local);
+    const uintptr_t instance = FindInstance(order.local);
     if (!instance || !IsNpc(Get<uint16_t>(instance + 0x5e)) || (Get<uint16_t>(instance + 0x5e) & kCinematicActor) || InStruggle(instance)) return;
     Vector at;
     Follow* f = FollowOf(order.local, now);
@@ -147,7 +141,7 @@ void Drive(const coop::NpcOrders::Drive& order, float dt, uint32_t now) {
     // The first call moves the physics body. The second updates the motion control's own copy of the position, which
     // otherwise puts a walking enemy back in the same frame.
     Vector to = f->to;
-    Function<void (__thiscall*)(void*, Vector*)>(0x2f96c0)(reinterpret_cast<void*>(instance), &to);
+    Place(instance, to);
     if (const uintptr_t npc = NpcComponent(instance))
         Function<void (__thiscall*)(void*, Vector*, int, const char*)>(0x3ae370)(reinterpret_cast<void*>(npc), &to, kMoveSync, "trcoop");
 }
@@ -163,9 +157,7 @@ uintptr_t Birth(void* object, const float position[3], float yaw) {
     void* born = Function<void* (__cdecl*)(void*, void*, uint32_t, int, Vector*, Vector*, int)>(0x48ddc0)(
         object, nullptr, 0, unit, &at, &rotation, 0);
     if (!born) return 0;
-    // SAVE_WhatShouldSave skips objects with this bit: a copy must not reach the save file.
-    void* component = Function<void* (__thiscall*)(void*)>(0x2f50c0)(born);
-    if (component) *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(component) + 0x38) |= 0x400;
+    KeepFromSave(reinterpret_cast<uintptr_t>(born));
     return reinterpret_cast<uintptr_t>(born);
 }
 
@@ -186,7 +178,7 @@ void Continue(uint32_t now) {
         if (!p.key) continue;
         // Loading the object takes seconds; by then the NPC may have died in the deciding game.
         if (FromBook(p.key) && !g_world->book().Wanted(p.key)) {
-            if (const uintptr_t holder = p.holder ? Find(p.holder) : 0)
+            if (const uintptr_t holder = p.holder ? FindInstance(p.holder) : 0)
                 Function<void (__thiscall*)(void*)>(0x2f10d0)(reinterpret_cast<void*>(holder));
             p = {};
             continue;
@@ -204,7 +196,7 @@ void Continue(uint32_t now) {
             p.holder = Id(born);
             p.at = now;
         }
-        const uintptr_t holder = Find(p.holder);
+        const uintptr_t holder = FindInstance(p.holder);
         uint32_t npc = 0;
         if (holder && (Get<uint16_t>(holder + 0x5e) & kNpc)) npc = p.holder;
         else if (holder) EachInstance([&](uintptr_t instance, uint16_t flags) {
@@ -219,7 +211,7 @@ void Continue(uint32_t now) {
 }
 
 void Remove(uint32_t id) {
-    const uintptr_t instance = Find(id);
+    const uintptr_t instance = FindInstance(id);
     if (!instance) return;
     const uintptr_t owner = Get<uint32_t>(instance + 0x60);
     // A human's NPC instance is a section of its holder; removing only the section leaves the rest behind.
@@ -251,7 +243,6 @@ size_t Collect() {
     return count;
 }
 
-struct Callback { void* const* table; };
 void __fastcall Update(Callback*, void*) {
     const uint32_t now = GetTickCount();
     static uint32_t last = now;
@@ -279,14 +270,14 @@ void __fastcall Update(Callback*, void*) {
     g_world->Step(now, *g_peers, local.position, g_locals, count, o);
 
     // A running scene or struggle poses its actors itself.
-    const bool scene = Function<bool (__cdecl*)()>(0x1137d0)() || InStruggle(lara);
+    const bool scene = SceneRuns() || InStruggle(lara);
     if (!scene) for (size_t i = 0; i < o.driveCount; ++i) Drive(o.drives[i], dt, now);
     for (size_t i = 0; i < o.healthCount; ++i)
-        if (const uintptr_t instance = Find(o.healths[i].local))
+        if (const uintptr_t instance = FindInstance(o.healths[i].local))
             if (const uintptr_t health = Health(instance))
                 Function<void (__thiscall*)(void*, int)>(0x1d7420)(reinterpret_cast<void*>(health), o.healths[i].hp);
     for (size_t i = 0; i < o.killCount; ++i) {
-        const uintptr_t instance = Find(o.kills[i]);
+        const uintptr_t instance = FindInstance(o.kills[i]);
         if (instance && !(Get<uint16_t>(instance + 0x5e) & kCinematicActor) && !InStruggle(instance)) Kill(o.kills[i], now);
     }
     if (scene) return;
@@ -318,7 +309,6 @@ void Hurt(uintptr_t instance, int amount) {
 }
 
 bool Matches(const uint8_t* base) {
-    struct Signature { uint32_t rva; const char* bytes; size_t length; };
     const Signature signatures[] = {
         {0x2f3240, "\x55\x8b\xec\x8b\x4d\x08\x85\xc9", 8},
         {0xdd8d0, "\x55\x8b\xec\x8b\x45\x08\x85\xc0\x74\x10", 10},
@@ -339,9 +329,7 @@ bool Matches(const uint8_t* base) {
         {0x1137d5, "\x85\xc0\x74\x18\x80\xb8\x0d\x01", 8},
         {0x13ff90, "\x55\x8b\xec\x51\x89\x4d\xfc", 7},
     };
-    if (!game::Matches(base)) return false;
-    for (const auto& s : signatures) if (memcmp(base + s.rva, s.bytes, s.length)) return false;
-    return true;
+    return game::Matches(base) && SameBytes(base, signatures);
 }
 
 void Publish(coop::World& world, const coop::Peers& peers, const coop::Snapshot& local) {
@@ -353,7 +341,7 @@ void Publish(coop::World& world, const coop::Peers& peers, const coop::Snapshot&
         Log("npcs: %s", g_supported ? "known build, enemy sharing on" : "unknown build, enemy sharing off");
     }
     if (!g_supported || g_registered || !(local.flags & coop::Playing)) return;
-    Function<void (__thiscall*)(Callback*)>(0x13ff90)(&g_callback);
+    CallEveryUpdate(g_callback);
     g_registered = true;
     Log("npcs: registered game update callback");
 }

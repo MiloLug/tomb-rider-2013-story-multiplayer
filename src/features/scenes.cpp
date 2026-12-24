@@ -5,6 +5,7 @@
 
 #include "engine/engine.h"
 #include "engine/game.h"
+#include "engine/input.h"
 #include "platform/log.h"
 #include "features/npcs.h"
 #include "core/scene.h"
@@ -18,10 +19,8 @@ using coop::EventType;
 using coop::SceneKey;
 
 constexpr uint32_t kInputEveryMs = 33, kInputRefreshMs = 250;
-constexpr int kInputSource = 0, kFriendSource = 2;  // UniversalController sources: own device, network
 constexpr uint32_t kResultStride = 0xd0, kTrackStride = 0x40;
 constexpr uint32_t kLayersMs = 5000;  // a piece that never loads must not keep the scene from starting
-constexpr uint32_t kNoSave = 0x400;
 constexpr uint32_t kTracked = 1, kRequested = 2;  // InputEntry::down
 
 coop::World* g_world;
@@ -67,7 +66,6 @@ coop::InputEvent g_sent;
 uint32_t g_sentAt;
 
 int At(const char* bytes) { int v; memcpy(&v, bytes, sizeof v); return v; }
-bool IsPlaying() { return Function<bool (__cdecl*)()>(0x1137d0)(); }
 
 bool Hosted(uintptr_t lara) {
     alignas(8) char value[8]{};
@@ -81,7 +79,7 @@ coop::SceneInput Input(uint32_t now) {
     coop::SceneInput in{};
     coop::Snapshot local;
     in.now = now;
-    in.running = IsPlaying() && !g_forced.pending();
+    in.running = SceneRuns() && !g_forced.pending();
     in.playing = game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local) && (local.flags & coop::Playing);
     in.dead = in.playing && (local.flags & coop::Dead);
     const uintptr_t lara = LaraInstance();
@@ -108,12 +106,8 @@ uintptr_t HandlerOf(uintptr_t scene) {
 template<class Visit> void EachMissingActor(uintptr_t handler, Visit visit) {
     for (int i = 0; i < Get<int>(handler + 0x64) && i < 32; ++i) {
         const int id = Get<int>(Get<uint32_t>(handler + 0x68) + uint32_t(i) * 0xc0);
-        if (id >= 0 && !Function<void* (__cdecl*)(int)>(0x2f3240)(id)) visit(id, i);
+        if (id >= 0 && !FindInstance(uint32_t(id))) visit(id, i);
     }
-}
-void KeepFromSave(void* instance) {
-    void* component = Function<void* (__thiscall*)(void*)>(0x2f50c0)(instance);
-    if (component) *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(component) + 0x38) |= kNoSave;
 }
 uintptr_t UnitOf(uint32_t id) { return Function<uintptr_t (__cdecl*)(uint32_t)>(0x316ad0)(id); }
 enum Layers : uint32_t { kShown = 0xd0, kReady = 0xd4, kLoaded = 0xd8 };
@@ -167,7 +161,7 @@ void MarkBorrowed(uint32_t now) {
         const uintptr_t intro = Get<uint32_t>(list + i * 4);
         const int layer = Get<int>(intro + 0xb8);
         if (layer < 0 || layer >= coop::kLayerMax || !g_loan.Added(layer)) continue;
-        if (void* born = Function<void* (__cdecl*)(int)>(0x2f3240)(Get<int>(intro + 0x58))) KeepFromSave(born);
+        if (const uintptr_t born = FindInstance(Get<uint32_t>(intro + 0x58))) KeepFromSave(born);
     }
 }
 void ReturnLayers(uint32_t now) {
@@ -200,8 +194,7 @@ void CorrectSave() {
 void KeepStanding(const coop::SceneInput& in) {
     const uintptr_t lara = LaraInstance();
     if (!lara || in.dead || !coop::NearHome(g_loanStood, in.position)) return;
-    Vector to{g_loanStood[0], g_loanStood[1], g_loanStood[2], 0};
-    Function<void (__thiscall*)(void*, Vector*)>(0x2f96c0)(reinterpret_cast<void*>(lara), &to);
+    Place(lara, {g_loanStood[0], g_loanStood[1], g_loanStood[2], 0});
 }
 bool DirectsLara(uintptr_t handler) { return Function<bool (__thiscall*)(uintptr_t)>(0x115be0)(handler); }
 // In a scene without her Lara stays where she is, and so does the ground around her.
@@ -257,7 +250,7 @@ void AddSavedActors(uintptr_t handler) {
         void* born = intro ? Function<void* (__cdecl*)(uintptr_t, int, int, void*)>(0x2f7880)(intro, unit, 1, nullptr) : nullptr;
         Log("scenes: actor %d of the save %s", id, born ? "added for the scene" : "could not be added");
         if (!born) return;
-        KeepFromSave(born);
+        KeepFromSave(reinterpret_cast<uintptr_t>(born));
         Function<void (__thiscall*)(void*, int, int)>(0x2f97d0)(born, -0x52daacf7, 1);  // as the scene tells its own actors
         *reinterpret_cast<bool*>(uintptr_t(Get<uint32_t>(handler + 0x68)) + uint32_t(index) * 0xc0 + 0x38) = true;  // removed with the scene
     });
@@ -373,17 +366,9 @@ void Force(SceneKey key, uintptr_t scene, uint32_t now) {
 }
 
 void SetAction(uintptr_t controller, int action, bool down, float analog, Vector direction) {
-    void* c = reinterpret_cast<void*>(controller);
-    // SetActionAnalog also writes the state, so the state goes last.
-    Function<void (__thiscall*)(void*, int, int, float)>(0x342700)(c, kFriendSource, action, analog);
-    Function<void (__thiscall*)(void*, int, int, Vector*, bool)>(0x342950)(c, kFriendSource, action, &direction, false);
-    Function<void (__thiscall*)(void*, int, int, bool)>(0x342650)(c, kFriendSource, action, down);
-}
-void Switch(uintptr_t controller, bool friendActs) {
-    auto enable = Function<void (__thiscall*)(void*, int)>(0x32aa10), disable = Function<void (__thiscall*)(void*, int)>(0x32a0a0);
-    void* c = reinterpret_cast<void*>(controller);
-    if (friendActs) { enable(c, kFriendSource); disable(c, kInputSource); }
-    else { disable(c, kFriendSource); enable(c, kInputSource); }
+    SetAnalog(controller, action, analog);
+    SetDirection(controller, action, direction);
+    SetPressed(controller, action, down);
 }
 
 void Follow(uintptr_t controller) {
@@ -391,7 +376,7 @@ void Follow(uintptr_t controller) {
         memset(g_remote, 0, sizeof g_remote);
         g_haveStruggle = false;
         g_controller = controller;
-        Switch(controller, true);
+        TakeControls(controller, true);
         Log("scenes: watching, own controls off");
     }
     for (uint32_t action = 0; action < coop::kActionCount; ++action) {
@@ -406,11 +391,10 @@ void Follow(uintptr_t controller) {
 
 void GiveBack() {
     if (!g_controller) return;
-    const uintptr_t player = LaraPlayer();
-    if (player && Get<uint32_t>(player + 0x2338) == g_controller) {
+    if (Controller() == g_controller) {
         for (uint32_t action = 0; action < coop::kActionCount; ++action)
             if (g_remote[action].applied) SetAction(g_controller, int(action), false, 0, {});
-        Switch(g_controller, false);
+        TakeControls(g_controller, false);
     }
     g_controller = 0;
     memset(g_remote, 0, sizeof g_remote);
@@ -503,7 +487,7 @@ void HoldBack(uintptr_t lara, const float position[3]) {
     if (!call || !call->haveHeading) { g_wall.Reset(); return; }
     Vector to{0, 0, position[2], 0};
     if (!g_wall.Step(call->key, g_gate.spot(), call->heading, position, &to.x)) return;
-    Function<void (__thiscall*)(void*, Vector*)>(0x2f96c0)(reinterpret_cast<void*>(lara), &to);
+    Place(lara, to);
     memcpy(g_lastPosition, &to, sizeof g_lastPosition);  // being put back is no walking direction
 }
 
@@ -531,7 +515,6 @@ void Carry(const coop::SceneOrders& o, uint32_t now) {
     }
 }
 
-struct Callback { void* const* table; };
 void __fastcall Update(Callback*, void*) {
     if (GetCurrentThreadId() != g_tickThread) return;
     const uint32_t now = GetTickCount();
@@ -557,7 +540,7 @@ void __fastcall Update(Callback*, void*) {
         Vector to{orders.to[0], orders.to[1], orders.to[2] - 50.f, 0};  // the engine's teleport adds 50 to the height
         Function<void (__cdecl*)(void*, Vector*)>(0x58e9c0)(reinterpret_cast<void*>(player), &to);
     }
-    const uintptr_t controller = Get<uint32_t>(player + 0x2338);
+    const uintptr_t controller = Controller();
     if (g_gate.watching() && controller) { Follow(controller); FollowStruggle(lara); }
     else GiveBack();
     for (auto& r : g_remote) r.pulseRequested = false;
@@ -582,7 +565,6 @@ const Slot kSlots[] = {
 }  // namespace
 
 bool Matches(const uint8_t* base) {
-    struct Signature { uint32_t rva; const char* bytes; size_t length; };
     const Signature signatures[] = {
         {0x6df160, "\x55\x8b\xec\x56\xff\x75\x08\x8b\xf1", 9},
         {0x6f2c30, "\x55\x8b\xec\x8b\x45\x10\x8b\x4d\x08", 9},
@@ -620,8 +602,7 @@ bool Matches(const uint8_t* base) {
         {0x4b5530, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {0x4b8870, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
-    if (!npcs::Matches(base)) return false;
-    for (const auto& s : signatures) if (memcmp(base + s.rva, s.bytes, s.length)) return false;
+    if (!npcs::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
         if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
     return true;
@@ -640,7 +621,7 @@ void Publish(coop::World& world, const coop::Peers& peers, uint64_t self, const 
     g_world = &world;
     g_peers = &peers;
     g_tickThread = GetCurrentThreadId();
-    Function<void (__thiscall*)(Callback*)>(0x13ff90)(&g_callback);
+    CallEveryUpdate(g_callback);
     g_registered = true;
 }
 
@@ -672,7 +653,7 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     }
 }
 
-bool Playing() { return g_supported && IsPlaying() && !g_forced.pending(); }
+bool Playing() { return g_supported && SceneRuns() && !g_forced.pending(); }
 
 #ifdef TRCOOP_AUTOTEST
 ForcedCounts Forced() { return {g_forcedBegun, g_forcedStopped, g_forcedMissing}; }

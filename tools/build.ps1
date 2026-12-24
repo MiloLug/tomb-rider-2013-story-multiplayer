@@ -62,7 +62,8 @@ Add-Target 'selftest_test.exe' @("$root\tests\selftest_test.cpp")
 Add-Target 'animation_test.exe' @("$root\tests\animation_test.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
 Add-Target 'capture_probe.exe' @("$root\tests\capture_probe.cpp", "$root\src\core\capture.cpp", "$root\src\engine\game.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
 Add-Target 'overlay_test.exe' @("$root\tests\overlay_test.cpp", "$root\src\platform\overlay.cpp", "$root\src\platform\log.cpp", '-ld3d11', '-lgdi32', '-luser32')
-Add-Target 'dll_test.exe' @("$root\tests\dll_test.cpp", "$root\src\engine\game.cpp", "$root\src\core\capture.cpp", "$root\src\features\models.cpp", "$root\src\platform\log.cpp", "$root\src\engine\engine.cpp", "$root\src\core\link.cpp", "$root\src\core\peers.cpp", "$root\src\features\npcs.cpp", "$root\src\features\items.cpp", "$root\src\features\scenes.cpp", "$root\src\core\scene.cpp", "$root\src\core\world.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
+Add-Target 'dll_test.exe' (@("$root\tests\dll_test.cpp", "$root\src\platform\log.cpp") +
+    (Get-ChildItem "$root\src\core\*.cpp", "$root\src\engine\*.cpp", "$root\src\features\*.cpp" | ForEach-Object FullName))
 
 # load_test links the import library that the DLL build writes, so it comes last.
 $failed = $targets | ForEach-Object -ThrottleLimit 5 -Parallel {

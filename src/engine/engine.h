@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <windows.h>
 
 // Guarded reads and entry points of the running game, shared by the modules that act on the engine.
@@ -25,9 +26,25 @@ template<class T> bool Read(uintptr_t address, T& out) {
 }
 template<class T> T Get(uintptr_t address) { T out{}; Read(address, out); return out; }
 
+// The first bytes of an engine function, to recognise the exe.
+struct Signature { uint32_t rva; const char* bytes; size_t length; };
+template<size_t N> bool SameBytes(const uint8_t* base, const Signature (&signatures)[N]) {
+    for (const auto& s : signatures) if (memcmp(base + s.rva, s.bytes, s.length)) return false;
+    return true;
+}
+
 // 0 outside gameplay.
 uintptr_t LaraPlayer();
 uintptr_t LaraInstance();
+
+uintptr_t FindInstance(uint32_t id);      // 0 when gone
+uintptr_t Health(uintptr_t instance);     // its health component; hit points at +0x18
+void Place(uintptr_t instance, Vector to);
+void KeepFromSave(uintptr_t instance);
+bool SceneRuns();                         // the game's current cutscene, whoever asked for it
+
+struct Callback { void* const* table; };  // table[0]: void __fastcall (Callback*, void*)
+void CallEveryUpdate(Callback& callback);
 
 // Object ids of a friend: the engine indexes its list of names with them unchecked.
 bool KnownObject(uint32_t id);

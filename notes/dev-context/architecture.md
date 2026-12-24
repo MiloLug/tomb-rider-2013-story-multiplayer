@@ -56,7 +56,8 @@ Each game keeps simulating its own world; the mod aligns the parts the players m
 | `scene.h/.cpp` | When a scene waits, starts, and who acts |
 | `scenes.h/.cpp` | Holds the script's start call, keeps Lara before the spot, feeds the actor's inputs to the watcher |
 | `items.h/.cpp` | Watches and grants story items and script-given abilities |
-| `engine.h/.cpp` | Guarded reads, instance walk, slot swap |
+| `engine.h/.cpp` | Guarded reads, instance walk, slot swap, engine calls used by several features |
+| `input.h/.cpp` | The controller object: taking it over, setting actions |
 
 - **Enemies.** Ids are local counters, so games match enemies by type and place. The first game in an area claims it and sends its list on channel 10 (unreliable, every 100 ms, up to 24 entries per part). An empty list is still a claim. Of two claims the lowest Steam ID wins; 3 s of silence ends one. A paused or dead player's game does not decide. The other games pair their own enemies instead of replacing them, so their level scripts still see their enemies die. AI stays on everywhere, because the deciding game has no second Lara to attack.
 - **Damage.** A health drop the mod did not cause goes to the deciding game on channel 9 (reliable). Deaths use the game's damage path with the local Lara as attacker, so each player gets the credit and a body to loot. Death records stay for the session, so a new deciding game or a reloaded player agrees on who is dead. After a reload with no friend in the area, the deaths since the checkpoint are forgotten. A kill is told again every 3 s while the deciding game still lists the enemy alive.

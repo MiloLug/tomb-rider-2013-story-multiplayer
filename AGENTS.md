@@ -5,7 +5,7 @@ Story-mode co-op mod project for Tomb Raider (2013), PC. The current `faultrep.d
 - `src/`: the mod, one x86 DLL. Includes carry the folder (`"core/link.h"`).
   - `app/`: `proxy.cpp` load and tick, `mod.cpp` keys and panel text, `faultrep.def` forwards the system `faultrep.dll` (Windows applies the `AcGenral` compatibility shim to the game, so a local `version.dll`, `winmm.dll` or `msacm32.dll` is never loaded).
   - `core/`: rules and wire formats without Windows or engine calls, covered by the programs in `tests/`: `link.cpp` packet protocol, `peers.cpp`, `world.cpp` and `scene.cpp` shared-world rules, `snapshot.h`, `capture.cpp`, `animation.cpp`, `animation_capture.cpp`, `model_state.h`.
-  - `engine/`: access to the game. `game.cpp` exe check and shot counter, `engine.cpp` guarded reads and slot swaps.
+  - `engine/`: access to the game. `game.cpp` exe check and shot counter, `engine.cpp` guarded reads, slot swaps and shared engine calls, `input.cpp` the controller.
   - `features/`: the engine side of what is shared: `models.cpp`, `npcs.cpp`, `scenes.cpp`, `items.cpp`.
   - `platform/`: `steam.cpp` flat Steam API, `overlay.cpp` DirectX 11 `Present` drawing, `log.cpp`.
   - `selftest/`: the in-game self-test, compiled into the Autotest build only.

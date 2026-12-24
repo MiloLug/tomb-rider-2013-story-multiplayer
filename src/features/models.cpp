@@ -56,9 +56,7 @@ using MessageFn = void (__cdecl*)(void*, uint32_t, uint32_t);
 
 void* ObjectComponent(void* instance) { return Function<GetComponent>(0x2f50c0)(instance); }
 void __cdecl InitVisual(void* instance, void*) {
-    // SAVE_WhatShouldSave returns 0 for ObjectComponent flags bit 0x400 (RVA 0x2983fb).
-    auto* component = static_cast<uint8_t*>(ObjectComponent(instance));
-    if (component) *reinterpret_cast<uint32_t*>(component + 0x38) |= 0x400;
+    KeepFromSave(reinterpret_cast<uintptr_t>(instance));
     // The animation graph belongs to Lara's gameplay controller; freeze it for this visual-only family.
     void* animation = Function<GetComponent>(0x2f44a0)(instance);
     if (animation) Function<ThisVoid>(0xd4470)(animation);
@@ -348,7 +346,6 @@ bool FamilyAvailable() {
     return node == 0;
 }
 
-struct Callback { void* const* table; };
 void __thiscall Update(Callback*) {
     const uint32_t now = GetTickCount();
     static uint32_t last = now;
@@ -457,12 +454,11 @@ void __thiscall Update(Callback*) {
             continue;
         }
         g_retry[i].Worked();
-        auto* component = static_cast<uint8_t*>(ObjectComponent(actor));
-        *reinterpret_cast<uint32_t*>(component + 0x38) |= 0x400;
+        KeepFromSave(reinterpret_cast<uintptr_t>(actor));
         Function<void (__cdecl*)(void*)>(0x313d30)(actor);
         Vector pos{slot.pose.position[0], slot.pose.position[1], slot.pose.position[2], 0};
         Vector rot{0, 0, slot.pose.yaw, 0};
-        Function<void (__thiscall*)(void*, Vector*)>(0x2f96c0)(actor, &pos);
+        Place(reinterpret_cast<uintptr_t>(actor), pos);
         Function<void (__thiscall*)(void*, Vector*)>(0x2fe260)(actor, &rot);
         animation::Rig rig;
         if (slot.drawHook && animation::Valid(frame) && animation::ReadRig(ReadBytes, nullptr, uint32_t(reinterpret_cast<uintptr_t>(g_base)),
@@ -494,7 +490,6 @@ Callback g_callback{g_vtable};
 
 bool Matches(const uint8_t* base) {
     // Exact entry/critical signatures checked on Steam build 9573671.
-    struct Signature { uint32_t rva; const char* bytes; size_t length; };
     const Signature signatures[] = {
         {0x3203c0, "\x53\x8b\xdc\x83\xec\x08\x83\xe4\xf0", 9},
         {0x1d5510, "\x55\x8b\xec\x8b\x0d", 5},
@@ -514,8 +509,7 @@ bool Matches(const uint8_t* base) {
         {0x91c310, "\x8b\x41\x1c\xc3", 4},
         {0x22dc00, "\x8b\x41\x18\x85\xc0", 5},
     };
-    if (!game::Matches(base)) return false;
-    for (const auto& sig : signatures) if (memcmp(base + sig.rva, sig.bytes, sig.length)) return false;
+    if (!game::Matches(base) || !SameBytes(base, signatures)) return false;
     const auto* table = reinterpret_cast<const uintptr_t*>(base + 0x97b1b8);
     if (table[10] != reinterpret_cast<uintptr_t>(base + 0x2ecce0) ||
         table[13] != reinterpret_cast<uintptr_t>(base + 0x2efc40) ||
@@ -542,7 +536,7 @@ void Publish(const coop::Peers& peers, uint32_t now, bool enabled) {
         if (!InstallRemovalFilter()) { g_status = "removal hook unavailable"; g_faulted = true; return; }
         Function<void (__cdecl*)(int, FamilyFn, FamilyFn, FamilyFn, FamilyFn, FamilyFn, QueryFn, MessageFn, FamilyFn)>
             (0x1d5510)(kFamily, InitVisual, Noop, Noop, Noop, Noop, Query, Message, Noop);
-        Function<void (__thiscall*)(Callback*)>(0x13ff90)(&g_callback);
+        CallEveryUpdate(g_callback);
         g_registered = true;
         g_status = "visual prototype";
         Log("models: registered visual family and game update callback");

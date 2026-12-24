@@ -14,6 +14,22 @@ uintptr_t LaraInstance() {
     return instance && (Get<uint16_t>(instance + 0x5e) & kPlayer) ? instance : 0;
 }
 
+uintptr_t FindInstance(uint32_t id) { return Function<uintptr_t (__cdecl*)(int)>(0x2f3240)(int(id)); }
+
+uintptr_t Health(uintptr_t instance) { return Function<uintptr_t (__cdecl*)(uintptr_t)>(0xdd8d0)(instance); }
+
+void Place(uintptr_t instance, Vector to) { Function<void (__thiscall*)(void*, Vector*)>(0x2f96c0)(reinterpret_cast<void*>(instance), &to); }
+
+void KeepFromSave(uintptr_t instance) {
+    // SAVE_WhatShouldSave skips objects with this bit.
+    const uintptr_t component = Function<uintptr_t (__thiscall*)(void*)>(0x2f50c0)(reinterpret_cast<void*>(instance));
+    if (component) *reinterpret_cast<uint32_t*>(component + 0x38) |= 0x400;
+}
+
+bool SceneRuns() { return Function<bool (__cdecl*)()>(0x1137d0)(); }
+
+void CallEveryUpdate(Callback& callback) { Function<void (__thiscall*)(Callback*)>(0x13ff90)(&callback); }
+
 bool KnownObject(uint32_t id) {
     const uintptr_t manager = Get<uint32_t>(Base() + 0x11e1ed8);
     const uintptr_t list = Get<uint32_t>(manager ? manager + 0x14 : 0);

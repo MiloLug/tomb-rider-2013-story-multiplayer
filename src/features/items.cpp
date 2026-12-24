@@ -94,7 +94,6 @@ void KeepOwned(coop::ItemSet& set) {
 }  // namespace
 
 bool Matches(const uint8_t* base) {
-    struct Signature { uint32_t rva; const char* bytes; size_t length; };
     const Signature signatures[] = {
         {0x43fcf0, "\x55\x8b\xec\x56\x8b\x75\x08\x33\xd2", 9},
         {0x4474a0, "\x55\x8b\xec\xff\x75\x08\xe8", 7},
@@ -104,8 +103,7 @@ bool Matches(const uint8_t* base) {
         {0x56fba0, "\x55\x8b\xec\x83\xec\x34\x56\x8b\x31", 9},
         {0x4aeb30, "\x55\x8b\xec\x51\x8b\x45\x08\x56\x8b\xf1", 10},
     };
-    if (!game::Matches(base)) return false;
-    for (const auto& s : signatures) if (memcmp(base + s.rva, s.bytes, s.length)) return false;
+    if (!game::Matches(base) || !SameBytes(base, signatures)) return false;
     return *reinterpret_cast<const uintptr_t*>(base + 0x987afc) == reinterpret_cast<uintptr_t>(base + 0x4aeb30);
 }
 
