@@ -80,9 +80,15 @@ Found on 2026-12-24 by a second reading and by `tests/soak_test.cpp`, whose sess
 - A paused game went on deciding, and its frozen enemies undid the damage of the others. It sends no lists now, gives way to whoever takes the area over after 3 s, and still counts the hits it is told of.
 - When all players reloaded and one reload fell into a connection gap, the enemies killed before stayed dead. A reload is now told again after the gap (`ReloadedEvent::age`, protocol 6), and only what died before the first of these reloads is forgotten.
 - A watcher who missed the end of a scene kept watching without end while another player waited for the same scene.
+- A kill during the pause of the deciding game got lost, or was told by two games under two ids and then took a second enemy nearby. Deaths of one type at one place and moment told by two games now count as one (2520 cases each with 0, 100 and 200 ms delay).
+- An answer to one scene request could end the watching of another scene.
 - A kill lost in a short gap was never repeated, so the enemy lived on in the other games.
 - One failed setup of a friend's model, as happens right after a reload, turned friend models off until the game was restarted. It is tried again now, first after 1 s, later up to 30 s apart (runs `20261224-010546` with the failure forced: passed; `20261224-011011` with the old behaviour: failed).
 - After a reload of the deciding game, offers made before its first list gave a second copy of an enemy.
+
+## What a scene costs
+
+No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
 
 ## Limits
 
