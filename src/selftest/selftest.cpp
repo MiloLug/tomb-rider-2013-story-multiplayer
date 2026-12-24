@@ -13,6 +13,7 @@
 #include "selftest/selftest_steps.h"
 #include "selftest/background.h"
 #include "selftest/sceneprobe.h"
+#include "selftest/scripted.h"
 #include "selftest/sharedtest.h"
 
 namespace selftest {
@@ -117,13 +118,29 @@ const char* LeaveMenus(const uint8_t* base, uint32_t now, bool* final) {
     return "save pressed";
 }
 
+// The second part of a run: the fixed steps, or a script.
+struct SharedPart {
+    void (*tick)(uint32_t, const coop::Snapshot&);
+    bool (*finished)();
+    bool (*failed)();
+    const char* (*lines)();
+    const char* (*failure)();
+};
+const SharedPart& Shared() {
+    static const SharedPart steps{sharedtest::Tick, sharedtest::Finished, sharedtest::Failed, sharedtest::Lines, sharedtest::Failure};
+    static const SharedPart played{scripted::Tick, scripted::Finished, scripted::Failed, scripted::Lines, scripted::Failure};
+    char set[16];
+    Option("set", set, sizeof set);
+    return strcmp(set, "script") ? steps : played;
+}
+
 void Write() {
     HANDLE file = CreateBeside(g_module, L"trcoop-selftest.txt");
     if (file == INVALID_HANDLE_VALUE) return;
     static char text[24576];
     const int n = snprintf(text, sizeof text, "build %s\r\nloaded %04u-%02u-%02u %02u:%02u:%02u\r\n%s%s", EXPANDED_TEXT_OF(BUILD_ID),
                            g_loaded.wYear, g_loaded.wMonth, g_loaded.wDay, g_loaded.wHour, g_loaded.wMinute,
-                           g_loaded.wSecond, g_runner.steps(), sharedtest::Lines());
+                           g_loaded.wSecond, g_runner.steps(), Shared().lines());
     if (n < 0 || size_t(n) >= sizeof text - 700) { CloseHandle(file); Log("selftest: the report does not fit"); return; }
     const int m = snprintf(text + n, sizeof text - n, "RESULT %s\r\n", g_runner.result());
     DWORD written;
@@ -133,21 +150,26 @@ void Write() {
 
 }  // namespace
 
+bool ReadBeside(const wchar_t* name, char* out, size_t size) {
+    out[0] = 0;
+    wchar_t path[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(g_module, path, MAX_PATH);
+    wchar_t* slash = n && n < MAX_PATH ? wcsrchr(path, L'\\') : nullptr;
+    if (!slash || slash + 1 + wcslen(name) >= path + MAX_PATH) return false;
+    wcscpy(slash + 1, name);
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD got = 0;
+    const bool ok = GetFileSize(file, nullptr) < size && ReadFile(file, out, DWORD(size - 1), &got, nullptr);
+    CloseHandle(file);
+    out[ok ? got : 0] = 0;
+    return ok;
+}
+
 void Option(const char* key, char* out, size_t size) {
     static char text[1024];
-    static bool loaded = false;
-    if (!loaded) {
-        loaded = true;
-        wchar_t path[MAX_PATH];
-        const DWORD n = GetModuleFileNameW(g_module, path, MAX_PATH);
-        wchar_t* slash = n && n < MAX_PATH ? wcsrchr(path, L'\\') : nullptr;
-        if (slash && slash + 1 + wcslen(L"trcoop-selftest-options.txt") < path + MAX_PATH) {
-            wcscpy(slash + 1, L"trcoop-selftest-options.txt");
-            HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            DWORD got = 0;
-            if (file != INVALID_HANDLE_VALUE) { ReadFile(file, text, sizeof text - 1, &got, nullptr); CloseHandle(file); }
-        }
-    }
+    static const bool loaded = ReadBeside(L"trcoop-selftest-options.txt", text, sizeof text);
+    (void)loaded;
     out[0] = 0;
     const size_t length = strlen(key);
     for (const char* line = text; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : nullptr) {
@@ -199,9 +221,9 @@ void Tick(uint32_t now, bool captureOk, bool slot0Busy) {
     o.spawned = models::Spawned();
     o.removed = models::Removed();
     if (g_runner.wantsShared()) {
-        sharedtest::Tick(now, mod::Local());
-        o.sharedFinished = sharedtest::Finished();
-        if (sharedtest::Failed()) o.sharedFailure = sharedtest::Failure();
+        Shared().tick(now, mod::Local());
+        o.sharedFinished = Shared().finished();
+        if (Shared().failed()) o.sharedFailure = Shared().failure();
     }
     switch (g_runner.Step(o)) {
     case Action::previewOn: mod::SetPreview(true); break;
@@ -210,7 +232,7 @@ void Tick(uint32_t now, bool captureOk, bool slot0Busy) {
     case Action::modelsOn: mod::SetModels(true); break;
     case Action::none: break;
     }
-    if (const size_t written = strlen(g_runner.steps()) + strlen(sharedtest::Lines()); written != g_written || g_runner.verdict() != Verdict::running) {
+    if (const size_t written = strlen(g_runner.steps()) + strlen(Shared().lines()); written != g_written || g_runner.verdict() != Verdict::running) {
         g_written = written;
         Write();
         Log("selftest: %s", g_runner.result());

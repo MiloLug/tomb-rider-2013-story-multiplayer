@@ -1,0 +1,18 @@
+# The acting side: this game's script asks for a scene. It waits for the friend, plays, and frees both.
+wait 1000
+friend-joins
+friend-at 3000 0
+ask-scene 4
+wait 2000
+expect holding = 1
+expect scene = 0
+note the friend comes: 1 is the request word, 3 start, 4 playing, 5 ended
+friend-at 0 0
+until scene = 1 12000
+expect holding = 0
+until friend-scene-word = 4 3000
+until scene-frame > 60 15000
+until scene = 0 60000
+until friend-scene-word = 5 5000
+expect own-input = 1
+expect alive = 1

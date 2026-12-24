@@ -10,6 +10,7 @@ param(
     [string]$Level = 'mountain_climb', # the save's level, for the level pieces $Scene was made for
     [int]$Seed = 0,   # of the random choices; 0 takes a new one
     [ValidateSet('basic', 'moves', 'scene')][string]$Set = 'basic',
+    [string]$Script, # a file of tests/ingame/scripts to play instead of a set
     [switch]$Foreground, # the old way: the game takes the focus and the test waits while it has none
     [switch]$NoBuild
 )
@@ -26,6 +27,8 @@ $resultFile = Join-Path $GameDir 'trcoop-selftest.txt'
 $bonesFile = Join-Path $GameDir 'trcoop-selftest-bones.csv'
 $code = 2
 $game = $null
+$played = $Set
+if ($Script) { $Script = (Resolve-Path $Script).Path; $played = 'script' }
 $autotestInstalled = $false
 
 function Say($text) { Write-Host ("{0:HH:mm:ss} {1}" -f (Get-Date), $text) }
@@ -78,9 +81,11 @@ try {
     New-Item -ItemType Directory -Force $shotsDir | Out-Null
     # What a friend at the scene's place in the story would send.
     # Without -Scene the test plays scene 0. The set 'basic' has no friend's scene.
-    $layers = if ($Set -ne 'basic') { & python (Join-Path $root 'tools\scene_layers.py') $GameDir "${Level}:$([Math]::Max($Scene, 0))" --mask }
-    if ($Set -ne 'basic' -and $LASTEXITCODE) { throw 'could not read the level pieces of the scene' }
-    Set-Content (Join-Path $GameDir 'trcoop-selftest-options.txt') "slot=$Slot`nscene=$Scene`nseed=$Seed`nset=$Set`nlayers=$layers`nshots=$shotsDir`nbackground=$(if ($Foreground) { 0 } else { 1 })`n" -NoNewline
+    $layers = if ($played -ne 'basic') { & python (Join-Path $root 'tools\scene_layers.py') $GameDir "${Level}:$([Math]::Max($Scene, 0))" --mask }
+    if ($played -ne 'basic' -and $LASTEXITCODE) { throw 'could not read the level pieces of the scene' }
+    Set-Content (Join-Path $GameDir 'trcoop-selftest-options.txt') "slot=$Slot`nscene=$Scene`nseed=$Seed`nset=$played`nlayers=$layers`nshots=$shotsDir`nbackground=$(if ($Foreground) { 0 } else { 1 })`n" -NoNewline
+
+    if ($Script) { Copy-Item $Script (Join-Path $GameDir 'trcoop-selftest-script.txt') }
 
     # The DLL continues from the least complete save, which sets the profile's current slot: keep a copy.
     $saveDir = Get-SaveDir
@@ -173,7 +178,7 @@ finally {
     }
     # The Autotest DLL replays kills and presses Continue on every game start: never leave it installed.
     if ($autotestInstalled) {
-        Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), $bonesFile -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), (Join-Path $GameDir 'trcoop-selftest-script.txt'), $bonesFile -ErrorAction SilentlyContinue
         $release = Join-Path $root 'local-tmp\out\Release\faultrep.dll'
         $restore = if ($previousDll -and (Test-Path $previousDll)) { $previousDll } elseif (Test-Path $release) { $release }
         if ($restore -and $game -and -not $game.HasExited) { Say 'game still running; the Autotest DLL stays installed' }

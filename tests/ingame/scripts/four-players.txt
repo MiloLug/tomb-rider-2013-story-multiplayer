@@ -1,0 +1,65 @@
+# Three friends at once, linked to each other too: models, one enemy for all, a scene that waits for the last one.
+wait 1000
+friend 1
+friend-joins
+friend-at 200 0
+friend 2
+friend-joins
+friend-at -200 0
+friend 3
+friend-joins
+friend-at 0 -250
+until model = 3 8000
+friend 1
+enemy
+same-enemy
+until enemy-shared = 1 8000
+friend-hurts 30
+until enemy-health = friend-enemy-health 3000
+friend 2
+until friend-enemies > 0 10000
+friend 3
+until friend-enemies > 0 10000
+friend 1
+note the deciding friend goes; the kill has to reach whoever decides next
+friend-leaves
+wait 4500
+expect enemies > 0
+mark
+repeat 12
+  place 0 0
+  enemy-at 250 0
+  wait 100
+  aim enemy 120
+  press fire 200
+  wait 400
+  leave-if enemy-health < 1
+end
+expect enemy-health < 1
+release aim
+wait 3000
+expect enemies = 0
+friend 3
+until friend-enemies = 0 3000
+friend 2
+until friend-enemies = 0 3000
+place 0 0
+friend-at 0 0
+friend 3
+friend-at 3000 0
+until model = 1 5000
+ask-scene 4
+wait 6000
+expect holding = 1
+friend-at 0 0
+until scene = 1 12000
+until scene-frame > 30 15000
+friend 2
+until friend-scene-word = 4 3000
+friend 3
+until friend-scene-word = 4 3000
+friend-leaves
+friend 2
+friend-leaves
+until scene = 0 60000
+expect own-input = 1

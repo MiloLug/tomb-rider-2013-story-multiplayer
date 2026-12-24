@@ -4,35 +4,37 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "selftest/background.h"
 #include "engine/engine.h"
-#include "engine/input.h"
 #include "features/items.h"
 #include "platform/log.h"
 #include "app/mod.h"
 #include "features/models.h"
 #include "features/npcs.h"
+#include "selftest/hands.h"
 #include "selftest/sceneprobe.h"
 #include "features/forced_scene.h"
-#include "features/level_pieces.h"
 #include "features/scenes.h"
 #include "selftest/selftest.h"
 #include "selftest/shared_steps.h"
 #include "selftest/simpeer.h"
+#include "selftest/stage.h"
 #include "platform/steam.h"
 
 // Autotest builds: drives the shared-world steps against the running game and the simulated friend.
 namespace sharedtest {
 namespace {
 
-using namespace engine;
+using namespace hands;
 using selftest::Act;
 using coop::EventMessage;
 using coop::EventType;
 using coop::ScenePhase;
+using stage::kHuman;
+using stage::kMirror;
+using stage::PlaceFriend;
+using stage::Tell;
 
-constexpr uint32_t kMirror = 5001, kExtra = 5002, kOffered = 7001;
-constexpr uint32_t kHuman = 300, kAnimal = 146;
+constexpr uint32_t kExtra = 5002, kOffered = 7001, kAnimal = 146;
 constexpr uint32_t kLookAwayMs = 4000;  // the camera turns first
 constexpr int kMoveRate = 205, kMoveDirection = 208;
 
@@ -45,64 +47,11 @@ selftest::SharedRunner& Runner() {
     return runner;
 }
 Act g_act = Act::none;
-uint32_t g_now, g_actAt;
-uint32_t g_target;
-float g_actFrom[3], g_moveFrom[3], g_moveTo[3], g_farEnd, g_lara[3], g_mostWalked, g_drift, g_wallAt[3];
-bool g_atWall, g_walking, g_started, g_asked;
-uint32_t g_unit = ~0u, g_cine;
+uint32_t g_actAt;
+float g_actFrom[3], g_moveFrom[3], g_moveTo[3], g_farEnd, g_mostWalked, g_drift, g_wallAt[3];
+bool g_atWall, g_started, g_asked;
+uint32_t g_cine;
 coop::ItemEvent g_item{0, ~0u};
-
-int Hp(uint32_t id) {
-    const uintptr_t instance = id ? FindInstance(id) : 0, health = instance ? Health(instance) : 0;
-    return health ? Get<int>(health + 0x18) : 0;
-}
-float Distance(const float a[3], const float b[3], int axes = 3) {
-    float sum = 0;
-    for (int i = 0; i < axes; ++i) sum += (a[i] - b[i]) * (a[i] - b[i]);
-    return sqrtf(sum);
-}
-
-void Walk(float x, float y) {
-    const uintptr_t c = Controller();
-    const bool on = x != 0 || y != 0;
-    if (!on && !g_walking) return;
-    if (on && !g_walking) TakeControls(c, true);
-    SetAnalog(c, kMoveRate, on ? 1.f : 0.f);
-    SetAnalog(c, kMoveDirection, on ? 1.f : 0.f);
-    SetDirection(c, kMoveDirection, {x, y, 0, 0});
-    if (!on) TakeControls(c, false);
-    g_walking = on;
-}
-
-bool PickScene() {
-    for (int i = 0; i < 16; ++i) {
-        const uintptr_t unit = Base() + 0x1dc7c00 + i * 0xe4;
-        if ((Get<uint8_t>(unit + 8) & 0x7f) != 2) continue;
-        const uintptr_t data = Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x2c);
-        const uint32_t count = data ? Get<uint32_t>(data + 0x74) : 0;
-        if (!count || count > 1000) continue;
-        g_unit = Get<uint32_t>(unit);
-        sceneprobe::LogReferences();
-        const int wanted = selftest::Option("scene", -1);
-        g_cine = wanted >= 0 && uint32_t(wanted) < count ? uint32_t(wanted) : 0;
-        return true;
-    }
-    return false;
-}
-void Tell(ScenePhase phase, uint32_t cine) {
-    EventMessage m{};
-    m.type = EventType::scene;
-    m.scene = {0xffff, cine, phase, {g_lara[0], g_lara[1], g_lara[2]}, {}};
-    simpeer::Tell(m);
-}
-
-void PickTarget() {
-    const uintptr_t instance = npcs::Nearest(1e6f);
-    g_target = instance ? Get<uint32_t>(instance + 0x44) : 0;
-}
-
-constexpr float kDegrees = 57.29578f;
-constexpr int kCameraSide = 34, kCameraUp = 33;
 
 struct Moves {
     bool acted;
@@ -120,40 +69,13 @@ struct Moves {
     uint32_t lostAt, backAfter;
     bool died, reloaded;
 } g_moves;
-bool g_cameraOn, g_deathWanted;
+bool g_deathWanted;
 uint32_t g_forcedBefore;
 uint32_t g_random = 1;
 
 uint32_t Random(uint32_t below) { g_random = g_random * 1664525u + 1013904223u; return (g_random >> 8) % below; }
-float Wrap(float degrees) { return degrees - 360.f * floorf((degrees + 180.f) / 360.f); }
-bool Every(uint32_t& at, uint32_t ms) { if (g_now - at < ms) return false; at = g_now; return true; }
+bool Every(uint32_t& at, uint32_t ms) { if (stage::now - at < ms) return false; at = stage::now; return true; }
 
-uintptr_t CameraComponent() {
-    const uintptr_t manager = Get<uint32_t>(Base() + 0xed5a10);
-    return manager ? Function<uintptr_t (__thiscall*)(uintptr_t, uint32_t)>(0xfe060)(manager, 0) : 0;
-}
-// Where the camera looks: from its place to Lara.
-float CameraYaw() {
-    const uintptr_t camera = CameraComponent();
-    const Vector at = camera ? Get<Vector>(camera + 0x10 + 0x80) : Vector{};
-    return atan2f(g_lara[1] - at.y, g_lara[0] - at.x) * kDegrees;
-}
-void TurnCamera(float side, float up) {
-    const uintptr_t camera = CameraComponent(), controller = camera ? Get<uint32_t>(camera + 0xa00) : 0;
-    if (!controller) return;
-    const bool on = side != 0 || up != 0;
-    if (!on && !g_cameraOn) return;
-    if (on && !g_cameraOn) TakeControls(controller, true);
-    SetAnalog(controller, kCameraSide, side);
-    SetAnalog(controller, kCameraUp, up);
-    if (!on) TakeControls(controller, false);
-    g_cameraOn = on;
-}
-
-void PlaceFriend(float x, float y) {
-    const float at[3] = {g_lara[0] + x, g_lara[1] + y, g_lara[2]};
-    simpeer::Place(at);
-}
 // The friend acts in a scene this game does not have and walks away from the camera; she has to follow.
 void FriendActs() {
     static uint32_t sentAt;
@@ -166,13 +88,12 @@ void FriendActs() {
     m.input.entries[1] = {uint16_t(kMoveDirection), 1, 1.f, {0, -1.f, 0}};
     simpeer::Tell(m);
 }
-void AskFor(uint32_t cine) { sceneprobe::Expect(g_unit, cine); scenes::Ask(g_unit, cine); }
 
 void Broken(const char* what) { if (!g_moves.problem) { g_moves.problem = what; Log("sharedtest: %s", what); } }
 
 void TrackTurns() {
     Moves& m = g_moves;
-    const float yaw = mod::Local().yaw * kDegrees, camera = CameraYaw();
+    const float yaw = mod::Local().yaw * kDegrees, camera = CameraYaw(stage::lara);
     if (m.lastYaw == m.lastYaw) { const float d = Wrap(yaw - m.lastYaw); m.turned[d < 0] += fabsf(d); }
     if (m.lastCamera == m.lastCamera && m.half < 2) m.cameraTurned[m.half] += Wrap(camera - m.lastCamera);
     m.lastYaw = yaw;
@@ -189,10 +110,10 @@ void Turn(uint32_t t, float& x, float& y) {
     bool walk = true;
     if (t >= kCircle) {
         Moves& m = g_moves;
-        uint32_t part = g_now - m.stepAt;
+        uint32_t part = stage::now - m.stepAt;
         if (!m.stepAt || (part >= kStep && (m.turned[m.step >= 8] - m.stepFrom > 41.25f || part > 3 * kStep))) {
             if (m.stepAt) ++m.step;
-            m.stepAt = g_now;
+            m.stepAt = stage::now;
             m.stepFrom = m.turned[m.step >= 8];
             part = 0;
         }
@@ -200,7 +121,7 @@ void Turn(uint32_t t, float& x, float& y) {
         degrees = m.step < 8 ? 45.f * float(m.step + 1) : 315.f - 45.f * float(m.step - 8);
         walk = part % kStep < 300;  // once more if the ground kept her from turning
         if (part % kStep >= 750)
-            if (const auto* seen = simpeer::Sees(g_now))
+            if (const auto* seen = simpeer::Sees(stage::now))
                 g_moves.yawError = fmaxf(g_moves.yawError, fabsf(Wrap((seen->yaw - mod::Local().yaw) * kDegrees)));
     }
     if (walk) { x = cosf(degrees / kDegrees); y = sinf(degrees / kDegrees); }
@@ -210,12 +131,12 @@ void LookAround() {
     Moves& m = g_moves;
     static uint32_t since;
     if (m.half < 2) {
-        if (!m.cameraTurned[0]) since = g_now;
-        if (fabsf(m.cameraTurned[m.half]) >= 350.f || g_now - since > 10000) { ++m.half; since = g_now; }
+        if (!m.cameraTurned[0]) since = stage::now;
+        if (fabsf(m.cameraTurned[m.half]) >= 350.f || stage::now - since > 10000) { ++m.half; since = stage::now; }
         else TurnCamera(m.half ? -1.f : 1.f, 0);
         return;
     }
-    const uint32_t t = g_now - since;
+    const uint32_t t = stage::now - since;
     if (t < 3000) { TurnCamera(0, t < 1000 ? 1.f : t < 2000 ? -1.f : 0.f); m.drawnAt = models::Drawn(); return; }
     m.drawnAfter = models::Drawn() - m.drawnAt;
     m.acted = t > 4000;
@@ -223,8 +144,9 @@ void LookAround() {
 
 // Turns the camera until the test's enemy is behind it.
 void LookAwayFromTarget(bool count) {
-    const Vector at = FindInstance(g_target) ? Get<Vector>(FindInstance(g_target)) : Vector{};
-    const float off = fabsf(Wrap(atan2f(at.y - g_lara[1], at.x - g_lara[0]) * kDegrees - CameraYaw()));
+    float at[3]{};
+    stage::PlaceOf(stage::target, at);
+    const float off = fabsf(Wrap(atan2f(at[1] - stage::lara[1], at[0] - stage::lara[0]) * kDegrees - CameraYaw(stage::lara)));
     TurnCamera(off < 130.f ? 1.f : 0.f, 0);
     if (count) { ++g_moves.walkTicks; g_moves.unseenTicks += off > 90.f; }
 }
@@ -242,24 +164,24 @@ void StartWallTest() {
     w = {};
     for (int i = 0; i < 8; ++i) w.order[i] = i;
     for (int i = 7; i > 0; --i) { const int j = int(Random(uint32_t(i + 1))), k = w.order[i]; w.order[i] = w.order[j]; w.order[j] = k; }
-    memcpy(w.origin, g_lara, sizeof w.origin);
-    w.since = g_now;
+    memcpy(w.origin, stage::lara, sizeof w.origin);
+    w.since = stage::now;
 }
 void WallAround(float& x, float& y) {
     WallTest& w = g_wallTest;
     if (g_moves.acted) return;
-    const uint32_t t = g_now - w.since;
-    auto next = [&](WallTest::Part part) { w.part = part; w.since = g_now; memcpy(w.from, g_lara, sizeof w.from); };
+    const uint32_t t = stage::now - w.since;
+    auto next = [&](WallTest::Part part) { w.part = part; w.since = stage::now; memcpy(w.from, stage::lara, sizeof w.from); };
     auto walk = [&](float scale) { x = w.way[0] * scale; y = w.way[1] * scale; };
     if (w.part > WallTest::ask) {
         const auto status = scenes::Current();
         if (!status.holding) { Broken("the scene stopped waiting"); return; }
-        w.past = fmaxf(w.past, (g_lara[0] - w.spot[0]) * w.way[0] + (g_lara[1] - w.spot[1]) * w.way[1]);
+        w.past = fmaxf(w.past, (stage::lara[0] - w.spot[0]) * w.way[0] + (stage::lara[1] - w.spot[1]) * w.way[1]);
         if (w.past > 60) { Broken("she got past the wall"); return; }
     }
     switch (w.part) {
     case WallTest::home: {
-        const float dx = w.origin[0] - g_lara[0], dy = w.origin[1] - g_lara[1], away = sqrtf(dx * dx + dy * dy);
+        const float dx = w.origin[0] - stage::lara[0], dy = w.origin[1] - stage::lara[1], away = sqrtf(dx * dx + dy * dy);
         if (away > 60 && t < 4000) { x = dx / away; y = dy / away; return; }
         if (t < 300) return;
         if (w.at == 8 || w.good == 4) { g_moves.acted = true; return; }
@@ -270,14 +192,14 @@ void WallAround(float& x, float& y) {
     }
     case WallTest::approach:
         if (t < 1000) { walk(1); return; }
-        if (Distance(g_lara, w.from, 2) < 100) {
+        if (Distance(stage::lara, w.from, 2) < 100) {
             Log("sharedtest: heading %d is not free", w.order[w.at] * 45);
             ++w.at; ++w.blocked;
             next(WallTest::home);
             return;
         }
         walk(1);
-        AskFor(0);
+        stage::AskFor(0);
         next(WallTest::ask);
         return;
     case WallTest::ask:
@@ -290,8 +212,8 @@ void WallAround(float& x, float& y) {
     case WallTest::back: walk(-1); if (t >= 1000) { w.standing = false; next(WallTest::against); } return;
     case WallTest::against:
         walk(1);
-        if (t >= 1800 && !w.standing) { w.standing = true; memcpy(w.stoodAt, g_lara, sizeof w.stoodAt); }
-        if (w.standing) w.drift = fmaxf(w.drift, Distance(g_lara, w.stoodAt, 2));
+        if (t >= 1800 && !w.standing) { w.standing = true; memcpy(w.stoodAt, stage::lara, sizeof w.stoodAt); }
+        if (w.standing) w.drift = fmaxf(w.drift, Distance(stage::lara, w.stoodAt, 2));
         if (w.drift > 10) { Broken("she does not stand still at the wall"); return; }
         if (t >= 2700) next(WallTest::aside);
         return;
@@ -303,7 +225,7 @@ void WallAround(float& x, float& y) {
     case WallTest::leave:
         walk(-1);
         if (t < 1200) return;
-        w.left = Distance(g_lara, w.from, 2);
+        w.left = Distance(stage::lara, w.from, 2);
         if (w.left < 60) { Broken("the wall does not let her go"); return; }
         Log("sharedtest: heading %d held, %.0f past, drift %.1f", w.order[w.at] * 45, double(w.past), double(w.drift));
         scenes::Drop();
@@ -313,44 +235,24 @@ void WallAround(float& x, float& y) {
     }
 }
 
-coop::LayerSet g_piecesBefore, g_friendPieces;
-bool g_piecesShown, g_announced, g_sceneHasLara;
-void ReadPieces() {
-    char text[64];
-    selftest::Option("layers", text, sizeof text);
-    g_friendPieces = {};
-    unsigned word[5]{};
-    if (sscanf(text, "%x %x %x %x %u", &word[0], &word[1], &word[2], &word[3], &word[4]) == 5) memcpy(g_friendPieces.bits, word, sizeof g_friendPieces.bits);
-    else Log("sharedtest: the friend's level pieces are not known, forced-start will fail");
-    g_sceneHasLara = word[4] != 0;
-    pieces::Shown(g_unit, g_piecesBefore);
-    g_piecesShown = false;
-}
-bool Shows(const coop::LayerSet& wanted) {
-    coop::LayerSet now{};
-    return pieces::Shown(g_unit, now) && !memcmp(&now, &wanted, sizeof now);
-}
+bool g_piecesShown, g_announced;
 
 // The friend starts a scene no script of this game asks for.
 void FriendForces(uint32_t t) {
     static uint32_t sentAt;
-    if (g_friendPieces.bits[0] && scenes::Playing() && Shows(g_sceneHasLara ? g_friendPieces : g_piecesBefore)) g_piecesShown = true;
+    if (stage::pieces.friends.bits[0] && scenes::Playing() && stage::Shows(stage::pieces.sceneHasLara ? stage::pieces.friends : stage::pieces.own)) g_piecesShown = true;
     // A friend counts as present from the frame after the first position.
     if (t < 500 || !Every(sentAt, 500)) return;
     const bool over = forced::Counted().begun != g_forcedBefore && !scenes::Playing();
-    EventMessage m{};
-    m.type = EventType::scene;
-    m.scene = {g_unit, g_cine, !g_announced ? ScenePhase::start : over ? ScenePhase::ended : ScenePhase::playing, {g_lara[0], g_lara[1], g_lara[2]}, g_friendPieces};
+    stage::FriendScene(!g_announced ? ScenePhase::start : over ? ScenePhase::ended : ScenePhase::playing, g_cine);
     g_announced = true;
-    simpeer::Tell(m);
 }
 
 void Cut() {
     mod::DisconnectSimulated();
     g_moves.lost = true;
-    g_moves.lostAt = g_now;
+    g_moves.lostAt = stage::now;
 }
-bool OwnInput() { return Get<uint8_t>(Controller() + 0x18 + kOwnDevice) && !Get<uint8_t>(Controller() + 0x18 + kNetworkSource); }
 
 // Anything in any order. The rules are checked on every tick.
 struct Chaos {
@@ -358,34 +260,26 @@ struct Chaos {
     float walk[2], camera;
     bool friendActs, copyWanted;
 } g_chaos;
-void Did(const char* what) { Log("sharedtest: random: %s; enemy health %d", what, Hp(g_target)); }
+void Did(const char* what) { Log("sharedtest: random: %s; enemy health %d", what, stage::Hp(stage::target)); }
 
-void PutMirror() {
-    PickTarget();
-    if (!g_target) { npcs::Create(kHuman); return; }
-    const Vector p = Get<Vector>(FindInstance(g_target));
-    const float at[3] = {p.x, p.y, p.z};
-    simpeer::DropNpc(kMirror);
-    simpeer::PutNpc(kMirror, Get<uint32_t>(Get<uint32_t>(FindInstance(g_target) + 0x40) + 0xc), at, Hp(g_target));
-    g_chaos.hitAt = g_now;
-}
+void PutMirror() { if (stage::PutMirror()) g_chaos.hitAt = stage::now; }
 void ChaosRules() {
     Chaos& c = g_chaos;
     const auto status = scenes::Current();
-    if (status.holding && !simpeer::Connected()) { if (!c.aloneAt) c.aloneAt = g_now; if (g_now - c.aloneAt > 2000) Broken("a scene waits though nobody can come"); }
+    if (status.holding && !simpeer::Connected()) { if (!c.aloneAt) c.aloneAt = stage::now; if (stage::now - c.aloneAt > 2000) Broken("a scene waits though nobody can come"); }
     else c.aloneAt = 0;
-    if (status.watching || g_walking || g_cameraOn) c.watchedAt = g_now;
-    if (!OwnInput() && g_now - c.watchedAt > 1000) Broken("own control did not come back");
-    if (g_now - g_actAt > 5000 && simpeer::Connected() && g_now - c.connectedAt > 5000) {
+    if (status.watching || Busy()) c.watchedAt = stage::now;
+    if (!OwnInput() && stage::now - c.watchedAt > 1000) Broken("own control did not come back");
+    if (stage::now - g_actAt > 5000 && simpeer::Connected() && stage::now - c.connectedAt > 5000) {
         static coop::NpcEntry list[coop::kNpcMax];
         const size_t count = mod::World().book().List(list);
         bool copy = false;
         for (size_t i = 0; i < count; ++i) copy |= mod::World().book().SharedOf(list[i].id) == kExtra;
-        if (copy && !c.copyWanted && g_now - c.dropAt > 5000) Broken("a copy stayed after the friend's enemy was gone");
+        if (copy && !c.copyWanted && stage::now - c.dropAt > 5000) Broken("a copy stayed after the friend's enemy was gone");
         const auto* mirror = simpeer::Npc(kMirror);
-        const bool paired = g_target && FindInstance(g_target) && mod::World().book().SharedOf(g_target) == kMirror;
-        if (mirror && paired && g_now - c.hitAt > 3000 && Hp(g_target) > 0 && Hp(g_target) != mirror->hp) {
-            Log("sharedtest: enemy %u has %d health here, %d with the friend", g_target, Hp(g_target), mirror->hp);
+        const bool paired = stage::target && engine::FindInstance(stage::target) && mod::World().book().SharedOf(stage::target) == kMirror;
+        if (mirror && paired && stage::now - c.hitAt > 3000 && stage::Hp(stage::target) > 0 && stage::Hp(stage::target) != mirror->hp) {
+            Log("sharedtest: enemy %u has %d health here, %d with the friend", stage::target, stage::Hp(stage::target), mirror->hp);
             Broken("the two sides disagree on an enemy's health");
         }
     }
@@ -401,29 +295,29 @@ void ChaosStep(uint32_t t, float& x, float& y) {
         return;
     }
     if (c.friendActs) FriendActs();
-    if (int32_t(g_now - c.nextAt) >= 0) {
-        c.nextAt = g_now + 700 + Random(1800);
+    if (int32_t(stage::now - c.nextAt) >= 0) {
+        c.nextAt = stage::now + 700 + Random(1800);
         if (c.friendActs) { c.friendActs = false; Tell(ScenePhase::ended, 1); Did("the friend's scene ends"); return; }
         const bool linked = simpeer::Connected();
         switch (Random(14)) {
         case 0: case 1: case 2: { const float a = 45.f * float(Random(8)) / kDegrees; c.walk[0] = cosf(a); c.walk[1] = sinf(a); Did("walk"); break; }
         case 3: c.walk[0] = c.walk[1] = 0; Did("stand"); break;
         case 4: c.camera = float(int(Random(3)) - 1); Did("camera"); break;
-        case 5: if (auto* npc = simpeer::Npc(kMirror); npc && npc->hp > 120) { npc->hp -= 50; c.hitAt = g_now; Did("the friend hurts the enemy"); } break;
-        case 6: if (FindInstance(g_target) && Hp(g_target) > 120) { npcs::Hurt(FindInstance(g_target), 40); c.hitAt = g_now; Did("Lara hurts the enemy"); } break;
+        case 5: if (auto* npc = simpeer::Npc(kMirror); npc && npc->hp > 120) { npc->hp -= 50; c.hitAt = stage::now; Did("the friend hurts the enemy"); } break;
+        case 6: if (engine::FindInstance(stage::target) && stage::Hp(stage::target) > 120) { npcs::Hurt(engine::FindInstance(stage::target), 40); c.hitAt = stage::now; Did("Lara hurts the enemy"); } break;
         case 7: PlaceFriend(Random(2) ? 3000.f : 200.f, 100); Did("the friend moves"); break;
-        case 8: if (linked && !scenes::Current().holding && !scenes::Current().watching) { AskFor(5); Did("a scene is asked for"); } break;
+        case 8: if (linked && !scenes::Current().holding && !scenes::Current().watching) { stage::AskFor(5); Did("a scene is asked for"); } break;
         case 9: if (scenes::Current().holding) { scenes::Drop(); Did("the scene is dropped"); } break;
         case 10:
             if (scenes::Current().holding) break;
             if (linked) { mod::DisconnectSimulated(); Did("the friend leaves"); }
-            else { mod::ConnectSimulated(true); c.connectedAt = g_now; c.copyWanted = false; c.dropAt = g_now; PlaceFriend(300, 0); PutMirror(); Did("the friend is back"); }
+            else { mod::ConnectSimulated(true); c.connectedAt = stage::now; c.copyWanted = false; c.dropAt = stage::now; PlaceFriend(300, 0); PutMirror(); Did("the friend is back"); }
             break;
         case 11: { const uint32_t ms = Random(4) * 100; simpeer::Delay(ms); Did(ms ? "messages come late" : "messages come at once"); break; }
         case 12:
             if (!linked) break;
-            if (c.copyWanted) { simpeer::DropNpc(kExtra); c.dropAt = g_now; Did("the friend's other enemy goes"); }
-            else { const float at[3] = {g_lara[0] + 500, g_lara[1], g_lara[2] + 20}; simpeer::PutNpc(kExtra, kHuman, at, 1000); Did("the friend has another enemy"); }
+            if (c.copyWanted) { simpeer::DropNpc(kExtra); c.dropAt = stage::now; Did("the friend's other enemy goes"); }
+            else { const float at[3] = {stage::lara[0] + 500, stage::lara[1], stage::lara[2] + 20}; simpeer::PutNpc(kExtra, kHuman, at, 1000); Did("the friend has another enemy"); }
             c.copyWanted = !c.copyWanted;
             break;
         case 13:
@@ -433,7 +327,7 @@ void ChaosStep(uint32_t t, float& x, float& y) {
         }
     }
     // There are cliffs further away.
-    const float home[2] = {g_actFrom[0] - g_lara[0], g_actFrom[1] - g_lara[1]}, away = hypotf(home[0], home[1]);
+    const float home[2] = {g_actFrom[0] - stage::lara[0], g_actFrom[1] - stage::lara[1]}, away = hypotf(home[0], home[1]);
     if (away > 200) { c.walk[0] = home[0] / away; c.walk[1] = home[1] / away; }
     if (!scenes::Current().watching && !c.friendActs) { x = c.walk[0]; y = c.walk[1]; }
     TurnCamera(c.camera, 0);
@@ -449,14 +343,15 @@ void BeginMove(Act act) {
     case Act::friendForces: {
         PlaceFriend(0, 0);
         g_forcedBefore = forced::Counted().begun;
-        ReadPieces();
-        sceneprobe::Expect(g_unit, g_cine);
+        stage::ReadPieces();
+        g_piecesShown = false;
+        sceneprobe::Expect(stage::unit, g_cine);
         g_announced = false;
         break;
     }
     case Act::cutWatch: case Act::actorDies: Tell(ScenePhase::start, 1); break;
-    case Act::cutHold: PlaceFriend(3000, 0); AskFor(4); break;
-    case Act::random: g_chaos = {}; g_chaos.connectedAt = g_chaos.nextAt = g_now; PlaceFriend(300, 0); PutMirror(); break;
+    case Act::cutHold: PlaceFriend(3000, 0); stage::AskFor(4); break;
+    case Act::random: g_chaos = {}; g_chaos.connectedAt = g_chaos.nextAt = stage::now; PlaceFriend(300, 0); PutMirror(); break;
     default: break;
     }
 }
@@ -472,13 +367,13 @@ void ContinueMove(uint32_t t, float& x, float& y) {
     case Act::cutWatch:
         if (t < 1500) FriendActs();
         else if (!m.lost) { if (!scenes::Current().watching || OwnInput()) Broken("she did not watch"); Cut(); }
-        else if (OwnInput() && m.backAfter == ~0u) m.backAfter = g_now - m.lostAt;
+        else if (OwnInput() && m.backAfter == ~0u) m.backAfter = stage::now - m.lostAt;
         m.acted = m.lost;
         break;
     case Act::cutHold:
         if (t < 2000) break;
         if (!m.lost) { if (!scenes::Current().holding) Broken("the scene was not held"); Cut(); }
-        else if (!scenes::Current().holding && m.backAfter == ~0u) m.backAfter = g_now - m.lostAt;
+        else if (!scenes::Current().holding && m.backAfter == ~0u) m.backAfter = stage::now - m.lostAt;
         m.acted = m.lost;
         break;
     case Act::actorDies:
@@ -501,7 +396,7 @@ void LookAtMoves(selftest::Seen& s) {
     const auto forced = forced::Counted();
     s.forced = forced.begun;
     s.missing = forced.missing;
-    if (g_act == Act::friendForces) { s.piecesShown = g_piecesShown; s.piecesBack = Shows(g_piecesBefore); s.offHome = Distance(g_lara, g_actFrom, 2); s.fell = g_actFrom[2] - g_lara[2]; }
+    if (g_act == Act::friendForces) { s.piecesShown = g_piecesShown; s.piecesBack = stage::Shows(stage::pieces.own); s.offHome = Distance(stage::lara, g_actFrom, 2); s.fell = g_actFrom[2] - stage::lara[2]; }
     s.lastFrame = m.frames > 0 && m.lastFrame >= m.frames - 5;
     s.backAfter = m.backAfter;
     s.reloaded = m.reloaded;
@@ -519,32 +414,33 @@ void LookAtMoves(selftest::Seen& s) {
 }
 
 void Begin(Act act) {
+    stage::GoHome();
     BeginMove(act);
     g_act = act;
-    g_actAt = g_now;
+    g_actAt = stage::now;
     g_mostWalked = g_drift = 0;
     g_atWall = false;
-    memcpy(g_actFrom, g_lara, sizeof g_actFrom);
-    const uint32_t object = g_target && FindInstance(g_target) ? Get<uint32_t>(Get<uint32_t>(FindInstance(g_target) + 0x40) + 0xc) : kHuman;
+    memcpy(g_actFrom, stage::lara, sizeof g_actFrom);
+    const uint32_t object = stage::ObjectOf(stage::target) ? stage::ObjectOf(stage::target) : kHuman;
     switch (act) {
     case Act::friendDecides: mod::ConnectSimulated(true); break;
     case Act::needNpc: if (!npcs::Nearest(1e6f)) npcs::Create(kHuman); break;
     case Act::mirrorNpc:
-        if (const uintptr_t at = FindInstance(g_target)) {
-            const Vector p = Get<Vector>(at);
+        if (const uintptr_t at = engine::FindInstance(stage::target)) {
+            const engine::Vector p = engine::Get<engine::Vector>(at);
             const float where[3] = {p.x, p.y, p.z};
             memcpy(g_moveFrom, where, sizeof where);
-            memcpy(g_moveTo, g_lara, sizeof g_moveTo);
-            simpeer::PutNpc(kMirror, object, where, Hp(g_target));
+            memcpy(g_moveTo, stage::lara, sizeof g_moveTo);
+            simpeer::PutNpc(kMirror, object, where, stage::Hp(stage::target));
         }
         break;
-    case Act::hurtLocal: if (FindInstance(g_target)) npcs::Hurt(FindInstance(g_target), 50); break;
+    case Act::hurtLocal: if (engine::FindInstance(stage::target)) npcs::Hurt(engine::FindInstance(stage::target), 50); break;
     case Act::hurtShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp -= 100; break;
     case Act::killShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp = -1; break;
-    case Act::addShared: { const float at[3] = {g_lara[0] + 500, g_lara[1], g_lara[2] + 20}; simpeer::PutNpc(kExtra, object, at, 1000); break; }
+    case Act::addShared: { const float at[3] = {stage::lara[0] + 500, stage::lara[1], stage::lara[2] + 20}; simpeer::PutNpc(kExtra, object, at, 1000); break; }
     case Act::dropShared: simpeer::DropNpc(kExtra); break;
-    case Act::friendFollows: mod::ConnectSimulated(false); g_target = 0; break;
-    case Act::offerNpc: { const float at[3] = {g_lara[0] + 600, g_lara[1], g_lara[2] + 20}; simpeer::PutNpc(kOffered, kAnimal, at, 1000); break; }
+    case Act::friendFollows: mod::ConnectSimulated(false); stage::target = 0; break;
+    case Act::offerNpc: { const float at[3] = {stage::lara[0] + 600, stage::lara[1], stage::lara[2] + 20}; simpeer::PutNpc(kOffered, kAnimal, at, 1000); break; }
     case Act::killByFriend: if (auto* npc = simpeer::Npc(kOffered)) npc->hp = -1; break;
     case Act::askScene: g_asked = false; break;
     case Act::friendActs: Tell(ScenePhase::start, 1); break;
@@ -557,18 +453,18 @@ void Begin(Act act) {
 
 // What an action does beyond its first tick.
 void Continue() {
-    uint32_t t = g_now - g_actAt;
+    uint32_t t = stage::now - g_actAt;
     float x = 0, y = 0;
     ContinueMove(t, x, y);
     if (g_act == Act::moveNpcBehind) t = t > kLookAwayMs ? t - kLookAwayMs : 0;
     if (g_act == Act::moveNpc || g_act == Act::moveNpcBehind) {
-        const Vector at = FindInstance(g_target) ? Get<Vector>(FindInstance(g_target)) : Vector{};
+        const engine::Vector at = engine::FindInstance(stage::target) ? engine::Get<engine::Vector>(engine::FindInstance(stage::target)) : engine::Vector{};
         if (auto* npc = simpeer::Npc(kMirror)) {
             // Toward Lara and back, over ground that is known to be free, with a stop at the far end.
             const float along = t < 5000 ? fminf(t / 3000.f, 1) : fmaxf(0, (8000.f - float(t)) / 3000.f);
             // Turning the camera takes so long that the enemy may have pushed her onto the path: stop well before her.
             const bool behind = g_act == Act::moveNpcBehind;
-            if (behind && !t) memcpy(g_moveTo, g_lara, sizeof g_moveTo);
+            if (behind && !t) memcpy(g_moveTo, stage::lara, sizeof g_moveTo);
             for (int i = 0; i < 2; ++i) npc->position[i] = g_moveFrom[i] + (g_moveTo[i] - g_moveFrom[i]) * along * (behind ? .4f : .7f);
             npc->position[2] = at.z;
             const float here[3] = {at.x, at.y, at.z};
@@ -577,19 +473,19 @@ void Continue() {
     }
     if (g_act == Act::askScene) {
         if (t < 1000) y = 1;
-        else if (!g_asked) { g_asked = true; AskFor(g_cine); }
+        else if (!g_asked) { g_asked = true; stage::AskFor(g_cine); }
     }
     if (g_act == Act::walkAway) y = t < 1200 ? -1.f : t < 5000 ? 1.f : 0.f;
-    if (g_act == Act::friendComes) simpeer::Place(g_lara);
+    if (g_act == Act::friendComes) simpeer::Place(stage::lara);
     if (g_act == Act::friendActs) FriendActs();
     Walk(x, y);
 }
 
 selftest::Seen Look() {
     selftest::Seen s;
-    s.now = g_now;
+    s.now = stage::now;
     auto& world = mod::World();
-    s.connected = simpeer::Connected();
+    s.connected = mod::SeesSimulated();
     s.modelThere = models::Visible() > 0;
     s.deciding = world.claim().deciding();
     s.following = world.claim().decider() && !s.deciding;
@@ -598,22 +494,27 @@ selftest::Seen Look() {
     const size_t count = world.book().List(list);
     for (size_t i = 0; i < count; ++i) {
         s.copy |= world.book().SharedOf(list[i].id) == kExtra;
-        if (list[i].originId == kOffered) { s.offered = true; g_target = list[i].id; }
+        if (list[i].originId == kOffered) { s.offered = true; stage::target = list[i].id; }
     }
-    if (!g_target && !s.offered) PickTarget();
-    s.haveTarget = g_target && FindInstance(g_target);
-    s.paired = g_target && world.book().SharedOf(g_target) == kMirror;
-    s.localHp = Hp(g_target);
+    if (!stage::target && !s.offered) stage::PickTarget();
+    s.haveTarget = stage::target && engine::FindInstance(stage::target);
+    s.paired = stage::target && world.book().SharedOf(stage::target) == kMirror;
+    s.localHp = stage::Hp(stage::target);
     const auto* mirror = simpeer::Npc(s.offered ? kOffered : kMirror);
     if (mirror) {
         s.sharedHp = mirror->hp;
-        if (s.haveTarget) { const Vector p = Get<Vector>(FindInstance(g_target)); const float at[3] = {p.x, p.y, p.z}; s.error = Distance(at, mirror->position); }
+        if (s.haveTarget) { const engine::Vector p = engine::Get<engine::Vector>(engine::FindInstance(stage::target)); const float at[3] = {p.x, p.y, p.z}; s.error = Distance(at, mirror->position); }
     }
     s.farEnd = g_farEnd;
     s.undone = npcs::Undone();
-    s.sinceAct = g_now - g_actAt;
+    s.sinceAct = stage::now - g_actAt;
     s.damages = simpeer::Damages();
-    static const bool scene = PickScene();
+    static const bool scene = [] {
+        if (!stage::PickScene()) return false;
+        const int wanted = selftest::Option("scene", -1);
+        g_cine = wanted >= 0 && uint32_t(wanted) < stage::sceneCount ? uint32_t(wanted) : 0;
+        return true;
+    }();
     s.sceneAvailable = scene;
     const auto status = scenes::Current();
     s.holding = status.holding;
@@ -622,14 +523,14 @@ selftest::Seen Look() {
     g_started |= s.playing;
     s.startedScene = g_started;
     // The test walks along +Y, so the fence faces that way.
-    s.pastFence = status.holding && g_lara[1] - status.spot[1] > 60;
-    if (g_act == Act::walkAway && g_now - g_actAt > 4000 && g_now - g_actAt < 5000) {
+    s.pastFence = status.holding && stage::lara[1] - status.spot[1] > 60;
+    if (g_act == Act::walkAway && stage::now - g_actAt > 4000 && stage::now - g_actAt < 5000) {
         // Any movement counts, also along the wall.
-        if (!g_atWall) { g_atWall = true; memcpy(g_wallAt, g_lara, sizeof g_wallAt); }
-        g_drift = fmaxf(g_drift, Distance(g_lara, g_wallAt, 2));
+        if (!g_atWall) { g_atWall = true; memcpy(g_wallAt, stage::lara, sizeof g_wallAt); }
+        g_drift = fmaxf(g_drift, Distance(stage::lara, g_wallAt, 2));
     }
     s.drift = g_drift;
-    g_mostWalked = fmaxf(g_mostWalked, Distance(g_lara, g_actFrom, 2));
+    g_mostWalked = fmaxf(g_mostWalked, Distance(stage::lara, g_actFrom, 2));
     s.walked = g_mostWalked;
     s.ownInput = OwnInput();
     if (g_item.type == ~0u) {
@@ -642,35 +543,7 @@ selftest::Seen Look() {
     return s;
 }
 
-// The enemies the test creates would otherwise end it with a reload.
-void KeepAlive(uintptr_t lara) {
-    const uintptr_t health = Health(lara);
-    const int hp = health ? Get<int>(health + 0x18) : 0;
-    if (hp > 0 && hp < 300) Function<void (__thiscall*)(void*, int)>(0x1d7420)(reinterpret_cast<void*>(health), 300);
-}
-
 }  // namespace
-
-// The clock of the steps. It stands still while another window is in front: the game then draws nothing and hardly runs.
-bool Clock(uint32_t now) {
-    static uint32_t last = now, away;
-    DWORD owner = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &owner);
-    const uint32_t step = now - last;
-    last = now;
-    if (background::On() || owner == GetCurrentProcessId()) {
-        if (away >= 1000) {
-            char text[80];
-            snprintf(text, sizeof text, "waited %u s for the game window", unsigned(away / 1000));
-            Runner().Note(text);
-        }
-        away = 0;
-        g_now += step;
-        return true;
-    }
-    away += step;
-    return false;
-}
 
 void Tick(uint32_t now, const coop::Snapshot& local) {
     if (Runner().finished()) return;
@@ -682,7 +555,13 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
         snprintf(text, sizeof text, "seed %u", unsigned(seed));
         Runner().Note(text);
     }
-    if (!Clock(now)) return;
+    uint32_t away;
+    if (!stage::Clock(now, &away)) return;
+    if (away >= 1000) {
+        char text[80];
+        snprintf(text, sizeof text, "waited %u s for the game window", unsigned(away / 1000));
+        Runner().Note(text);
+    }
     if (!(local.flags & coop::Playing) || (local.flags & coop::Dead)) {
         if (!g_moves.died) {
             g_moves.died = true;
@@ -694,20 +573,18 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
         }
         return;
     }
-    const uintptr_t lara = LaraInstance();
-    Vector at;
-    if (!lara || !Controller() || !Read(lara, at)) return;
-    g_lara[0] = at.x; g_lara[1] = at.y; g_lara[2] = at.z;
+    if (!stage::FindLara()) return;
     if (g_moves.died) {
         g_moves.died = false;
         if (!g_deathWanted) Broken("Lara died");
         g_deathWanted = false;
         g_moves.reloaded = true;
-        g_target = 0;
+        stage::ForgetHome();
+        stage::target = 0;
     }
-    if (!g_deathWanted) KeepAlive(lara);
+    if (!g_deathWanted) stage::KeepAlive();
     const Act act = Runner().Step(Look());
-    if (act != Act::none || Runner().finished()) { Walk(0, 0); TurnCamera(0, 0); }
+    if (act != Act::none || Runner().finished()) LetGo();
     if (Runner().finished()) { mod::DisconnectSimulated(); return; }
     static const char* last = "";
     if (Runner().step() != last) {

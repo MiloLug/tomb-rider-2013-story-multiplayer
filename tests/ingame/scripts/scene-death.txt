@@ -1,0 +1,37 @@
+# Lara saves and dies while she watches the friend's scene; afterwards everything is hers again and works.
+wait 1000
+friend-joins
+friend-at 0 0
+friend-scene 0
+until watching = 1 3000
+until scene = 1 12000
+until scene-frame > 60 10000
+expect own-pieces = 0
+save
+wait 1500
+until scene-frame > 150 10000
+die
+until alive = 0 5000
+wait 500
+expect watching = 0
+friend-scene-ends
+until alive = 1 40000
+wait 3000
+expect watching = 0
+expect scene = 0
+expect own-pieces = 1
+expect own-input = 1
+expect friend = 1
+until model = 1 8000
+walk 90 500
+friend-scene 0
+until watching = 1 3000
+until scene = 1 15000
+friend-scene-ends
+friend-leaves
+until own-input = 1 5000
+note the scene plays on without the friend; its level pieces go when it ends
+expect own-pieces = 0
+until scene = 0 40000
+until own-pieces = 1 10000
+expect alive = 1

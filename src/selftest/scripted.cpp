@@ -1,0 +1,270 @@
+#include "selftest/scripted.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "app/mod.h"
+#include "engine/engine.h"
+#include "engine/game.h"
+#include "features/models.h"
+#include "features/npcs.h"
+#include "features/scenes.h"
+#include "platform/log.h"
+#include "selftest/hands.h"
+#include "selftest/sceneprobe.h"
+#include "selftest/script.h"
+#include "selftest/selftest.h"
+#include "selftest/simpeer.h"
+#include "selftest/stage.h"
+
+namespace scripted {
+namespace {
+
+using script::Do;
+using script::Line;
+using script::Target;
+using coop::ScenePhase;
+
+constexpr uint32_t kFaceMs = 5000, kLookMs = 8000, kGoMs = 8000, kEnemyMs = 20000, kJoinMs = 15000, kRepeatMs = 500;
+constexpr int kAimAction = 167;
+constexpr uint32_t kRaiseMs = 700;                      // until the weapon is up
+constexpr float kChest = 110, kCalmPitch = -5;
+
+bool g_there, g_alive;    // Lara is in the level; and lives
+bool g_mayDie;
+int g_friendScene = -1, g_sceneFriend;  // the scene a friend is in, and which friend
+uint32_t g_friendToldAt;
+
+struct SeenValue { const char* name; double (*read)(); };
+double Yaw() { return hands::Wrap(mod::Local().yaw * hands::kDegrees - 90); }  // she faces -y at yaw 0
+bool Chain(int index, uint32_t* state) {
+    const uint32_t chains = engine::Get<uint32_t>(engine::LaraPlayer() + 0x2324);
+    const uint32_t chain = engine::Get<uint32_t>(chains ? chains + 4 + 4 * uint32_t(index) : 0);
+    const uint32_t data = engine::Get<uint32_t>(chain ? chain + 0x1678 : 0);
+    int16_t id = 0;
+    if (!data || !engine::Read(data, id)) return false;
+    *state = uint32_t(uint16_t(id));
+    return true;
+}
+template<int Index> double State() { uint32_t state; return g_there && Chain(Index, &state) ? state : -1; }
+double Weapon() {
+    const uintptr_t inventory = engine::Get<uint32_t>(engine::LaraPlayer() + 0x2310);
+    return g_there && inventory ? engine::Function<int (__thiscall*)(uintptr_t)>(0x43e780)(inventory) : -1;
+}
+double Shots() { uint32_t owner, count; return game::ReadShots(&owner, &count) ? count : 0; }
+// What is gone is no number, so no comparison holds: gone must not pass for dead or near.
+double EnemyHealth() { return stage::target && engine::FindInstance(stage::target) ? stage::Hp(stage::target) : double(NAN); }
+double FriendEnemyHealth() { const auto* npc = simpeer::Npc(stage::kMirror); return npc ? npc->hp : double(NAN); }
+double EnemyDistance() { float at[3]; return stage::PlaceOf(stage::target, at) ? hands::Distance(at, stage::lara) : double(NAN); }
+double SceneFrame() { int frame, count; return sceneprobe::Frame(&frame, &count) ? frame : -1; }
+template<int Axis> double Offset() { float home[3]; stage::FromHome(0, 0, home); return stage::lara[Axis] - home[Axis]; }
+template<int Axis> double Camera() { float at[2]{}; hands::CameraLook(&at[0], &at[1]); return at[Axis]; }
+const SeenValue kSeen[] = {
+    {"x", Offset<0>}, {"y", Offset<1>}, {"z", Offset<2>}, {"yaw", Yaw},
+    {"camera", Camera<0>}, {"camera-up", Camera<1>},
+    {"alive", [] { return double(g_alive); }},
+    {"health", [] { return g_there ? double(stage::Hp(engine::Get<uint32_t>(engine::LaraInstance() + 0x44))) : 0; }},
+    {"state", State<0>}, {"state2", State<1>},
+    {"state3", State<2>}, {"weapon", Weapon}, {"shots", Shots},
+    {"own-input", [] { return double(g_there && hands::OwnInput()); }},
+    {"enemies", [] { return double(npcs::Alive()); }},
+    {"enemy-health", EnemyHealth},
+    {"enemy-distance", EnemyDistance},
+    {"enemy-shared", [] { return double(stage::target && mod::World().book().SharedOf(stage::target) == stage::kMirror); }},
+    {"friend", [] { return double(simpeer::Connected()); }},
+    {"friend-enemy-health", FriendEnemyHealth},
+    {"friend-enemies", [] { return double(simpeer::Alive()); }},
+    {"friend-hits", [] { return double(simpeer::Damages()); }},
+    {"friend-scene-word", [] { return double(simpeer::LastPhase()); }},
+    {"model", [] { return double(models::Visible()); }},
+    {"model-drawn", [] { return double(models::Drawn()); }},
+    {"bone-faults", [] { return double(models::BoneFaults()); }},
+    {"holding", [] { return double(scenes::Current().holding); }},
+    {"watching", [] { return double(scenes::Current().watching != 0); }},
+    {"scene", [] { return double(scenes::Playing()); }},
+    {"scene-frame", SceneFrame},
+    {"own-pieces", [] { return double(stage::Shows(stage::pieces.own)); }},
+};
+constexpr size_t kSeenCount = sizeof kSeen / sizeof *kSeen;
+
+void TellScene(ScenePhase phase) {
+    if (g_friendScene < 0) return;
+    const int chosen = simpeer::Chosen();
+    simpeer::Choose(g_sceneFriend);
+    stage::FriendScene(phase, uint32_t(g_friendScene));
+    simpeer::Choose(chosen);
+}
+
+float Toward(const float at[3]) { return atan2f(at[1] - stage::lara[1], at[0] - stage::lara[0]) * hands::kDegrees; }
+void WalkTo(float degrees) { hands::Walk(cosf(degrees / hands::kDegrees), sinf(degrees / hands::kDegrees)); }
+// From the camera to a point `height` above the feet of whoever stands there.
+bool LookAt(const float at[3], float height, float within) {
+    float from[3];
+    if (!hands::CameraPlace(from)) return false;
+    const float x = at[0] - from[0], y = at[1] - from[1], z = at[2] + height - from[2];
+    return hands::TurnCameraTo(atan2f(y, x) * hands::kDegrees, atan2f(z, sqrtf(x * x + y * y)) * hands::kDegrees, within, stage::now);
+}
+
+struct GameHost : script::Host {
+    const char* const* SeenNames() const override {
+        static const char* names[kSeenCount + 1];
+        for (size_t i = 0; i < kSeenCount; ++i) names[i] = kSeen[i].name;
+        return names;
+    }
+    double See(int index) override { return kSeen[index].read(); }
+
+    bool Carry(const Line& line, uint32_t t, const char** problem) override {
+        const Do what = line.command->what;
+        const float a = float(line.value[0]), b = float(line.value[1]);
+        switch (what) {  // needs no Lara
+        case Do::chooseFriend:
+            if (a < 1 || a > simpeer::kFriends) *problem = "no such friend"; else simpeer::Choose(int(a) - 1);
+            return true;
+        case Do::friendJoins:
+            if (!t) mod::AddSimulated(true);
+            if (t > kJoinMs) *problem = "the friend did not connect";
+            return mod::SeesSimulated();
+        case Do::friendLeaves: if (g_sceneFriend == simpeer::Chosen()) g_friendScene = -1; simpeer::Leave(); return true;
+        case Do::friendLate: simpeer::Delay(uint32_t(a)); return true;
+        case Do::friendSceneEnds: TellScene(ScenePhase::ended); g_friendScene = -1; return true;
+        default: break;
+        }
+        if (!g_alive) { if (t > 60000) *problem = "Lara did not come back"; return false; }
+        return CarryWithLara(line, what, a, b, t, problem);
+    }
+
+private:
+    float target_[3];
+    bool CarryWithLara(const Line& line, Do what, float a, float b, uint32_t t, const char** problem) {
+        const uintptr_t enemy = stage::target ? engine::FindInstance(stage::target) : 0;
+        switch (what) {
+        case Do::walk: if (t >= uint32_t(b)) { hands::Walk(0, 0); return true; } WalkTo(a); return false;
+        case Do::go: {
+            stage::FromHome(a, b, target_);
+            if (hands::Distance(target_, stage::lara, 2) < 40) { hands::Walk(0, 0); return true; }
+            WalkTo(Toward(target_));
+            if (t > (line.count > 2 ? uint32_t(line.value[2]) : kGoMs)) *problem = "she did not get there";
+            return false;
+        }
+        case Do::face:
+            if (t % 900 < 300) WalkTo(a); else hands::Walk(0, 0);
+            if (t > kFaceMs) *problem = "she did not turn that way";
+            if (t % 900 < 600 || fabs(hands::Wrap(float(Yaw()) - a)) > 25) return false;
+            return true;
+        case Do::place:
+            stage::FromHome(a, b, target_);
+            if (line.count > 2) target_[2] += float(line.value[2]);
+            engine::Place(engine::LaraInstance(), {target_[0], target_[1], target_[2] + 5.f, 0});
+            return true;
+        case Do::press:
+            hands::Hold(line.action, true);
+            if (t < (line.count ? uint32_t(a) : 150)) return false;
+            hands::Hold(line.action, false);
+            return true;
+        case Do::hold: hands::Hold(line.action, true); return true;
+        case Do::release: hands::Hold(line.action, false); return true;
+        case Do::look: case Do::lookAt: case Do::aim: {
+            if (what != Do::look && line.target == Target::enemy && !stage::PlaceOf(stage::target, target_)) { *problem = "there is no enemy"; return false; }
+            if (what != Do::look && line.target == Target::friendly && !FriendPlace()) { *problem = "there is no friend"; return false; }
+            if (what != Do::look && line.target == Target::home) stage::FromHome(0, 0, target_);
+            if (what == Do::aim) hands::Hold(kAimAction, true);
+            if (t > kLookMs) *problem = "the camera did not get there";
+            if (what == Do::look) return hands::TurnCameraTo(a, line.count > 1 ? b : kCalmPitch, 3, stage::now);
+            return LookAt(target_, line.count ? a : kChest, what == Do::aim ? 1.f : 3.f) && (what != Do::aim || t > kRaiseMs);
+        }
+        case Do::friendAt: stage::FromHome(a, b, target_); simpeer::Place(target_); return true;
+        case Do::enemy:
+            if (!t) stage::target = 0;
+            if (!t) npcs::Create(line.count ? uint32_t(a) : stage::kHuman);
+            if (t > 500) stage::PickTarget();
+            if (t > kEnemyMs) *problem = "no enemy came";
+            return stage::Hp(stage::target) > 0;
+        case Do::enemyAt:
+            if (!enemy) { *problem = "there is no enemy"; return true; }
+            stage::FromHome(a, b, target_);
+            engine::Place(enemy, {target_[0], target_[1], target_[2] + 5.f, 0});
+            if (auto* npc = simpeer::Npc(stage::kMirror)) memcpy(npc->position, target_, sizeof target_);
+            return true;
+        case Do::sameEnemy: if (!enemy) *problem = "there is no enemy"; else if (!simpeer::Connected()) *problem = "there is no friend"; else stage::PutMirror(); return true;
+        case Do::hurt: if (enemy) npcs::Hurt(enemy, int(a)); else *problem = "there is no enemy"; return true;
+        case Do::friendHurts: case Do::friendKills:
+            if (auto* npc = simpeer::Npc(stage::kMirror)) npc->hp = what == Do::friendKills ? -1 : npc->hp - int(a);
+            else *problem = "the friend has no such enemy";
+            return true;
+        case Do::askScene: if (!Known(uint32_t(a))) *problem = "the level has no such scene"; else stage::AskFor(uint32_t(a)); return true;
+        case Do::dropScene: scenes::Drop(); return true;
+        case Do::friendScene:
+            if (!Known(uint32_t(a))) { *problem = "the level has no such scene"; return true; }
+            if (!simpeer::Connected()) { *problem = "there is no friend"; return true; }
+            stage::ReadPieces();
+            sceneprobe::Expect(stage::unit, uint32_t(a));
+            g_friendScene = int(a);
+            g_friendToldAt = stage::now;
+            g_sceneFriend = simpeer::Chosen();
+            TellScene(ScenePhase::start);
+            return true;
+        case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
+        case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;
+        default: *problem = "not a command for the game"; return true;
+        }
+    }
+    bool FriendPlace() {
+        const auto* seen = simpeer::Connected() ? simpeer::Own() : nullptr;
+        if (seen) memcpy(target_, seen->position, sizeof target_);
+        return seen;
+    }
+    static bool Known(uint32_t cine) {
+        static const bool scene = stage::PickScene();
+        return scene && cine < stage::sceneCount;
+    }
+};
+GameHost g_host;
+script::Runner g_runner;
+
+void Load() {
+    static char text[16384];
+    if (selftest::ReadBeside(L"trcoop-selftest-script.txt", text, sizeof text)) g_runner.Load(text, g_host);
+    else g_runner.Load("", g_host);
+}
+void Died() {
+    hands::LetGo();
+    Log("scripted: Lara is dead or the level is gone");
+    coop::EventMessage m{};
+    m.type = coop::EventType::reloaded;
+    m.reloaded = {coop::AreaHash(mod::Local().area), 0, 0};
+    const int chosen = simpeer::Chosen();
+    for (int i = 0; i < simpeer::kFriends; ++i) { simpeer::Choose(i); if (simpeer::Connected()) simpeer::Tell(m); }
+    simpeer::Choose(chosen);
+}
+
+}  // namespace
+
+void Tick(uint32_t now, const coop::Snapshot& local) {
+    if (g_runner.finished()) return;
+    static const bool loaded = (Load(), true);
+    uint32_t away;
+    if (!loaded || !stage::Clock(now, &away)) return;
+    const bool was = g_alive;
+    g_there = (local.flags & coop::Playing) && stage::FindLara();
+    g_alive = g_there && !(local.flags & coop::Dead);
+    if (was && !g_alive) { Died(); if (!g_mayDie) g_runner.Fail("Lara died or the level was left"); }
+    if (!was && g_alive) { stage::ForgetHome(); stage::FindLara(); stage::target = 0; g_mayDie = false; }
+    if (g_alive && !g_mayDie) stage::KeepAlive();
+    if (g_friendScene >= 0 && stage::now - g_friendToldAt >= kRepeatMs) {
+        g_friendToldAt = stage::now;
+        TellScene(ScenePhase::playing);
+    }
+    static int logged;
+    if (const Line* line = g_runner.current(); line && line->number != logged) {
+        logged = line->number;
+        Log("scripted: line %d, %s; state %.0f, %.0f %.0f %.0f from home", logged, line->command->name, State<0>(), Offset<0>(), Offset<1>(), Offset<2>());
+    }
+    g_runner.Step(stage::now, g_host);
+    if (g_runner.finished()) { if (g_alive) hands::LetGo(); mod::DisconnectSimulated(); }
+}
+bool Finished() { return g_runner.finished(); }
+bool Failed() { return g_runner.failed(); }
+const char* Lines() { return g_runner.lines(); }
+const char* Failure() { return g_runner.failure(); }
+
+}  // namespace scripted

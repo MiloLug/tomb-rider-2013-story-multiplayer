@@ -1,0 +1,58 @@
+# The friend's model, which copies Lara, while she jumps, rolls, crouches, aims and shoots.
+wait 1000
+go 0 150
+expect y > 100
+face 180
+face 0
+go 0 0
+friend-joins
+friend-at 150 0
+look 0 -5
+until model = 1 5000
+wait 1000
+mark
+repeat 2
+  look-at friend
+  walk 90 600
+  press jump 200
+  wait 900
+  walk -90 600
+  press roll 200
+  wait 1200
+  look-at friend
+  wait 600
+  aim friend
+  wait 600
+  press fire 200
+  wait 600
+  press reload 200
+  wait 2200
+  release aim
+  wait 600
+end
+expect +bone-faults = 0
+expect +model-drawn > 100
+expect model = 1
+expect alive = 1
+note a friend at her place does not push her away
+release aim
+place 0 0
+wait 1500
+mark
+friend-at 0 0
+wait 2000
+expect +x < 5
+expect +x > -5
+expect +y < 5
+expect +y > -5
+note she goes far away and comes back
+place 0 0
+friend-at 9000 0
+until model = 0 3000
+friend-at 150 0
+until model = 1 5000
+look-at friend
+wait 2500
+friend-leaves
+until model = 0 3000
+expect +bone-faults = 0

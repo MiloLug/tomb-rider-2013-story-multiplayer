@@ -59,6 +59,7 @@ Add-Target 'soak_test.exe' @("$root\tests\soak_test.cpp", "$root\src\core\scene.
 Add-Target 'capture_test.exe' @("$root\tests\capture_test.cpp", "$root\src\core\capture.cpp")
 Add-Target 'model_state_test.exe' @("$root\tests\model_state_test.cpp")
 Add-Target 'selftest_test.exe' @("$root\tests\selftest_test.cpp")
+Add-Target 'script_test.exe' @("$root\tests\script_test.cpp", "$root\src\selftest\script.cpp")
 Add-Target 'animation_test.exe' @("$root\tests\animation_test.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
 Add-Target 'capture_probe.exe' @("$root\tests\capture_probe.cpp", "$root\src\core\capture.cpp", "$root\src\engine\game.cpp", "$root\src\engine\engine.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
 Add-Target 'overlay_test.exe' @("$root\tests\overlay_test.cpp", "$root\src\platform\overlay.cpp", "$root\src\platform\log.cpp", '-ld3d11', '-lgdi32', '-luser32')
@@ -102,6 +103,8 @@ if ($Test) {
     if ($LASTEXITCODE) { throw 'model_state_test failed' }
     & "$out\selftest_test.exe"
     if ($LASTEXITCODE) { throw 'selftest_test failed' }
+    & "$out\script_test.exe"
+    if ($LASTEXITCODE) { throw 'script_test failed' }
     & "$out\animation_test.exe"
     if ($LASTEXITCODE) { throw 'animation_test failed' }
     & "$out\overlay_test.exe"

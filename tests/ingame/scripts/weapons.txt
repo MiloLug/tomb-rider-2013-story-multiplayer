@@ -1,0 +1,46 @@
+# Lara shoots an enemy with her own pistol; the friend's game has to hear of every hit and of the death.
+wait 1000
+friend-joins
+friend-at -600 -300
+enemy
+same-enemy
+until enemy-shared = 1 8000
+note a hit that does not kill; the enemy moves, so some shots miss
+mark
+repeat 10
+  place 0 0
+  enemy-at 250 0
+  wait 100
+  aim enemy 70
+  press fire 200
+  wait 400
+  leave-if +enemy-health < 0
+end
+expect +shots > 0
+expect +enemy-health < 0
+expect enemy-health > 0
+until friend-enemy-health = enemy-health 3000
+expect +friend-hits > 0
+note the friend hits it
+mark
+friend-hurts 40
+until +enemy-health < 0 3000
+expect enemy-health = friend-enemy-health
+note she shoots until it is dead
+mark
+press reload 200
+wait 2500
+repeat 12
+  place 0 0
+  enemy-at 250 0
+  wait 100
+  aim enemy 120
+  press fire 200
+  wait 400
+  leave-if enemy-health < 1
+end
+expect enemy-health < 1
+until friend-enemy-health < 1 3000
+release aim
+wait 1000
+expect enemy-health < 1

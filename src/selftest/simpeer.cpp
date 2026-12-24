@@ -8,28 +8,32 @@ namespace simpeer {
 namespace {
 
 constexpr int kFirstChannel = 7, kLastChannel = 10, kReliable = 9;
-struct Message { int channel; uint32_t due; size_t size; uint8_t data[1200]; };
+struct Message { int channel; uint32_t due; size_t size; uint64_t from; uint8_t data[1200]; };
 uint32_t g_now, g_delay, g_spread = 1;
 struct Queue {
     Message items[256];
     size_t count = 0;
-    void Push(int channel, const void* data, size_t size) {
+    void Push(uint64_t from, int channel, const void* data, size_t size) {
         if (count == 256 || size > sizeof items[0].data || channel < kFirstChannel || channel > kLastChannel) return;
         items[count].channel = channel;
+        items[count].from = from;
         g_spread = g_spread * 1664525u + 1013904223u;
         items[count].due = g_now + g_delay + (channel != kReliable && g_delay ? (g_spread >> 8) % g_delay : 0);
         items[count].size = size;
         memcpy(items[count++].data, data, size);
     }
 };
-Queue g_toMod, g_toPeer;
+Queue g_toMod;
 
-void SendLink(void*, uint64_t, const coop::Packet& packet) { g_toMod.Push(7, &packet, sizeof packet); }
-void SendWorld(void*, uint64_t, bool reliable, const void* data, size_t size) { g_toMod.Push(reliable ? 9 : 10, data, size); }
+void SendLink(void* sender, uint64_t to, const coop::Packet& packet);
+void SendWorld(void* sender, uint64_t to, bool reliable, const void* data, size_t size);
 
 struct Friend {
-    coop::Peers peers{SendLink, nullptr};
-    coop::World world{SendWorld, nullptr};
+    uint64_t id = 0;
+    bool called = false;
+    Queue inbox;
+    coop::Peers peers{SendLink, this};
+    coop::World world{SendWorld, this};
     coop::LocalNpc npcs[coop::kNpcMax]{};
     size_t count = 0;
     uint32_t nextId = 9000, damages = 0;
@@ -39,102 +43,157 @@ struct Friend {
     coop::Snapshot own{};
     uint32_t posedAt = 0, poses = 0;
 };
-Friend* g_friend;
-uint64_t g_id, g_self;
+Friend* g_friends[kFriends];
+Friend* g_friend;  // the chosen one
+int g_chosen;
+uint64_t g_self;
 
-void Step(uint32_t now, const float lara[3]) {
+Friend* Find(uint64_t id) {
+    for (Friend* f : g_friends) if (f && f->id == id) return f;
+    return nullptr;
+}
+void Send(void* sender, uint64_t to, int channel, const void* data, size_t size) {
+    const uint64_t from = static_cast<Friend*>(sender)->id;
+    if (to == g_self) g_toMod.Push(from, channel, data, size);
+    else if (Friend* f = Find(to)) f->inbox.Push(from, channel, data, size);
+}
+void SendLink(void* sender, uint64_t to, const coop::Packet& packet) { Send(sender, to, 7, &packet, sizeof packet); }
+void SendWorld(void* sender, uint64_t to, bool reliable, const void* data, size_t size) { Send(sender, to, reliable ? kReliable : 10, data, size); }
+
+coop::LocalNpc* NpcOf(Friend& f, uint32_t id) {
+    for (size_t i = 0; i < f.count; ++i) if (f.npcs[i].id == id) return &f.npcs[i];
+    return nullptr;
+}
+void PutNpcOf(Friend& f, uint32_t id, uint32_t object, const float position[3], int hp) {
+    if (f.count < coop::kNpcMax) f.npcs[f.count++] = {id, object, {position[0], position[1], position[2]}, 0, hp, 0x800};
+}
+void DropNpcOf(Friend& f, uint32_t id) { if (auto* n = NpcOf(f, id)) *n = f.npcs[--f.count]; }
+
+void Step(Friend& f, uint32_t now, const float place[3]) {
     static coop::NpcOrders o;
     o.driveCount = o.healthCount = o.killCount = o.removalCount = o.birthCount = o.eventCount = o.offerCount = 0;
-    g_friend->world.Step(now, g_friend->peers, lara, g_friend->npcs, g_friend->count, o);
-    for (size_t i = 0; i < o.driveCount; ++i) if (auto* n = Npc(o.drives[i].local)) memcpy(n->position, o.drives[i].position, sizeof n->position);
-    for (size_t i = 0; i < o.healthCount; ++i) if (auto* n = Npc(o.healths[i].local)) n->hp = o.healths[i].hp;
-    for (size_t i = 0; i < o.killCount; ++i) if (auto* n = Npc(o.kills[i])) n->hp = -1;
-    for (size_t i = 0; i < o.removalCount; ++i) DropNpc(o.removals[i]);
+    f.world.Step(now, f.peers, place, f.npcs, f.count, o);
+    for (size_t i = 0; i < o.driveCount; ++i) if (auto* n = NpcOf(f, o.drives[i].local)) memcpy(n->position, o.drives[i].position, sizeof n->position);
+    for (size_t i = 0; i < o.healthCount; ++i) if (auto* n = NpcOf(f, o.healths[i].local)) n->hp = o.healths[i].hp;
+    for (size_t i = 0; i < o.killCount; ++i) if (auto* n = NpcOf(f, o.kills[i])) n->hp = -1;
+    for (size_t i = 0; i < o.removalCount; ++i) DropNpcOf(f, o.removals[i]);
     for (size_t i = 0; i < o.birthCount; ++i) {
         const auto& b = o.births[i];
-        PutNpc(g_friend->nextId, b.object, b.position, b.hp);
-        g_friend->world.book().Born(b.key, g_friend->nextId++, now);
+        PutNpcOf(f, f.nextId, b.object, b.position, b.hp);
+        f.world.book().Born(b.key, f.nextId++, now);
     }
 }
 
 }  // namespace
 
+void Choose(int friendIndex) { g_chosen = friendIndex; g_friend = g_friends[friendIndex]; }
+int Chosen() { return g_chosen; }
+
 void Start(bool decides, uint64_t self) {
-    Stop();
-    g_friend = new Friend;
+    if (g_friend) return;
     g_self = self;
-    g_id = decides ? 1 : ~uint64_t(0) - 1;
-    g_friend->world.SetSelf(g_id);
+    g_friend = g_friends[g_chosen] = new Friend;
+    Friend& f = *g_friend;
+    f.id = decides ? uint64_t(g_chosen) + 1 : ~uint64_t(g_chosen) - 1;
+    f.nextId += uint32_t(g_chosen) * 1000;
+    size_t kept = 0;  // a late hangup from before would end the new link
+    for (size_t i = 0; i < g_toMod.count; ++i) if (g_toMod.items[i].from != f.id) { if (kept != i) g_toMod.items[kept] = g_toMod.items[i]; ++kept; }
+    g_toMod.count = kept;
+    f.world.SetSelf(f.id);
+    for (Friend* other : g_friends) if (other && other != g_friend) f.peers.Call(other->id, g_now);
 }
-void Stop() {
+void Leave() {
+    if (!g_friend) return;
+    g_friend->peers.HangUp(g_now);
     delete g_friend;
-    g_friend = nullptr;
-    g_id = 0;
-    g_toMod.count = g_toPeer.count = 0;
-    g_delay = 0;
+    g_friend = g_friends[g_chosen] = nullptr;
 }
-uint64_t Id() { return g_id; }
-void Deliver(int channel, const void* data, size_t size) { if (g_friend) g_toPeer.Push(channel, data, size); }
-bool Take(int channel, void* out, size_t capacity, uint32_t* size) {
+void StopAll() {
+    for (Friend*& f : g_friends) { delete f; f = nullptr; }
+    g_toMod.count = 0;
+    g_delay = 0;
+    Choose(0);
+}
+uint64_t Id() { return g_friend ? g_friend->id : 0; }
+
+bool Deliver(uint64_t to, int channel, const void* data, size_t size) {
+    Friend* f = Find(to);
+    if (f) f->inbox.Push(g_self, channel, data, size);
+    return f || to <= kFriends || to >= ~uint64_t(kFriends);  // one that just left, too
+}
+bool Take(int channel, void* out, size_t capacity, uint32_t* size, uint64_t* from) {
     for (size_t i = 0; i < g_toMod.count; ++i) {
-        if (g_toMod.items[i].channel != channel) continue;
-        if (int32_t(g_now - g_toMod.items[i].due) < 0) { if (channel == kReliable) return false; continue; }
-        *size = uint32_t(g_toMod.items[i].size);
+        const Message& m = g_toMod.items[i];
+        if (m.channel != channel) continue;
+        if (int32_t(g_now - m.due) < 0) { if (channel == kReliable) return false; continue; }
+        *size = uint32_t(m.size);
+        *from = m.from;
         const bool fits = *size <= capacity;
-        if (fits) memcpy(out, g_toMod.items[i].data, *size);
+        if (fits) memcpy(out, m.data, *size);
         memmove(g_toMod.items + i, g_toMod.items + i + 1, (--g_toMod.count - i) * sizeof *g_toMod.items);
         return fits;
     }
     return false;
 }
+// The first is called only once it decides on its own, since a newcomer follows whoever decides already, whatever its id.
+uint64_t WantsCall() {
+    int others = 0;
+    for (const Friend* f : g_friends) others += f && f->called;
+    for (Friend* f : g_friends) if (f && !f->called && (others || f->world.claim().deciding())) { f->called = true; return f->id; }
+    return 0;
+}
 
-void Tick(uint32_t now, const coop::Snapshot& local) {
-    g_now = now;
-    if (!g_friend) return;
-    Friend& f = *g_friend;
-    for (size_t i = 0; i < g_toPeer.count; ++i) {
-        const Message& m = g_toPeer.items[i];
+static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& local) {
+    for (size_t i = 0; i < f.inbox.count; ++i) {
+        const Message& m = f.inbox.items[i];
         coop::EventMessage e;
-        if (m.channel == 7) f.peers.Receive(g_self, m.data, m.size, now);
-        else if (m.channel == 10) f.world.ReceiveNpcs(f.peers, g_self, m.data, m.size, now);
-        else if (m.channel == 9) {
+        if (m.channel == 7) f.peers.Receive(m.from, m.data, m.size, now);
+        else if (m.channel == 10) f.world.ReceiveNpcs(f.peers, m.from, m.data, m.size, now);
+        else if (m.channel == kReliable) {
             if (coop::DecodeEvent(m.data, m.size, e) && e.type == coop::EventType::damage) ++f.damages;
-            if (f.world.ReceiveEvent(f.peers, g_self, m.data, m.size, now, e) && e.type == coop::EventType::scene) f.phase = e.scene.phase;
+            if (f.world.ReceiveEvent(f.peers, m.from, m.data, m.size, now, e) && e.type == coop::EventType::scene && m.from == g_self) f.phase = e.scene.phase;
         }
     }
-    g_toPeer.count = 0;
+    f.inbox.count = 0;
     while (coop::Link* link = f.peers.Ringing()) link->Accept(now);
     coop::Snapshot own = local;
     if (own.flags & coop::Playing) {
         own.flags &= ~uint32_t(coop::Dead | coop::Paused);
         if (f.placed) memcpy(own.position, f.position, sizeof own.position);
-        else own.position[0] += 1500.f;
+        else own.position[0] += 1500.f + 300.f * float(index);
     }
     f.own = own;
     f.peers.Tick(now, false, own);
     f.world.Tick(now, f.peers, own);
-    if (own.flags & coop::Playing) Step(now, own.position);
+    if (own.flags & coop::Playing) Step(f, now, own.position);
+}
+void Tick(uint32_t now, const coop::Snapshot& local) {
+    g_now = now;
+    for (int i = 0; i < kFriends; ++i) if (g_friends[i]) TickOne(*g_friends[i], i, now, local);
 }
 
 void Pose(uint32_t now, const animation::Frame& lara) {
-    if (!g_friend || now - g_friend->posedAt < animation::kEveryMs || !animation::SameActor(lara.state, g_friend->own)) return;
-    g_friend->posedAt = now;
     static animation::Frame turned;
-    turned = lara;
-    turned.state = g_friend->own;
-    for (int i = 0; i < turned.count; ++i)
-        for (int column = 0; column < 4; ++column) {
-            int16_t* v = turned.bones[i].values + column * 3;
-            const int16_t x = v[0];
-            v[0] = int16_t(-v[1]);
-            v[1] = x;
-        }
-    animation::Chunk chunk;
-    ++g_friend->poses;
-    for (int part = 0; part < animation::Parts(turned.count); ++part)
-        if (animation::MakeChunk(turned, g_friend->poses, part, chunk)) g_toMod.Push(8, &chunk, sizeof chunk);
+    for (Friend* f : g_friends) {
+        if (!f || now - f->posedAt < animation::kEveryMs || !animation::SameActor(lara.state, f->own)) continue;
+        f->posedAt = now;
+        turned = lara;
+        turned.state = f->own;
+        for (int i = 0; i < turned.count; ++i)
+            for (int column = 0; column < 4; ++column) {
+                int16_t* v = turned.bones[i].values + column * 3;
+                const int16_t x = v[0];
+                v[0] = int16_t(-v[1]);
+                v[1] = x;
+            }
+        animation::Chunk chunk;
+        ++f->poses;
+        for (int part = 0; part < animation::Parts(turned.count); ++part)
+            if (animation::MakeChunk(turned, f->poses, part, chunk)) g_toMod.Push(f->id, 8, &chunk, sizeof chunk);
+    }
 }
 void Delay(uint32_t ms) { g_delay = ms; }
+const coop::Snapshot* Own() { return g_friend ? &g_friend->own : nullptr; }
 const coop::Snapshot* Sees(uint32_t now) {
     for (int i = 0; g_friend && i < coop::kMaxPeers; ++i) if (g_friend->peers.at(i).peer() == g_self) return g_friend->peers.at(i).peerSnapshot(now);
     return nullptr;
@@ -147,22 +206,24 @@ void Place(const float position[3]) {
 }
 void Tell(coop::EventMessage message) { if (g_friend) g_friend->world.SendToAll(g_friend->peers, message); }
 void Share(coop::ItemEvent item) { if (g_friend) g_friend->world.ShareItem(g_friend->peers, item); }
-void PutNpc(uint32_t id, uint32_t object, const float position[3], int hp) {
-    if (g_friend && g_friend->count < coop::kNpcMax)
-        g_friend->npcs[g_friend->count++] = {id, object, {position[0], position[1], position[2]}, 0, hp, 0x800};
-}
-coop::LocalNpc* Npc(uint32_t id) {
-    for (size_t i = 0; g_friend && i < g_friend->count; ++i) if (g_friend->npcs[i].id == id) return &g_friend->npcs[i];
-    return nullptr;
-}
-void DropNpc(uint32_t id) { if (auto* n = Npc(id)) *n = g_friend->npcs[--g_friend->count]; }
+void PutNpc(uint32_t id, uint32_t object, const float position[3], int hp) { if (g_friend) PutNpcOf(*g_friend, id, object, position, hp); }
+void DropNpc(uint32_t id) { if (g_friend) DropNpcOf(*g_friend, id); }
+coop::LocalNpc* Npc(uint32_t id) { return g_friend ? NpcOf(*g_friend, id) : nullptr; }
 uint32_t Paired(uint32_t localId) {
     for (size_t i = 0; g_friend && i < g_friend->count; ++i)
         if (g_friend->world.book().SharedOf(g_friend->npcs[i].id) == localId) return g_friend->npcs[i].id;
     return 0;
 }
 bool Deciding() { return g_friend && g_friend->world.claim().deciding(); }
-bool Connected() { return g_friend && g_friend->peers.connected() == 1; }
+int Alive() {
+    int alive = 0;
+    for (size_t i = 0; g_friend && i < g_friend->count; ++i) alive += g_friend->npcs[i].hp > 0;
+    return alive;
+}
+bool Connected() {
+    const coop::Link* link = g_friend ? g_friend->peers.Find(g_self) : nullptr;
+    return link && link->state() == coop::State::connected;
+}
 uint32_t Damages() { return g_friend ? g_friend->damages : 0; }
 coop::ScenePhase LastPhase() { return g_friend ? g_friend->phase : coop::ScenePhase{}; }
 

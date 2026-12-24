@@ -1,6 +1,6 @@
 # Animation, camera and input
 
-This note covers how TombRaider.exe (Steam buildid 9573671) animates a player, how input reaches the character, who owns the camera, and what a co-op mod has to drive for a second Lara. Statements come from static analysis of the executable unless marked **unverified**. Addresses are RVAs. Nothing here has been tested in the running game.
+This note covers how TombRaider.exe (Steam buildid 9573671) animates a player, how input reaches the character, who owns the camera, and what a co-op mod has to drive for a second Lara. Statements come from static analysis of the executable unless marked **unverified**. Addresses are RVAs. What the running game confirmed is marked **local**.
 
 Most important results:
 
@@ -228,7 +228,20 @@ Sources: 0 input, 1 AI, **2 network**, 3 script. A write is refused if the actio
 
 `PlayerControl`: `m_bEnabled` `+0x0`, `m_controllerID` `+0x4`, instance `+0x8`.
 
-Action IDs (of 532): up, down, left, right 1 to 4; climb over 110, crouch 111, drop off 114, jump 116, roll 118, sprint 120, interact 123; camera aim 142 to 145; melee swing 153; weapon draw 167, fire 175, reload 179, alt fire 188; move direction ground 208, wall 210, markup 211, in air 215. Exploration camera: 34 turns it left and right, 33 up and down, as analog actions on the camera component's own controller (`+0xA00`), not on the player's (local: a full turn each way in the self-test).
+Action IDs (of 532): up, down, left, right 1 to 4; climb over 110, crouch 111, drop off 114, jump 116, roll 118, sprint 120, interact 123; camera aim 142 to 145; melee swing 153; weapon draw 167, fire 175, reload 179, alt fire 188; move direction ground 208, wall 210, markup 211, in air 215. Exploration camera: 34 turns it left and right, 33 up and down, as analog actions on the camera component's controller (`+0xA00`), which is Lara's own in the campaign (local: a full turn each way in the self-test).
+
+**Local** (2026-12-24, scripts of the self-test, source 2 on Lara's own controller):
+
+| Action | What it did |
+|---|---|
+| 116 | jump, standing and running |
+| 118 | roll; she ends crouched and stays so while standing still |
+| 167 held | draws the weapon and aims; released, she lowers it |
+| 176 | fires while aiming; 175 alone does not |
+| 489 | survival instinct |
+| 142 to 145 | nothing: the aim camera sets its input scale to 0 while the cursor mode is "UI", as in a window without focus |
+
+The aim camera is the controller from `GetCombatController` (`0xFE4D0` on the `CameraComponent`; vtable `0x98AFF8`). `GetCurrentOrbitYaw` `0x5188C0`, `GetCurrentOrbitPitch` `0x5187E0`, `SetOrbitYaw` `0x523940` and `SetOrbitPitch` `0x523740` (radians, duration, ease) turn it directly; yaw grows with the world's, pitch grows downwards. While `m_isOverrideActive` (`+0xC91`) is set, the picture comes from the override camera at `+0x4C0`; the one at `+0x10` stands still. Row 2 of a camera's transform (`+0x20`) is the direction it looks.
 
 ### Injecting or bypassing input
 

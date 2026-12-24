@@ -28,11 +28,7 @@ constexpr int kMaxFriends = 64;
 constexpr int kReadsPerTick = 32, kEventsPerTick = 64;
 
 #ifdef TRCOOP_AUTOTEST
-bool ToSimulated(uint64_t to, int channel, const void* data, size_t size) {
-    if (!simpeer::Id() || to != simpeer::Id()) return false;
-    simpeer::Deliver(channel, data, size);
-    return true;
-}
+bool ToSimulated(uint64_t to, int channel, const void* data, size_t size) { return simpeer::Deliver(to, channel, data, size); }
 #else
 bool ToSimulated(uint64_t, int, const void*, size_t) { return false; }
 #endif
@@ -142,22 +138,19 @@ void Receive(uint32_t now) {
 }
 
 #ifdef TRCOOP_AUTOTEST
-bool g_simulatedCalled;
 void ReceiveSimulated(uint32_t now) {
-    const uint64_t from = simpeer::Id();
-    if (!from) return;
     simpeer::Tick(now, g_local);
     static animation::Frame pose;
     if (models::LocalPose(now, pose)) simpeer::Pose(now, pose);
-    // Called only once it decides on its own, since a newcomer follows whoever decides already, whatever its id.
-    if (!g_simulatedCalled && simpeer::Deciding()) { g_simulatedCalled = true; g_peers.Call(from, now); }
+    while (const uint64_t id = simpeer::WantsCall()) g_peers.Call(id, now);
     unsigned char buffer[sizeof(coop::NpcMessage)];
     uint32_t size = 0;
-    while (simpeer::Take(7, buffer, sizeof buffer, &size)) g_peers.Receive(from, buffer, size, now);
+    uint64_t from = 0;
+    while (simpeer::Take(7, buffer, sizeof buffer, &size, &from)) g_peers.Receive(from, buffer, size, now);
     unsigned char chunk[sizeof(animation::Chunk)];
-    while (simpeer::Take(8, chunk, sizeof chunk, &size)) models::ReceivePose(g_peers, from, chunk, size, now);
-    while (simpeer::Take(9, buffer, sizeof buffer, &size)) ReceiveEvent(from, buffer, size, now);
-    while (simpeer::Take(10, buffer, sizeof buffer, &size)) g_world.ReceiveNpcs(g_peers, from, buffer, size, now);
+    while (simpeer::Take(8, chunk, sizeof chunk, &size, &from)) models::ReceivePose(g_peers, from, chunk, size, now);
+    while (simpeer::Take(9, buffer, sizeof buffer, &size, &from)) ReceiveEvent(from, buffer, size, now);
+    while (simpeer::Take(10, buffer, sizeof buffer, &size, &from)) g_world.ReceiveNpcs(g_peers, from, buffer, size, now);
 }
 #endif
 
@@ -306,14 +299,17 @@ void SetPreview(bool on) {
 coop::World& World() { return g_world; }
 const coop::Snapshot& Local() { return g_local; }
 void DisconnectSimulated() {
-    if (!simpeer::Id()) return;
     g_peers.HangUp(GetTickCount());
-    simpeer::Stop();
+    simpeer::StopAll();
 }
+void AddSimulated(bool decides) { simpeer::Start(decides, steam::Self()); }
 void ConnectSimulated(bool decides) {
     DisconnectSimulated();
-    simpeer::Start(decides, steam::Self());
-    g_simulatedCalled = false;
+    AddSimulated(decides);
+}
+bool SeesSimulated() {
+    const coop::Link* link = g_peers.Find(simpeer::Id());
+    return simpeer::Connected() && link && link->peerSnapshot(GetTickCount());
 }
 #endif
 

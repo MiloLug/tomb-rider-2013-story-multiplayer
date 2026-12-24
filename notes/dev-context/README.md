@@ -87,6 +87,7 @@ Modes (each a superset of the previous): `Release` (default) is what players get
 | `world_test`, `scene_test` | enemy, item and event rules; when a scene starts, who acts, the wall, the forced start, borrowed level pieces | nothing |
 | `soak_test` | 2000 random sessions with two and four players, loss, reordering, disconnects and reloads (about 17 s); `soak_test.exe <n>` repeats one | nothing |
 | `selftest_test` | the in-game self-test's step logic against a simulated game: pass, no draw, no pose, orphaned actor, stalled draw, occupied slot, capture wait | nothing |
+| `script_test` | the language of the in-game test scripts: wrong scripts are refused with their line, order, waiting, comparing, repeating | nothing |
 | `capture_probe` (built, not run by `-Test`) | the production reader, read-only, against a running game | the game running in a level |
 | `overlay_test` | the panel lands on real Direct3D 11 swap chains in RGBA8, BGRA8 and R10G10B10A2, read back by pixel | a hardware Direct3D 11 device |
 | `dll_test <dll> <exe>` | the DLL has every export of the system `faultrep.dll` and a forwarded call returns what the real one returns; the exe check accepts the game exe and rejects it with one byte changed | the exe of build 9573671 at `-Game` |
@@ -107,6 +108,7 @@ Remove: delete `faultrep.dll` and `trcoop.log` from the game folder.
 
 ```powershell
 pwsh tests/ingame/run.ps1 [-Slot N] [-Set basic|moves|scene] [-Level NAME -Scene N] [-Seed N] [-Foreground]
+pwsh tests/ingame/run.ps1 [-Slot N] -Script tests/ingame/scripts/NAME.txt
 ```
 
 Builds the Autotest DLL, ends a running `TombRaider.exe` (unsaved progress is lost), deletes the old log and result, installs the DLL and puts the previous one back at the end, starts the game through `steam://rungameid/203160`, sends Enter to the launcher window and waits for `trcoop-selftest.txt` (default timeout 420 s; run it in the background and poll). From the main menu the DLL does the rest: it calls the menu's own select handler for Continue, then for the least complete save in the save list (lowest `percentComplete`), or for `-Slot N` (the DLL reads `trcoop-selftest-options.txt` next to itself), which also sets that save as the profile's current slot. After the model steps it runs the shared-world steps against a simulated friend ([steps](../progress/in-game-selftest.md)). They create enemies, start a scene and give an item in the loaded save. The game stays behind the other windows and silent; with `-Foreground` keys are sent only while its window is in front, otherwise the run aborts. It copies the log (Steam ids redacted), the result and new crash dumps to `local-tmp\runs\<time>\`, ends the game it started. It copies the Steam save files to `local-tmp\backups\runs\<time>\` first and does not restore them. An Autotest DLL left in the game folder would run the test, and press Continue, on every game start.
