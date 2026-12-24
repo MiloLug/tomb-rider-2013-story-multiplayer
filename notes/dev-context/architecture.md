@@ -54,7 +54,10 @@ Each game keeps simulating its own world; the mod aligns the parts the players m
 | `world.h/.cpp` | Wire format, which game decides in an area, pairing of enemies, deaths, story item set |
 | `npcs.h/.cpp` | Reads the local enemies, moves, hurts, kills, creates and removes them |
 | `scene.h/.cpp` | When a scene waits, starts, and who acts |
-| `scenes.h/.cpp` | Holds the script's start call, keeps Lara before the spot, feeds the actor's inputs to the watcher |
+| `scenes.h/.cpp` | Holds the script's start call, keeps Lara before the spot, carries out what `SceneGate` decides |
+| `forced_scene.h/.cpp` | Starts a scene the player's own script did not ask for, loads and adds its actors, ends it |
+| `level_pieces.h/.cpp` | Borrows the acting player's level pieces for a scene, returns them, keeps them out of the save |
+| `scene_input.h/.cpp` | Sends the acting player's inputs and feeds them to the watcher's Lara, prompts and struggles |
 | `items.h/.cpp` | Watches and grants story items and script-given abilities |
 | `engine.h/.cpp` | Guarded reads, instance walk, slot swap, engine calls used by several features |
 | `input.h/.cpp` | The controller object: taking it over, setting actions |

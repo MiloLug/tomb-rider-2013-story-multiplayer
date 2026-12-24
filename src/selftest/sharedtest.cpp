@@ -13,6 +13,8 @@
 #include "features/models.h"
 #include "features/npcs.h"
 #include "selftest/sceneprobe.h"
+#include "features/forced_scene.h"
+#include "features/level_pieces.h"
 #include "features/scenes.h"
 #include "selftest/selftest.h"
 #include "selftest/shared_steps.h"
@@ -321,12 +323,12 @@ void ReadPieces() {
     if (sscanf(text, "%x %x %x %x %u", &word[0], &word[1], &word[2], &word[3], &word[4]) == 5) memcpy(g_friendPieces.bits, word, sizeof g_friendPieces.bits);
     else Log("sharedtest: the friend's level pieces are not known, forced-start will fail");
     g_sceneHasLara = word[4] != 0;
-    scenes::ShownLayers(g_unit, g_piecesBefore);
+    pieces::Shown(g_unit, g_piecesBefore);
     g_piecesShown = false;
 }
 bool Shows(const coop::LayerSet& wanted) {
     coop::LayerSet now{};
-    return scenes::ShownLayers(g_unit, now) && !memcmp(&now, &wanted, sizeof now);
+    return pieces::Shown(g_unit, now) && !memcmp(&now, &wanted, sizeof now);
 }
 
 // The friend starts a scene no script of this game asks for.
@@ -335,7 +337,7 @@ void FriendForces(uint32_t t) {
     if (g_friendPieces.bits[0] && scenes::Playing() && Shows(g_sceneHasLara ? g_friendPieces : g_piecesBefore)) g_piecesShown = true;
     // A friend counts as present from the frame after the first position.
     if (t < 500 || !Every(sentAt, 500)) return;
-    const bool over = scenes::Forced().begun != g_forcedBefore && !scenes::Playing();
+    const bool over = forced::Counted().begun != g_forcedBefore && !scenes::Playing();
     EventMessage m{};
     m.type = EventType::scene;
     m.scene = {g_unit, g_cine, !g_announced ? ScenePhase::start : over ? ScenePhase::ended : ScenePhase::playing, {g_lara[0], g_lara[1], g_lara[2]}, g_friendPieces};
@@ -446,7 +448,7 @@ void BeginMove(Act act) {
     case Act::wallAround: PlaceFriend(3000, 0); StartWallTest(); break;
     case Act::friendForces: {
         PlaceFriend(0, 0);
-        g_forcedBefore = scenes::Forced().begun;
+        g_forcedBefore = forced::Counted().begun;
         ReadPieces();
         sceneprobe::Expect(g_unit, g_cine);
         g_announced = false;
@@ -496,7 +498,7 @@ void LookAtMoves(selftest::Seen& s) {
     s.drawnAfter = m.drawnAfter;
     s.unseen = m.walkTicks ? float(m.unseenTicks) / float(m.walkTicks) : 0;
     s.wallsGood = g_wallTest.good;
-    const auto forced = scenes::Forced();
+    const auto forced = forced::Counted();
     s.forced = forced.begun;
     s.missing = forced.missing;
     if (g_act == Act::friendForces) { s.piecesShown = g_piecesShown; s.piecesBack = Shows(g_piecesBefore); s.offHome = Distance(g_lara, g_actFrom, 2); s.fell = g_actFrom[2] - g_lara[2]; }

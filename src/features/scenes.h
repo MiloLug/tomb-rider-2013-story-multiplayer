@@ -28,9 +28,6 @@ Status Current();
 #ifdef TRCOOP_AUTOTEST
 void Ask(uint32_t unit, uint32_t cine);  // as a level script would
 void Drop();                             // the held calls, as after a reload
-struct ForcedCounts { uint32_t begun, stopped, missing; };  // starts without a script since load, and actors they lacked
-ForcedCounts Forced();
-bool ShownLayers(uint32_t unit, coop::LayerSet& out);
 #endif
 
 }  // namespace scenes
