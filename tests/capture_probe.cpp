@@ -2,8 +2,8 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <stdio.h>
-#include "game.h"
-#include "animation_capture.h"
+#include "engine/game.h"
+#include "core/animation_capture.h"
 
 int main() {
     DWORD pid = 0;

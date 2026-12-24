@@ -47,7 +47,7 @@ Puppets use independent DX11 render instances of the source's selected outfit me
 
 ## Shared world
 
-Each game keeps simulating its own world; the mod aligns the parts the players meet. The pure modules make no Windows calls and are tested with simulated machines (`tests/world_test.cpp`, `tests/scene_test.cpp`). The engine side runs in the game's update callback, which was seen on the same thread as the tick; on another thread the engine side switches itself off. Results and open questions: [shared-world.md](../progress/shared-world.md).
+Each game keeps simulating its own world; the mod aligns the parts the players meet. The pure modules (`src/core/`) make no Windows calls and are tested with simulated machines (`tests/world_test.cpp`, `tests/scene_test.cpp`). The engine side runs in the game's update callback, which was seen on the same thread as the tick; on another thread the engine side switches itself off. Results and open questions: [shared-world.md](../progress/shared-world.md).
 
 | Files | Role |
 |---|---|

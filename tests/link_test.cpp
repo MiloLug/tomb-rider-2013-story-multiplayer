@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "game.h"
-#include "link.h"
+#include "engine/game.h"
+#include "core/link.h"
 
 using namespace coop;
 

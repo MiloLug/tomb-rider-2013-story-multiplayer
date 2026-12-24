@@ -2,7 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include "scene.h"
+#include "core/scene.h"
 
 using namespace coop;
 static int failures;

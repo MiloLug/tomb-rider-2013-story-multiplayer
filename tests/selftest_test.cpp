@@ -1,6 +1,6 @@
 #include <stdio.h>
-#include "selftest_steps.h"
-#include "shared_steps.h"
+#include "selftest/selftest_steps.h"
+#include "selftest/shared_steps.h"
 
 using namespace selftest;
 

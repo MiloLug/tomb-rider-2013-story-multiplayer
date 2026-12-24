@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "scene.h"
+#include "core/scene.h"
 
 // Random sessions of two to four games over a network that loses, delays and reorders, against the real link, world and
 // scene code. Each session ends with a quiet time, after which everyone must agree. soak_test.exe <session> repeats one.

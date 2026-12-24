@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "overlay.h"
+#include "platform/overlay.h"
 
 static int failures;
 

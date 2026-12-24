@@ -4,11 +4,11 @@
 #include <string.h>
 #include <windows.h>
 
-#include "game.h"
-#include "items.h"
-#include "models.h"
-#include "npcs.h"
-#include "scenes.h"
+#include "engine/game.h"
+#include "features/items.h"
+#include "features/models.h"
+#include "features/npcs.h"
+#include "features/scenes.h"
 
 static int failures;
 

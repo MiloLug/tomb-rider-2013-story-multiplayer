@@ -66,7 +66,7 @@ Rename-Item local-tmp\tools\zig-x86_64-windows-0.17.1 zig
 
 The hash is the one `https://ziglang.org/download/index.json` lists. The download line is untested; the rest ran on a copy of that zip. `Expand-Archive` takes about a minute. A bare `tar` in a shell that has Git's tools on `PATH` is GNU tar, which cannot read the zip.
 
-Optional reference: Steamworks SDK 1.42 headers (`steam_api_flat.h`, `isteamfriends.h`, `isteamnetworking.h`) give the signatures `src/steam.cpp` declares by hand; the build does not need them. The copy used came from GitHub `rlabrecque/SteamworksSDK` at commit `a13c63e0fc`.
+Optional reference: Steamworks SDK 1.42 headers (`steam_api_flat.h`, `isteamfriends.h`, `isteamnetworking.h`) give the signatures `src/platform/steam.cpp` declares by hand; the build does not need them. The copy used came from GitHub `rlabrecque/SteamworksSDK` at commit `a13c63e0fc`.
 
 ## Build and checks
 

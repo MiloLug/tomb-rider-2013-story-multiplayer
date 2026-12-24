@@ -1,5 +1,5 @@
 #include <stdio.h>
-#include "peers.h"
+#include "core/peers.h"
 
 using namespace coop;
 static int failures;

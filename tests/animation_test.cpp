@@ -1,5 +1,5 @@
 #include <stdio.h>
-#include "animation_capture.h"
+#include "core/animation_capture.h"
 
 static int failures;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
