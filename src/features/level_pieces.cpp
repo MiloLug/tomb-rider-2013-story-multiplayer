@@ -24,18 +24,12 @@ size_t g_borrowedCount;
 bool g_loanInDoubt;  // play stopped: the level may have been loaded again
 
 uintptr_t UnitOf(uint32_t id) { return Function<uintptr_t (__cdecl*)(uint32_t)>(0x316ad0)(id); }
-enum Layers : uint32_t { kShown = 0xd0, kReady = 0xd4, kLoaded = 0xd8 };
-bool ReadLayers(uint32_t id, Layers which, coop::LayerSet& out) {
-    const uintptr_t unit = UnitOf(id);
-    return unit && Read(Get<uint32_t>(unit + which), out);
-}
+void* Manager() { return Function<void* (__cdecl*)()>(0x322e90)(); }
 void OrderLayers(bool off) {
-    void* manager = Function<void* (__cdecl*)()>(0x322e90)();
-    if (!manager) return;
-    g_loan.Orders([&](int layer, coop::LayerLoan::Do what) {
+    if (!Manager()) return;
+    g_loan.Orders([](int layer, coop::LayerLoan::Do what) {
         g_ordered = true;
-        const uint32_t call = what == coop::LayerLoan::Do::on ? 0x322790 : what == coop::LayerLoan::Do::hide ? 0x323060 : 0x322ba0;
-        Function<void (__thiscall*)(void*, int, int)>(call)(manager, int(g_loan.unit()), layer);
+        Switch(g_loan.unit(), layer, what);
         Log("scenes: level piece %d %s", layer, what == coop::LayerLoan::Do::on ? "on" : "off");
     }, off);
 }
@@ -43,7 +37,7 @@ void OrderLayers(bool off) {
 bool LayersDone(uint32_t now, bool (coop::LayerLoan::*done)(const coop::LayerSet&, const coop::LayerSet&) const) {
     if (!g_loan.active() || now - g_loanAt > kLayersMs) return true;
     coop::LayerSet shown{}, ready{};
-    return !ReadLayers(g_loan.unit(), kShown, shown) || !ReadLayers(g_loan.unit(), kReady, ready) || (g_loan.*done)(shown, ready);
+    return !pieces::ReadLayers(g_loan.unit(), Kind::shown, shown) || !pieces::ReadLayers(g_loan.unit(), Kind::ready, ready) || (g_loan.*done)(shown, ready);
 }
 // The copy of the last save the game keeps in memory: a list of blocks.
 uint8_t* KeptSave(size_t& size) {
@@ -58,8 +52,8 @@ void BorrowLayers(uint32_t id, uint32_t now) {
     if (g_loan.active()) return;
     coop::LayerSet own{}, loaded{};
     const uintptr_t unit = UnitOf(id);
-    if (!unit || !ReadLayers(id, kShown, own) || !ReadLayers(id, kLoaded, loaded)) return;
-    g_loan.Begin(id, Get<int>(Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x2c) + 0xdb4), own, loaded, g_friendLayers.layers);
+    if (!unit || !pieces::ReadLayers(id, Kind::shown, own) || !pieces::ReadLayers(id, Kind::loaded, loaded)) return;
+    g_loan.Begin(id, Count(id), own, loaded, g_friendLayers.layers);
     g_borrowedCount = 0;  // a reload ends a loan without a return
     g_ordered = true;
     g_loanAt = now;
@@ -144,7 +138,7 @@ void PlayGoesOn(uint32_t now) {
     g_loanInDoubt = false;
     if (!g_loan.active()) return;
     coop::LayerSet shown{};
-    if (ReadLayers(g_loan.unit(), kShown, shown) && g_loan.InPlace(shown)) { ReturnLayers(now); return; }
+    if (pieces::ReadLayers(g_loan.unit(), Kind::shown, shown) && g_loan.InPlace(shown)) { ReturnLayers(now); return; }
     Log("scenes: the level was loaded again, its pieces come from the save");
     g_loan.Drop();
 }
@@ -177,6 +171,17 @@ void Update(const coop::SceneInput& in, State state) {
     g_loan.Drop();
 }
 
-bool Shown(uint32_t unit, coop::LayerSet& out) { return ReadLayers(unit, kShown, out); }
+bool ReadLayers(uint32_t id, Kind which, coop::LayerSet& out) {
+    const uintptr_t unit = UnitOf(id);
+    return unit && Read(Get<uint32_t>(unit + uint32_t(which)), out);
+}
+int Count(uint32_t id) {
+    const uintptr_t unit = UnitOf(id);
+    return unit ? Get<int>(Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x2c) + 0xdb4) : 0;
+}
+void Switch(uint32_t unit, int layer, coop::LayerLoan::Do what) {
+    const uint32_t call = what == coop::LayerLoan::Do::on ? 0x322790 : what == coop::LayerLoan::Do::hide ? 0x323060 : 0x322ba0;
+    if (void* manager = Manager()) Function<void (__thiscall*)(void*, int, int)>(call)(manager, int(unit), layer);
+}
 
 }  // namespace pieces

@@ -4,7 +4,7 @@ A script plays in the running game: it moves Lara, aims, shoots, makes the simul
 
     pwsh tests/ingame/run.ps1 -Slot 2 -Script tests/ingame/scripts/weapons.txt
 
-`-Level NAME -Scene N` names the scene whose level pieces the friend has; it is needed only with `friend-scene`.
+`-Level NAME` is the level of the save (`mountain_climb`). `run.ps1` reads from the game's files which level pieces the scenes of that level, and of every level the script goes to, were made for.
 One command per line, `#` starts a comment. The first command that cannot be done, or check that fails, ends the run as failed and is named with its line.
 
 Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from where the save put Lara; z is up.
@@ -27,12 +27,24 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `enemy [object]`, `same-enemy` | an enemy to test with (makes one, takes the nearest); gives the friend the same one |
 | `enemy-at X Y` | puts that enemy there, in the friend's game too |
 | `hurt N`, `friend-hurts N`, `friend-kills` | takes health from the enemy, in this game or in the friend's |
-| `ask-scene N`, `drop-scene` | asks for a scene as the level's script does; forgets a held one |
-| `friend-scene N`, `friend-scene-ends` | the friend starts a scene of this level; ends it |
+| `ask-scene N`, `drop-scene` | asks for a scene as the level's script does, which switches on the scene's level pieces first; forgets a held one. After the scene the own pieces return and Lara is put where she asked. A scene within 2 s of the last one is not held. While a friend's scene is watched the script goes on, and the ask follows that scene |
+| `friend-scene N`, `friend-scene-ends` | the friend starts a scene of this level at once; the friend's scene is over, also one it asked for |
+| `friend-scene-raw UNIT N` | the same for scene N of any unit, also one that is not loaded |
+| `friend-asks N` | the friend's level script asks for a scene; from then on this friend holds, starts and watches scenes by the mod's own rules |
+| `friend-dies`, `friend-reloads` | the friend is dead from now on; reloads its checkpoint, which takes 1.5 s. Its enemies stay as they are |
+| `friend-quiet ms` | nothing arrives from this friend for that time; afterwards only what may not get lost comes late |
 | `die`, `save` | kills Lara; saves the game |
 | `level NAME` | leaves for that level, by its file name (`ac_forest`), and waits until Lara stands in it; what she owns and the story's progress stay |
 | `may-leave` | from here on, leaving the level does not end the run as failed; Lara's death still does |
 
-The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state.
+The names of the values are in `kSeen` of `src/selftest/scripted.cpp`. `state` is the engine's number of Lara's movement state. `missing-actors` and `given-up` count over all scenes the mod started; compare them with `mark`. `ammo` belongs to the chosen weapon.
+
+These end the run as failed at any moment, without an `expect`:
+
+- a scene the mod or the test started stands among other level pieces than it was made for, for longer than 0.5 s, or its pieces are not known;
+- a scene lasts 30 s longer than its own length;
+- the own level pieces do not come back after `ask-scene`;
+- deformed bones on a friend's model. After the run also bones of a scene's actors that are off, and missing actors (`bones.txt`).
+
 A value of something that is gone (`enemy-health` without that enemy) is no number, and no `<`, `>` or `=` holds for it.
 A death without `die`, or a level change without `level` or `may-leave`, ends the run as failed. After a level change, places count from where Lara arrived, scene numbers are those of the new level, and the test's enemy is forgotten; the simulated friends stay connected. While Lara is dead or the level loads, commands that need her wait. A level change saves the game, like `save`. `run.ps1` looks after slots 1 and 2 (see [in-game-selftest.md](../../../notes/progress/in-game-selftest.md)) and refuses `save`, `level` and `may-leave` unless `-Slot` names another slot than 1.

@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "core/animation.h"
+#include "core/scene.h"
 #include "core/world.h"
 
 // Autotest builds: up to three friends inside this process, linked to the mod and to each other through the mod's own
@@ -25,6 +26,12 @@ uint64_t WantsCall();  // a friend the mod has to call now, 0 for none
 void Tick(uint32_t now, const coop::Snapshot& local);
 void Pose(uint32_t now, const animation::Frame& lara);  // they stand as Lara does, a quarter turn aside
 
+void Quiet(uint32_t ms);  // its connection stalls: nothing arrives from it, and what may not get lost comes afterwards
+void Die();
+void Reload();  // from the checkpoint; its NPCs stay as they are
+// Its level script asks for the scene. From then on this friend holds, starts and watches scenes by the mod's own rules.
+void AskScene(coop::SceneKey key);
+void EndScene();  // the scene it acts in is over
 void Delay(uint32_t ms);  // of what all friends send to this game from now on; those that may get lost also change their order
 const coop::Snapshot* Own();  // its own state, nullptr when off
 const coop::Snapshot* Sees(uint32_t now);  // the local player as it sees them, nullptr when unknown

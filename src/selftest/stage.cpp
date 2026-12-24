@@ -1,19 +1,17 @@
 #include "selftest/stage.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "app/mod.h"
 #include "engine/engine.h"
 #include "engine/input.h"
-#include "features/level_pieces.h"
 #include "features/npcs.h"
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/background.h"
 #include "selftest/hands.h"
 #include "selftest/sceneprobe.h"
-#include "selftest/selftest.h"
+#include "selftest/scenery.h"
 #include "selftest/simpeer.h"
 
 namespace stage {
@@ -27,7 +25,6 @@ uint32_t now;
 float lara[3];
 uint32_t target;
 uint32_t unit = ~0u, sceneCount;
-Pieces pieces;
 
 namespace {
 float g_home[3];  // beyond the ground around it are cliffs
@@ -71,7 +68,7 @@ void GoHome() {
     memcpy(lara, g_home, sizeof lara);
 }
 void ForgetHome() { g_haveHome = false; }
-void ForgetLevel() { ForgetHome(); g_pickedScene = false; unit = ~0u; sceneCount = 0; }
+void ForgetLevel() { scenery::LevelLeft(); ForgetHome(); g_pickedScene = false; unit = ~0u; sceneCount = 0; }
 void FromHome(float x, float y, float out[3]) { out[0] = g_home[0] + x; out[1] = g_home[1] + y; out[2] = g_home[2]; }
 
 int Hp(uint32_t id) {
@@ -121,7 +118,7 @@ bool PickScene() {
     }
     return false;
 }
-void AskFor(uint32_t cine) { sceneprobe::Expect(unit, cine); scenes::Ask(unit, cine); }
+void AskFor(uint32_t cine) { scenes::Ask(unit, cine); }
 void Tell(ScenePhase phase, uint32_t cine) {
     EventMessage m{};
     m.type = EventType::scene;
@@ -133,24 +130,10 @@ void PlaceFriend(float x, float y) {
     simpeer::Place(at);
 }
 
-void ReadPieces() {
-    char text[64];
-    selftest::Option("layers", text, sizeof text);
-    pieces = {};
-    unsigned word[5]{};
-    if (sscanf(text, "%x %x %x %x %u", &word[0], &word[1], &word[2], &word[3], &word[4]) == 5) memcpy(pieces.friends.bits, word, sizeof pieces.friends.bits);
-    else Log("stage: the friend's level pieces are not known");
-    pieces.sceneHasLara = word[4] != 0;
-    ::pieces::Shown(unit, pieces.own);
-}
-bool Shows(const coop::LayerSet& wanted) {
-    coop::LayerSet shown{};
-    return ::pieces::Shown(unit, shown) && !memcmp(&shown, &wanted, sizeof shown);
-}
-void FriendScene(ScenePhase phase, uint32_t cine) {
+void FriendScene(ScenePhase phase, coop::SceneKey key) {
     EventMessage m{};
     m.type = EventType::scene;
-    m.scene = {unit, cine, phase, {lara[0], lara[1], lara[2]}, pieces.friends};
+    m.scene = {key.unit, key.cine, phase, {lara[0], lara[1], lara[2]}, scenery::LayersOf(key)};
     simpeer::Tell(m);
 }
 

@@ -45,6 +45,7 @@ struct Seen {
     uint32_t forced = 0, missing = 0;  // scenes started without a script, and actors they lacked
     bool piecesShown = true, piecesBack = true;  // the friend's level pieces during the scene, the own ones after it
     bool lastFrame = false;         // the scene ran to its end
+    uint32_t sceneMs = 0;           // own length of the scene shown since the action
     float offHome = 0, fell = 0; // sideways and down from where she stood before the forced scene; the ground may slope
     uint32_t backAfter = ~0u;       // ms from the cut to control, or to the start of the held scene
     bool reloaded = false;          // she died and is back
@@ -56,7 +57,7 @@ struct SharedStep {
     const char* name;
     Act act;
     bool (*done)(const Seen& now, const Seen& start);
-    uint32_t holdMs, limitMs;  // done must stay true this long, within the limit
+    uint32_t holdMs, limitMs;  // done must stay true this long, within the limit and the length of a scene shown meanwhile
     Skip skip;
 };
 
@@ -82,7 +83,7 @@ inline const SharedStep kSharedSteps[] = {
     {"scene-held", Act::askScene, [](const Seen& s, const Seen&) { return s.holding && !s.playing; }, 3000, 8000, Skip::noScene},
     {"scene-fence", Act::walkAway, [](const Seen& s, const Seen&) { return s.holding && !s.pastFence && s.walked > 100 && s.sinceAct > 5000 && s.drift < 10; }, 500, 9000, Skip::noScene},
     {"scene-together", Act::friendComes, [](const Seen& s, const Seen&) { return !s.holding && s.playing; }, 1000, 20000, Skip::noScene},
-    {"scene-over", Act::none, [](const Seen& s, const Seen&) { return s.startedScene && !s.playing && s.ownInput; }, 2000, 60000, Skip::noScene},
+    {"scene-over", Act::none, [](const Seen& s, const Seen&) { return s.startedScene && !s.playing && s.ownInput; }, 2000, 30000, Skip::noScene},
     {"watch", Act::friendActs, [](const Seen& s, const Seen&) { return s.watching && !s.ownInput && s.walked > 100; }, 500, 10000, Skip::never},
     {"watch-over", Act::friendEnds, [](const Seen& s, const Seen&) { return !s.watching && s.ownInput; }, 1000, 10000, Skip::never},
     {"item", Act::giveItem, [](const Seen& s, const Seen&) { return s.itemOwned; }, 1000, 25000, Skip::noItem},
@@ -103,11 +104,11 @@ inline const SharedStep kMoveSteps[] = {
     {"camera-turn", Act::turnCamera, [](const Seen& s, const Seen&) { return s.acted && s.cameraTurned[0] >= 330 && s.cameraTurned[1] >= 330 && s.drawnAfter > 0; }, 0, 25000, Skip::never},
     {"wall-around", Act::wallAround, [](const Seen& s, const Seen&) { return s.acted && s.wallsGood >= 2; }, 0, 90000, Skip::noScene},
     {"forced-start", Act::friendForces,
-     [](const Seen& s, const Seen& b) { return s.forced == b.forced + 1 && s.missing == b.missing && s.piecesShown && s.piecesBack && s.offHome < 80 && s.fell < 50 && s.lastFrame && !s.playing && !s.watching && s.ownInput; }, 1000, 60000, Skip::noScene},
+     [](const Seen& s, const Seen& b) { return s.forced == b.forced + 1 && s.missing == b.missing && s.piecesShown && s.piecesBack && s.offHome < 80 && s.fell < 50 && s.lastFrame && !s.playing && !s.watching && s.ownInput; }, 1000, 30000, Skip::noScene},
     {"cut-watch", Act::cutWatch, [](const Seen& s, const Seen&) { return s.acted && !s.connected && s.ownInput && s.backAfter <= 1000; }, 500, 8000, Skip::never},
     {"friend-again", Act::friendDecides, Connected, 0, 15000, Skip::never},
     {"cut-hold", Act::cutHold,
-     [](const Seen& s, const Seen& b) { return s.acted && s.backAfter <= 1000 && s.forced == b.forced + 1 && s.lastFrame && !s.playing && s.ownInput; }, 1000, 60000, Skip::noScene},
+     [](const Seen& s, const Seen& b) { return s.acted && s.backAfter <= 1000 && s.forced == b.forced + 1 && s.lastFrame && !s.playing && s.ownInput; }, 1000, 30000, Skip::noScene},
     {"friend-returns", Act::friendDecides, Connected, 0, 15000, Skip::never},
     {"actor-dies", Act::actorDies, [](const Seen& s, const Seen&) { return s.reloaded && s.connected && !s.watching && s.ownInput && s.modelThere; }, 3000, 45000, Skip::never},
     {"random", Act::random, [](const Seen& s, const Seen&) { return s.acted; }, 0, 75000, Skip::never},
@@ -151,7 +152,7 @@ public:
             ++at_;
             return Enter(s);
         }
-        if (waited > step.limitMs) {
+        if (waited > step.limitMs + s.sceneMs) {
             snprintf(failure_, sizeof failure_, "%s: error %.0f, far end %.0f, undone %u, hp %d/%d, damage events %u, alive %d, holding %d playing %d watching %d input %d walked %.0f drift %.0f; %s",
                      step.name, double(s.error), double(s.farEnd), unsigned(s.undone), s.localHp, s.sharedHp, unsigned(s.damages), s.alive, s.holding, s.playing, s.watching, s.ownInput, double(s.walked), double(s.drift), s.detail);
             Line("STEP %s FAIL %s\n", step.name, failure_);

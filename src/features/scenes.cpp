@@ -60,14 +60,7 @@ coop::SceneInput Input(uint32_t now) {
     const uintptr_t lara = LaraInstance();
     in.busy = in.playing && !in.dead && lara && (npcs::InStruggle(lara) || Hosted(lara));
     memcpy(in.position, local.position, sizeof in.position);
-    for (int i = 0; g_peers && i < coop::kMaxPeers; ++i) {
-        const auto& link = g_peers->at(i);
-        if (link.state() != coop::State::connected) continue;
-        in.friends[i].id = link.peer();
-        const auto* remote = link.peerSnapshot(now, coop::kSceneSampleMs);
-        in.friends[i].present = in.playing && remote && coop::SameArea(local, *remote) && !(remote->flags & coop::Dead);
-        if (remote) memcpy(in.friends[i].position, remote->position, sizeof remote->position);
-    }
+    if (g_peers) coop::SeeFriends(*g_peers, local, in);
     return in;
 }
 
@@ -98,6 +91,12 @@ void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
         if (held) {
             ++*reinterpret_cast<uint8_t*>(scene + 0xc);  // the script may drop its reference while the call waits
             g_calls[g_callCount++] = {key, scene, loadIfNeeded, g_haveHeading, {g_heading[0], g_heading[1]}, g_noScript};
+            *static_cast<bool*>(result) = true;
+            return;
+        }
+        if (g_noScript) {
+            ++*reinterpret_cast<uint8_t*>(scene + 0xc);
+            forced::Begin(key, scene, in.now);
             *static_cast<bool*>(result) = true;
             return;
         }
@@ -154,7 +153,7 @@ void Carry(const coop::SceneOrders& o, uint32_t now) {
     }
     for (size_t i = 0; i < o.sendCount; ++i) {
         EventMessage m = o.send[i];
-        if (m.type == EventType::scene && m.scene.phase == coop::ScenePhase::playing && !pieces::Shown(m.scene.unit, m.scene.layers)) m.scene.layers = {};
+        if (m.type == EventType::scene && m.scene.phase == coop::ScenePhase::playing && !pieces::ReadLayers(m.scene.unit, pieces::Kind::shown, m.scene.layers)) m.scene.layers = {};
         g_world->SendToAll(*g_peers, m);
     }
 }

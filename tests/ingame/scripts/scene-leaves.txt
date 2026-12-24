@@ -1,5 +1,4 @@
 # A scene that ends in the main menu: leaving the level must not end the run as failed.
-# Run with -Level mountain_climb -Scene 5.
 may-leave
 wait 1000
 friend-joins

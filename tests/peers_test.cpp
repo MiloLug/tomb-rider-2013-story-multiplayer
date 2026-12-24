@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "core/peers.h"
+#include "core/scene.h"
 
 using namespace coop;
 static int failures;
@@ -44,6 +45,33 @@ static void Send(void* ctx, uint64_t to, const Packet& packet) {
         endpoint.net->queue[endpoint.net->count++] = {endpoint.id, to, packet};
 }
 static void Ignore(void*, uint64_t, const Packet&) {}
+
+static void FriendsForAScene() {
+    Network net;
+    net.Connect();
+    for (int i = 0; i < 4; ++i) {
+        net.samples[i].flags = Playing;
+        net.samples[i].instance = i + 1;
+        net.samples[i].position[0] = float(i * 100);
+        strcpy(net.samples[i].area, i == 3 ? "forest" : "village");
+    }
+    net.samples[2].flags |= Dead;
+    net.Run();
+    auto see = [&](uint64_t id, uint32_t now, bool playing = true) {
+        SceneInput in{};
+        in.now = now;
+        in.playing = playing;
+        SeeFriends(net.peers[0], net.samples[0], in);
+        for (const auto& f : in.friends) if (f.id == id) return f;
+        return SceneFriend{};
+    };
+    const SceneFriend near = see(2, net.now);
+    CHECK(near.present && near.position[0] == 100);
+    CHECK(see(3, net.now).id == 3 && !see(3, net.now).present);  // dead
+    CHECK(see(4, net.now).id == 4 && !see(4, net.now).present);  // elsewhere
+    CHECK(see(2, net.now, false).id == 2 && !see(2, net.now, false).present);
+    CHECK(see(2, net.now + kSceneSampleMs - 100).present && !see(2, net.now + kSceneSampleMs + 100).present);
+}
 
 static void FourPlayers() {
     Network net;
@@ -134,6 +162,7 @@ static void Requests() {
     }
 }
 int main() {
+    FriendsForAScene();
     FourPlayers(); DismissAndReuse(); BadPackets(); Requests();
     printf("peers_test: %s\n", failures ? "FAILED" : "ok");
     return failures != 0;

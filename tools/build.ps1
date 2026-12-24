@@ -52,7 +52,7 @@ $mod = Get-ChildItem "$root\src" -Recurse -Filter *.cpp | Where-Object { $Mode -
     Sort-Object Name | ForEach-Object FullName
 Add-Target "$Mode\faultrep.dll" (@('-shared', "-DBUILD_ID=$BuildId") + $mod + @("$root\src\app\faultrep.def", '-lgdi32', '-luser32'))
 Add-Target 'link_test.exe' @("$root\tests\link_test.cpp", "$root\src\core\link.cpp")
-Add-Target 'peers_test.exe' @("$root\tests\peers_test.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
+Add-Target 'peers_test.exe' @("$root\tests\peers_test.cpp", "$root\src\core\scene.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
 Add-Target 'world_test.exe' @("$root\tests\world_test.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
 Add-Target 'scene_test.exe' @("$root\tests\scene_test.cpp", "$root\src\core\scene.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")
 Add-Target 'soak_test.exe' @("$root\tests\soak_test.cpp", "$root\src\core\scene.cpp", "$root\src\core\world.cpp", "$root\src\core\peers.cpp", "$root\src\core\link.cpp")

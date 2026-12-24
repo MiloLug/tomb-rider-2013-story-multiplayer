@@ -1,0 +1,16 @@
+# The friend starts a scene of a level this game has not loaded: the start is given up. Her controls come
+# back only when the friend's scene is over.
+wait 1000
+friend-joins
+friend-at 0 0
+mark
+friend-scene-raw 57 2
+until watching = 1 3000
+wait 15000
+expect scene = 0
+expect +given-up = 1
+show own-input
+friend-scene-ends
+until own-input = 1 3000
+expect alive = 1
+expect own-pieces = 1

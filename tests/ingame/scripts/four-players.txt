@@ -51,6 +51,7 @@ until model = 1 5000
 ask-scene 4
 wait 6000
 expect holding = 1
+place 0 0
 friend-at 0 0
 until scene = 1 12000
 until scene-frame > 30 15000

@@ -35,6 +35,8 @@ struct SceneInput {
     float position[3];
     SceneFriend friends[kMaxPeers];
 };
+// Fills in the connected friends; now and playing are already there. local: the player's own state.
+void SeeFriends(const Peers& peers, const Snapshot& local, SceneInput& in);
 struct SceneOrders {
     SceneKey release[kHeldMax];  // held calls to let through now
     size_t releaseCount;

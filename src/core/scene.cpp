@@ -13,6 +13,17 @@ bool Close(const float a[3], const float b[3], float range) {
 
 }  // namespace
 
+void SeeFriends(const Peers& peers, const Snapshot& local, SceneInput& in) {
+    for (int i = 0; i < kMaxPeers; ++i) {
+        const Link& link = peers.at(i);
+        if (link.state() != State::connected) continue;
+        in.friends[i].id = link.peer();
+        const Snapshot* remote = link.peerSnapshot(in.now, kSceneSampleMs);
+        in.friends[i].present = in.playing && remote && SameArea(local, *remote) && !(remote->flags & Dead);
+        if (remote) memcpy(in.friends[i].position, remote->position, sizeof remote->position);
+    }
+}
+
 bool SceneGate::HasPlayed(uint64_t peer, SceneKey key) const {
     for (const auto& p : played_) if (p.peer && p.peer == peer && p.key == key) return true;
     return false;

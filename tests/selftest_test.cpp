@@ -1,3 +1,4 @@
+#include <initializer_list>
 #include <stdio.h>
 #include "selftest/selftest_steps.h"
 #include "selftest/shared_steps.h"
@@ -218,6 +219,21 @@ static void MoveSteps() {
             if (!w.runner.finished() && w.runner.step() != last) { last = w.runner.step(); w.Do(a); if (!strcmp(last, c.step)) c.spoil(w.s); }
         }
         CHECK(w.runner.failed() && !strncmp(w.runner.failure(), c.step, strlen(c.step)));
+    }
+    for (const uint32_t length : {0u, 47000u}) {  // a scene that never ends: its own length and the step's limit
+        const SharedStep* step = Step("forced-start");
+        SharedRunner r(step, 1);
+        Seen s;
+        s.sceneAvailable = true;
+        s.sceneMs = length;
+        s.playing = true;
+        r.Step(s);
+        s.now = length + step->limitMs;
+        r.Step(s);
+        CHECK(!r.finished());
+        ++s.now;
+        r.Step(s);
+        CHECK(r.failed() && strstr(r.failure(), "forced-start"));
     }
     {   // a broken rule ends the test whatever the step
         SharedWorld w = world();

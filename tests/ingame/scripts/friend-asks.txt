@@ -1,0 +1,54 @@
+# The friend's own script asks for a scene, the friend dies in the next one, reloads, and its connection stalls.
+wait 1000
+show has-bow
+show ammo
+expect attached = 0
+friend-joins
+friend-at 0 0
+mark
+note the friend asks: this game follows
+friend-asks 1
+until watching = 1 5000
+until scene = 1 20000
+until scene-frame > 30 15000
+until scene = 0 300000
+friend-scene-ends
+until own-input = 1 10000
+until own-pieces = 1 10000
+expect +missing-actors = 0
+expect +given-up = 0
+note this game asks: the friend follows by the same rules; a scene within 2 s of the last one would not wait
+wait 2500
+ask-scene 2
+until scene = 1 20000
+until scene-frame > 30 15000
+until friend-scene-word = 4 3000
+until scene = 0 300000
+until own-pieces = 1 15000
+expect own-input = 1
+note a friend who dies is not waited for
+friend-at 3000 0
+wait 2500
+ask-scene 4
+wait 1000
+expect holding = 1
+friend-dies
+until holding = 0 5000
+until scene = 1 20000
+until scene-frame > 30 15000
+until scene = 0 300000
+until own-input = 1 10000
+friend-reloads
+wait 3000
+friend-at 0 0
+note a friend who falls silent while acting does not keep the controls
+friend-scene 3
+until scene = 1 20000
+until scene-frame > 30 15000
+friend-quiet 8000
+until watching = 0 7000
+friend-leaves
+until scene = 0 300000
+until own-pieces = 1 10000
+expect own-input = 1
+expect alive = 1

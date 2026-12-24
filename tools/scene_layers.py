@@ -3,8 +3,9 @@
 scene_layers.py <game folder> <scene name>             for example archer_intro
 scene_layers.py <game folder> <level>:<scene number>   for example mountain_climb:0
 scene_layers.py <game folder> <level> --level          one line for each scene of the level
-    --mask    print only the best state's layers, as four hexadecimal words (bit = layer + 1),
-              then 1 if Lara acts in the scene, else 0
+    --mask    print only the best state's layers and those of the actors it leaves out, as four hexadecimal words (bit = layer + 1),
+              then 1 if Lara acts in the scene, else 0. With --level one such line for each scene, after its unit
+              and number; all words are 0 when no actor stands in a layer that can be switched
 
 A level holds states, one per part of the story, and each switches layers on and off. The states that have the layers
 of all the scene's actors on are listed, best first. Conditions inside a state are not evaluated: a layer that is
@@ -109,6 +110,13 @@ def on(state):
     return sorted(layer for layer, how in state[2].items() if how != 'off')
 
 
+def mask(state, wanted):
+    bits = 1
+    for layer in wanted.union(on(state)):
+        bits |= 1 << layer + 1
+    return ' '.join('%08x' % (bits >> 32 * i & 0xFFFFFFFF) for i in range(4))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('game')
@@ -121,12 +129,16 @@ def main():
         level = Level(archives, name)
         for number, name in enumerate(level.scenes()):
             try:
-                _, _, where, best, wanted, _ = fit(archives, name, level)
+                _, unit, where, best, wanted, lara = fit(archives, name, level)
+                if args.mask:
+                    need(unit == level.number, 'the scene is made for unit %d' % unit)
+                    print(level.number, number, mask(best[0], wanted) if wanted - level.always else '0 0 0 0', int(lara))
+                    continue
                 away = sum(layer is None for layer in where.values())
                 print('%3d %-32s %d actors, %d from another level, %d of %d actor layers in state %s' % (
                     number, name, len(where), away, best[0][0], len(wanted), ', '.join(str(b[1]) for b in best[:6]) or '-'))
             except Bad as e:
-                print('%3d %-32s not read: %s' % (number, name, e))
+                print('%3d %-32s not read: %s' % (number, name, e), file=sys.stderr if args.mask else sys.stdout)
         return
     if ':' in name:
         place, number = name.split(':')
@@ -136,10 +148,7 @@ def main():
         name = names[int(number)]
     level, unit, where, best, wanted, lara = fit(archives, name, level)
     if args.mask:
-        bits = 1
-        for layer in on(best[0]):
-            bits |= 1 << layer + 1
-        print(' '.join('%08x' % (bits >> 32 * i & 0xFFFFFFFF) for i in range(4)), int(lara))
+        print(mask(best[0], wanted), int(lara))
         return
     print('%s: unit %d' % (name, unit))
     for actor, layer in sorted(where.items()):

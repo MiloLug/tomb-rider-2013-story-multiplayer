@@ -15,7 +15,7 @@ All need only Python's standard library and read the game folder without changin
 | `tools/scene_fit.py <game> <scene> [object ...]` | tells which object's model each actor was animated for |
 | `tools/model_table.py <game> [--check]` | writes `src/core/model_table.inc`: the joints of every human model, by object number |
 | `tools/scene_compare.py <game> <bones.csv>` | compares a test run's live bones with the file |
-| `tools/scene_layers.py <game> <scene> \| <level>:<number> \| <level> --level` | tells which level pieces a scene was made for; `--mask` prints them as the test's friend would send them, then 1 if Lara acts in the scene |
+| `tools/scene_layers.py <game> <scene> \| <level>:<number> \| <level> --level` | tells which level pieces a scene was made for; `--mask` prints them as the test's friend would send them, then 1 if Lara acts in the scene; with `--level` for every scene of the level |
 
 Decoded scenes are game data: keep them in `local-tmp/`, never in the repo.
 
@@ -157,7 +157,7 @@ The mod does not use the states. The player who starts a scene sends the layers 
 ### Checking another scene
 
 1. `scene_check.py <game> --scene <name>`: do the models fit, is every actor placed, does a state show them all?
-2. `run.ps1 -Slot N -Level <level> -Scene <number> -Set scene`: plays only this scene, behind the other windows and without sound. The step fails when an actor is missing, the friend's pieces are not shown, or the own ones do not come back; `scene_compare.py` checks the bones.
+2. `run.ps1 -Slot N -Level <level> -Scene <number> -Set scene`: plays only this scene, behind the other windows and without sound. The step fails when an actor is missing, the scene stands among other pieces than it was made for, or the own ones do not come back; `scene_compare.py` checks the bones.
 3. Look at `local-tmp/runs/<time>/shots/`, one picture every two seconds, for what no number shows: things that float, a missing cover, a wrong time of day. Look at the pictures just before and after the scene too: that is where Lara fell through a missing floor.
 
 Before calling something a fault of the mod, check what the file says:

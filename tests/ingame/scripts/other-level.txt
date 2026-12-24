@@ -1,5 +1,4 @@
 # From the save's level to another one and on to a third: Lara stands there, and a scene of the level plays.
-# Run with -Level ac_forest -Scene 1: the friend has the pieces of that scene.
 wait 1000
 show scenes
 level ac_forest

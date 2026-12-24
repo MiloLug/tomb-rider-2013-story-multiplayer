@@ -86,6 +86,18 @@ static void Levels() {
     CHECK(runner.finished() && !runner.failed() && !strcmp(game.log, "may-leave level ") && !strcmp(game.name, "ww2sos_04"));
 }
 
+static void FriendCommands() {
+    Play p("friend-asks 2\nfriend-dies\nfriend-reloads\nfriend-quiet 4000\nfriend-scene-raw 57 2");
+    p.Run(100);
+    CHECK(p.runner.finished() && !p.runner.failed() && !strcmp(p.game.log, "friend-asks friend-dies friend-reloads friend-quiet friend-scene-raw "));
+    Refuses("friend-asks", "missing");
+    Refuses("friend-quiet", "missing");
+    Refuses("friend-quiet -1", "not from 0");
+    Refuses("friend-scene-raw 57", "missing");
+    Refuses("friend-scene-raw 57 -1", "not from 0");
+    Refuses("friend-dies 1", "too much");
+}
+
 static void Waits() {
     Play p("wait 500\nuntil height > 5 1000\nsave");
     p.Run(400);
@@ -155,7 +167,7 @@ static void Problems() {
 }
 
 int main() {
-    WrongScripts(); InOrder(); Levels(); Waits(); Compares(); AgainstAnother(); SinceTheMark(); Repeats(); LeavesALoop(); Problems();
+    WrongScripts(); InOrder(); Levels(); FriendCommands(); Waits(); Compares(); AgainstAnother(); SinceTheMark(); Repeats(); LeavesALoop(); Problems();
     printf(failures ? "script_test: FAILED\n" : "script_test: ok\n");
     return failures != 0;
 }

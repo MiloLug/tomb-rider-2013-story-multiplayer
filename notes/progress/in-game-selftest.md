@@ -15,7 +15,9 @@
 - `-Script FILE` plays a script instead of a set: walking, jumping, aiming and shooting, up to three simulated friends, scenes, saving and dying, with checks. Commands and examples: [tests/ingame/scripts](../../tests/ingame/scripts/README.md). The language is pure (`src/selftest/script.cpp`, tested by `tests/script_test.cpp`); `scripted.cpp` carries the commands out, `hands.cpp` is Lara's controls and the camera, `stage.cpp` what scripts and sets share.
 - `run.ps1 -Slot N` continues from save slot N instead of the least complete one.
 - Saves. Slot 1 is the player's own: `run.ps1` compares it with the copy in `local-tmp/backups/slot1-keep/` after every run, and before the next one when a run was killed, and puts it back when it differs. When it was written outside the time of a run, the player has played: the next run stops until the copy is renewed by hand. `lastcamp.dat` and `profile.dat` are only backed up. Slot 2 is the test slot: before every run it is set to the copy in `local-tmp/backups/slot2-start/`, because levels save on their own when they begin. Without a copy nothing is compared. `remotecache.vdf` is not put back: Steam found the restored `save2.dat` different from its list, uploaded it and kept it (`cloud_log.txt`, change numbers 14 and 15).
-- Scenes of other levels: a script goes there with `level NAME`. `-Level NAME` alone only picks the level pieces. A scene number the level does not have fails the run.
+- Scenes of other levels: a script goes there with `level NAME`. `-Level NAME` only names the save's level. A scene number the level does not have fails the run.
+- Level pieces (`src/selftest/scenery.cpp`): `run.ps1` writes `trcoop-selftest-pieces.txt`, one line per scene of the levels in the run (`scene_layers.py LEVEL --level --mask`). The simulated friend sends these pieces, the test switches them on before it asks for a scene itself, as a level's script does, and every tick of a scene is compared with them. For a scene whose actors stand in no switchable piece (all of `ac_forest` but the first) the files do not tell; there the own pieces count as right. In a scene without Lara a watcher keeps the own pieces, and an acting player has both. When no state of the level has the pieces of all actors on, the missing ones are added to the best state. A scene the level's own script starts is not compared.
+- A scene may last its own length (30 frames a second) and 30 s more. The bone check takes up to 32 actors; bones that are off, a missing actor, or a scene with actors that could not be compared give exit code 1 and a line `BONES FAIL` in the run's result.
 - A pass shows the lifecycle runs without a crash, the puppet is drawn and every created actor is removed. It does not show the model looks right.
 
 ## Findings (spike, this machine)
@@ -46,11 +48,28 @@ Level changes, 2026-12-24, build 20261224-1347, slot 2 (`mountain_climb`):
 
 The first two runs each saved slot 2; slot 1 had the same hash after each, also after Steam had synced. The first call tried, `0x33FA70` with `levelDone` 4, worked, so the other two were not tried.
 
+Strict scene checks, 2026-12-24, slot 2, builds 20261224-1504 to 1524:
+
+| Run | Result |
+|---|---|
+| `20261224-151732`, scene 49:0 asked for without its pieces (test code changed for this run) | fails as it must: `the scene stands among the wrong level pieces` |
+| `20261224-152257`, `friend-asks.txt` | pass: four scenes, 27614 bones, 0 off; a silent friend's scene lets go after 3 s |
+| `20261224-152625`, `scene-unknown.txt` | pass: the start is given up after 10 s. The own controls came back only when the friend ended its scene |
+| `20261224-154625`, `both-ask.txt` | pass; actor 10832 was missing as scene 49:2 began, see below |
+| `20261224-154907`, `ask-interrupted.txt` | pass |
+| `20261224-154404`, `-Set basic`; `20261224-152818`, `-Set moves`; `20261224-155341`, `-Set scene -Scene 0` | pass |
+
+Actor 10832 of scene 49:2 stands in level piece 32. When that piece is switched on, off and on again before the scene, the save holds a state of the actor, and `Instance::Find` no longer returns it as the scene begins (runs `20261224-151335` and `20261224-151849`, twice in two tries; on once: present). The scene's own actor table still had an object for it, and an agent comparing pictures saw no difference. Whether the player can get there without the test's switching is not known.
+
 ## Failures that chance can cause
 
 `-Set moves -Scene 4` always fails at `cut-hold` (run `20261224-140338`): that step asks for scene 4, and a scene the friend has already played is not held. Leave `-Scene` out there.
 
 The test's enemy is real and fights. Its fire can burn itself: in run `20261224-031724` it took two more hits during `npc-damage-out`, both games agreed on its health, and the step failed because it counted exactly one. The steps now allow more hits; what must not come back is a hit as large as the friend's own (100). In run `20261224-033029` it knocked Lara back three times into its own path, and `npc-drive` ended 1 unit over the limit; the step now has 25 s instead of 12. Look at `damage events` in the result and at the pictures before searching for a fault in the mod.
+
+Lara stumbles a step or two on her own while she stands, up to 75 units. A friend placed at her start can then be outside the 50 units, and a held scene does not start (runs `20261224-154135` and `20261224-155122`): use `place 0 0` before `friend-at 0 0`.
+
+Seen once each, cause not found: the previewed model went away 0.7 s after it appeared and `hold` failed (`20261224-152732`, the next `-Set basic` passed); twelve shots at the enemy behind the bridge rail did no damage (`20261224-153609`, two later runs passed that step).
 
 ## Not verified
 

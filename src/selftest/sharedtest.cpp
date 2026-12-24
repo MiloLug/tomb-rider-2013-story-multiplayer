@@ -12,6 +12,7 @@
 #include "features/npcs.h"
 #include "selftest/hands.h"
 #include "selftest/sceneprobe.h"
+#include "selftest/scenery.h"
 #include "features/forced_scene.h"
 #include "features/scenes.h"
 #include "selftest/selftest.h"
@@ -235,16 +236,15 @@ void WallAround(float& x, float& y) {
     }
 }
 
-bool g_piecesShown, g_announced;
+bool g_announced;
 
 // The friend starts a scene no script of this game asks for.
 void FriendForces(uint32_t t) {
     static uint32_t sentAt;
-    if (stage::pieces.friends.bits[0] && scenes::Playing() && stage::Shows(stage::pieces.sceneHasLara ? stage::pieces.friends : stage::pieces.own)) g_piecesShown = true;
     // A friend counts as present from the frame after the first position.
     if (t < 500 || !Every(sentAt, 500)) return;
     const bool over = forced::Counted().begun != g_forcedBefore && !scenes::Playing();
-    stage::FriendScene(!g_announced ? ScenePhase::start : over ? ScenePhase::ended : ScenePhase::playing, g_cine);
+    stage::FriendScene(!g_announced ? ScenePhase::start : over ? ScenePhase::ended : ScenePhase::playing, {stage::unit, g_cine});
     g_announced = true;
 }
 
@@ -305,8 +305,8 @@ void ChaosStep(uint32_t t, float& x, float& y) {
         case 4: c.camera = float(int(Random(3)) - 1); Did("camera"); break;
         case 5: if (auto* npc = simpeer::Npc(kMirror); npc && npc->hp > 120) { npc->hp -= 50; c.hitAt = stage::now; Did("the friend hurts the enemy"); } break;
         case 6: if (engine::FindInstance(stage::target) && stage::Hp(stage::target) > 120) { npcs::Hurt(engine::FindInstance(stage::target), 40); c.hitAt = stage::now; Did("Lara hurts the enemy"); } break;
-        case 7: PlaceFriend(Random(2) ? 3000.f : 200.f, 100); Did("the friend moves"); break;
-        case 8: if (linked && !scenes::Current().holding && !scenes::Current().watching) { stage::AskFor(5); Did("a scene is asked for"); } break;
+        case 7: PlaceFriend(Random(2) || scenes::Current().holding ? 3000.f : 200.f, 100); Did("the friend moves"); break;
+        case 8: if (linked && !scenes::Current().holding && !scenes::Current().watching) { PlaceFriend(3000, 100); stage::AskFor(5); Did("a scene is asked for"); } break;
         case 9: if (scenes::Current().holding) { scenes::Drop(); Did("the scene is dropped"); } break;
         case 10:
             if (scenes::Current().holding) break;
@@ -343,14 +343,11 @@ void BeginMove(Act act) {
     case Act::friendForces: {
         PlaceFriend(0, 0);
         g_forcedBefore = forced::Counted().begun;
-        stage::ReadPieces();
-        g_piecesShown = false;
-        sceneprobe::Expect(stage::unit, g_cine);
         g_announced = false;
         break;
     }
     case Act::cutWatch: case Act::actorDies: Tell(ScenePhase::start, 1); break;
-    case Act::cutHold: PlaceFriend(3000, 0); stage::AskFor(4); break;
+    case Act::cutHold: PlaceFriend(3000, 0); scenery::Play({stage::unit, 4}); break;
     case Act::random: g_chaos = {}; g_chaos.connectedAt = g_chaos.nextAt = stage::now; PlaceFriend(300, 0); PutMirror(); break;
     default: break;
     }
@@ -371,7 +368,7 @@ void ContinueMove(uint32_t t, float& x, float& y) {
         m.acted = m.lost;
         break;
     case Act::cutHold:
-        if (t < 2000) break;
+        if (!m.lost && !scenery::Asked(2000)) break;
         if (!m.lost) { if (!scenes::Current().holding) Broken("the scene was not held"); Cut(); }
         else if (!scenes::Current().holding && m.backAfter == ~0u) m.backAfter = stage::now - m.lostAt;
         m.acted = m.lost;
@@ -396,10 +393,12 @@ void LookAtMoves(selftest::Seen& s) {
     const auto forced = forced::Counted();
     s.forced = forced.begun;
     s.missing = forced.missing;
-    if (g_act == Act::friendForces) { s.piecesShown = g_piecesShown; s.piecesBack = stage::Shows(stage::pieces.own); s.offHome = Distance(stage::lara, g_actFrom, 2); s.fell = g_actFrom[2] - stage::lara[2]; }
+    if (g_act == Act::friendForces) { s.piecesShown = scenery::ShownRight(); s.piecesBack = scenery::OwnShown(); s.offHome = Distance(stage::lara, g_actFrom, 2); s.fell = g_actFrom[2] - stage::lara[2]; }
+    s.sceneMs = sceneprobe::Length(m.frames);
     s.lastFrame = m.frames > 0 && m.lastFrame >= m.frames - 5;
     s.backAfter = m.backAfter;
     s.reloaded = m.reloaded;
+    if (scenery::Problem()) s.problem = scenery::Problem();
     if (models::BoneFaults()) s.problem = "deformed bones on the friend's model";
     switch (g_act) {
     case Act::turn: snprintf(s.detail, sizeof s.detail, "turned %.0f and %.0f degrees, friend's view off by %.0f", double(s.turned[0]), double(s.turned[1]), double(s.yawError)); break;
@@ -473,7 +472,7 @@ void Continue() {
     }
     if (g_act == Act::askScene) {
         if (t < 1000) y = 1;
-        else if (!g_asked) { g_asked = true; stage::AskFor(g_cine); }
+        else if (!g_asked) { g_asked = true; scenery::Play({stage::unit, g_cine}); }
     }
     if (g_act == Act::walkAway) y = t < 1200 ? -1.f : t < 5000 ? 1.f : 0.f;
     if (g_act == Act::friendComes) simpeer::Place(stage::lara);
@@ -563,7 +562,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     if (!(local.flags & coop::Playing) || (local.flags & coop::Dead)) {
         if (!g_moves.died) {
             g_moves.died = true;
-            if (!(local.flags & coop::Dead)) stage::ForgetLevel();
+            if (local.flags & coop::Dead) scenery::Died(); else stage::ForgetLevel();
             Log("sharedtest: Lara is dead or the level is gone");
             EventMessage m{};
             m.type = EventType::reloaded;
@@ -582,6 +581,8 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
         stage::target = 0;
     }
     if (!g_deathWanted) stage::KeepAlive();
+    stage::PickScene();
+    scenery::Tick();
     const Act act = Runner().Step(Look());
     if (act != Act::none || Runner().finished()) LetGo();
     if (Runner().finished()) { mod::DisconnectSimulated(); return; }

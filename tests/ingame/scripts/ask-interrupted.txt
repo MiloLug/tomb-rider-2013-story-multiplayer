@@ -1,0 +1,36 @@
+# A friend's scene begins just as this game asks for its own; later the friend leaves in the middle of its scene.
+wait 1000
+friend-joins
+friend-at 0 0
+mark
+friend-late 150
+friend-scene 4
+ask-scene 0
+until scene = 1 30000
+until scene-frame > 30 15000
+until scene = 0 300000
+friend-scene-ends
+note now the own ask goes through
+until scene = 1 30000
+until scene-frame > 30 15000
+until scene = 0 300000
+until own-pieces = 1 15000
+until own-input = 1 10000
+wait 2500
+place 0 0
+friend-late 0
+friend-at 3000 0
+ask-scene 0
+wait 500
+expect holding = 1
+friend-scene 3
+until scene = 1 20000
+until scene-frame > 60 15000
+friend-leaves
+note the held scene is let go: there is nobody to wait for
+wait 3000
+until scene = 0 300000
+until own-pieces = 1 15000
+until own-input = 1 10000
+expect +given-up = 0
+expect alive = 1

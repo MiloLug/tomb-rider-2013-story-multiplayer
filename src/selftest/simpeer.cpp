@@ -3,25 +3,29 @@
 #include <string.h>
 
 #include "core/peers.h"
+#include "platform/log.h"
+#include "selftest/scenery.h"
 
 namespace simpeer {
 namespace {
 
 constexpr int kFirstChannel = 7, kLastChannel = 10, kReliable = 9;
+constexpr uint32_t kReloadMs = 1500;
 struct Message { int channel; uint32_t due; size_t size; uint64_t from; uint8_t data[1200]; };
 uint32_t g_now, g_delay, g_spread = 1;
 struct Queue {
     Message items[256];
     size_t count = 0;
-    void Push(uint64_t from, int channel, const void* data, size_t size) {
+    void Push(uint64_t from, int channel, const void* data, size_t size, uint32_t delay = 0) {
         if (count == 256 || size > sizeof items[0].data || channel < kFirstChannel || channel > kLastChannel) return;
         items[count].channel = channel;
         items[count].from = from;
         g_spread = g_spread * 1664525u + 1013904223u;
-        items[count].due = g_now + g_delay + (channel != kReliable && g_delay ? (g_spread >> 8) % g_delay : 0);
+        items[count].due = g_now + delay + (channel != kReliable && delay ? (g_spread >> 8) % delay : 0);
         items[count].size = size;
         memcpy(items[count++].data, data, size);
     }
+    bool Due(size_t i) const { return int32_t(g_now - items[i].due) >= 0; }
 };
 Queue g_toMod;
 
@@ -42,6 +46,11 @@ struct Friend {
     coop::ScenePhase phase{};
     coop::Snapshot own{};
     uint32_t posedAt = 0, poses = 0;
+    uint32_t quietUntil = 0, playsAt = 0;  // playsAt: end of its reload
+    bool quiet = false, dead = false, loading = false;
+    coop::SceneGate gate;
+    coop::SceneKey wanted{};
+    bool asks = false, askDue = false, inScene = false, wasDead = false;  // asks: the gate is in use
 };
 Friend* g_friends[kFriends];
 Friend* g_friend;  // the chosen one
@@ -53,9 +62,12 @@ Friend* Find(uint64_t id) {
     return nullptr;
 }
 void Send(void* sender, uint64_t to, int channel, const void* data, size_t size) {
-    const uint64_t from = static_cast<Friend*>(sender)->id;
-    if (to == g_self) g_toMod.Push(from, channel, data, size);
-    else if (Friend* f = Find(to)) f->inbox.Push(from, channel, data, size);
+    const Friend& own = *static_cast<Friend*>(sender);
+    const uint64_t from = own.id;
+    if (own.quiet && channel != kReliable) return;
+    const uint32_t stalled = own.quiet ? own.quietUntil - g_now : 0;
+    if (to == g_self) g_toMod.Push(from, channel, data, size, stalled > g_delay ? stalled : g_delay);
+    else if (Friend* f = Find(to)) f->inbox.Push(from, channel, data, size, stalled);
 }
 void SendLink(void* sender, uint64_t to, const coop::Packet& packet) { Send(sender, to, 7, &packet, sizeof packet); }
 void SendWorld(void* sender, uint64_t to, bool reliable, const void* data, size_t size) { Send(sender, to, reliable ? kReliable : 10, data, size); }
@@ -84,6 +96,48 @@ void Step(Friend& f, uint32_t now, const float place[3]) {
     }
 }
 
+coop::SceneInput SceneInput(const Friend& f, uint32_t now) {
+    coop::SceneInput in{};
+    in.now = now;
+    in.playing = f.own.flags & coop::Playing;
+    in.dead = in.playing && (f.own.flags & coop::Dead);
+    in.running = f.inScene;
+    memcpy(in.position, f.own.position, sizeof in.position);
+    coop::SeeFriends(f.peers, f.own, in);
+    return in;
+}
+void StartReload(Friend& f) {
+    f.dead = false;
+    f.loading = true;
+    f.playsAt = g_now + kReloadMs;
+}
+void StepScenes(Friend& f, uint32_t now) {
+    const coop::SceneInput in = SceneInput(f, now);
+    // Only here, so that a friend placed in the same tick asks from its new place.
+    if (f.askDue && !f.gate.Ask(f.wanted, false, in)) f.inScene = true;  // not held: it starts at once
+    f.askDue = false;
+    static coop::SceneOrders o;
+    f.gate.Update(in, o);
+    if (o.releaseCount || o.direct) { f.inScene = true; Log("simpeer: the friend's copy of the scene plays"); }
+    if (o.move) { memcpy(f.position, o.to, sizeof f.position); f.placed = true; }
+    for (size_t i = 0; i < o.sendCount; ++i) {
+        coop::EventMessage m = o.send[i];
+        if (m.type == coop::EventType::scene && m.scene.phase == coop::ScenePhase::playing) m.scene.layers = scenery::LayersOf({m.scene.unit, m.scene.cine});
+        f.world.SendToAll(f.peers, m);
+    }
+    const bool gone = in.dead || !in.playing;
+    if (gone && !f.wasDead) { f.gate.Reset(); f.inScene = false; }
+    f.wasDead = gone;
+    if (o.die) StartReload(f);
+}
+void HearScene(Friend& f, uint64_t from, const coop::EventMessage& e, uint32_t now) {
+    if (e.type == coop::EventType::reloaded) f.gate.PeerReloaded(from);
+    if (e.type != coop::EventType::scene) return;
+    // A watcher's copy ends with the acting player's.
+    if (from == f.gate.watching() && (e.scene.phase == coop::ScenePhase::ended || e.scene.phase == coop::ScenePhase::actorDied)) f.inScene = false;
+    f.gate.Receive(from, e.scene, now);
+}
+
 }  // namespace
 
 void Choose(int friendIndex) { g_chosen = friendIndex; g_friend = g_friends[friendIndex]; }
@@ -100,6 +154,7 @@ void Start(bool decides, uint64_t self) {
     for (size_t i = 0; i < g_toMod.count; ++i) if (g_toMod.items[i].from != f.id) { if (kept != i) g_toMod.items[kept] = g_toMod.items[i]; ++kept; }
     g_toMod.count = kept;
     f.world.SetSelf(f.id);
+    f.gate.SetSelf(f.id);
     for (Friend* other : g_friends) if (other && other != g_friend) f.peers.Call(other->id, g_now);
 }
 void Leave() {
@@ -114,6 +169,15 @@ void StopAll() {
     g_delay = 0;
     Choose(0);
 }
+void Quiet(uint32_t ms) { if (g_friend) { g_friend->quiet = true; g_friend->quietUntil = g_now + ms; } }
+void Die() { if (g_friend) g_friend->dead = true; }
+void Reload() { if (g_friend) StartReload(*g_friend); }
+void AskScene(coop::SceneKey key) {
+    if (!g_friend) return;
+    g_friend->asks = g_friend->askDue = true;
+    g_friend->wanted = key;
+}
+void EndScene() { if (g_friend) g_friend->inScene = false; }
 uint64_t Id() { return g_friend ? g_friend->id : 0; }
 
 bool Deliver(uint64_t to, int channel, const void* data, size_t size) {
@@ -122,10 +186,17 @@ bool Deliver(uint64_t to, int channel, const void* data, size_t size) {
     return f || to <= kFriends || to >= ~uint64_t(kFriends);  // one that just left, too
 }
 bool Take(int channel, void* out, size_t capacity, uint32_t* size, uint64_t* from) {
+    uint64_t stalled[kFriends]{};
     for (size_t i = 0; i < g_toMod.count; ++i) {
         const Message& m = g_toMod.items[i];
         if (m.channel != channel) continue;
-        if (int32_t(g_now - m.due) < 0) { if (channel == kReliable) return false; continue; }
+        bool waits = !g_toMod.Due(i);
+        for (uint64_t& s : stalled) {  // a reliable message never overtakes one of the same friend
+            if (channel != kReliable) break;
+            waits |= s == m.from;
+            if (waits && (!s || s == m.from)) { s = m.from; break; }
+        }
+        if (waits) continue;
         *size = uint32_t(m.size);
         *from = m.from;
         const bool fits = *size <= capacity;
@@ -144,28 +215,38 @@ uint64_t WantsCall() {
 }
 
 static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& local) {
+    size_t later = 0;
     for (size_t i = 0; i < f.inbox.count; ++i) {
         const Message& m = f.inbox.items[i];
+        if (!f.inbox.Due(i)) { if (later != i) f.inbox.items[later] = m; ++later; continue; }
         coop::EventMessage e;
         if (m.channel == 7) f.peers.Receive(m.from, m.data, m.size, now);
         else if (m.channel == 10) f.world.ReceiveNpcs(f.peers, m.from, m.data, m.size, now);
         else if (m.channel == kReliable) {
             if (coop::DecodeEvent(m.data, m.size, e) && e.type == coop::EventType::damage) { ++f.damages; f.largeHits += e.damage.amount >= kLargeHit; }
-            if (f.world.ReceiveEvent(f.peers, m.from, m.data, m.size, now, e) && e.type == coop::EventType::scene && m.from == g_self) f.phase = e.scene.phase;
+            if (f.world.ReceiveEvent(f.peers, m.from, m.data, m.size, now, e)) {
+                if (e.type == coop::EventType::scene && m.from == g_self) f.phase = e.scene.phase;
+                if (f.asks) HearScene(f, m.from, e, now);
+            }
         }
     }
-    f.inbox.count = 0;
+    f.inbox.count = later;
+    if (f.quiet && int32_t(now - f.quietUntil) >= 0) f.quiet = false;
+    if (f.loading && int32_t(now - f.playsAt) >= 0) f.loading = false;
     while (coop::Link* link = f.peers.Ringing()) link->Accept(now);
     coop::Snapshot own = local;
     if (own.flags & coop::Playing) {
         own.flags &= ~uint32_t(coop::Dead | coop::Paused);
+        if (f.dead) own.flags |= coop::Dead;
         if (f.placed) memcpy(own.position, f.position, sizeof own.position);
         else own.position[0] += 1500.f + 300.f * float(index);
     }
+    if (f.loading) own.flags &= ~uint32_t(coop::Playing);
     f.own = own;
     f.peers.Tick(now, false, own);
     f.world.Tick(now, f.peers, own);
     if (own.flags & coop::Playing) Step(f, now, own.position);
+    if (f.asks) StepScenes(f, now);
 }
 void Tick(uint32_t now, const coop::Snapshot& local) {
     g_now = now;
@@ -175,7 +256,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
 void Pose(uint32_t now, const animation::Frame& lara) {
     static animation::Frame turned;
     for (Friend* f : g_friends) {
-        if (!f || now - f->posedAt < animation::kEveryMs || !animation::SameActor(lara.state, f->own)) continue;
+        if (!f || f->quiet || now - f->posedAt < animation::kEveryMs || !animation::SameActor(lara.state, f->own)) continue;
         f->posedAt = now;
         turned = lara;
         turned.state = f->own;
@@ -189,7 +270,7 @@ void Pose(uint32_t now, const animation::Frame& lara) {
         animation::Chunk chunk;
         ++f->poses;
         for (int part = 0; part < animation::Parts(turned.count); ++part)
-            if (animation::MakeChunk(turned, f->poses, part, chunk)) g_toMod.Push(f->id, 8, &chunk, sizeof chunk);
+            if (animation::MakeChunk(turned, f->poses, part, chunk)) g_toMod.Push(f->id, 8, &chunk, sizeof chunk, g_delay);
     }
 }
 void Delay(uint32_t ms) { g_delay = ms; }

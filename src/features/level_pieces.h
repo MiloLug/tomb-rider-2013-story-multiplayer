@@ -19,6 +19,10 @@ void CorrectSave(bool playing);  // every frame, first
 struct State { bool forced, pending, watching; };  // forced: a borrowed scene is there; pending: and has not begun
 void Update(const coop::SceneInput& in, State state);
 
-bool Shown(uint32_t unit, coop::LayerSet& out);
+// The level itself, for any unit that is loaded.
+enum class Kind : uint32_t { shown = 0xd0, ready = 0xd4, loaded = 0xd8 };  // offset in the unit
+bool ReadLayers(uint32_t unit, Kind which, coop::LayerSet& out);
+int Count(uint32_t unit);
+void Switch(uint32_t unit, int layer, coop::LayerLoan::Do what);
 
 }  // namespace pieces

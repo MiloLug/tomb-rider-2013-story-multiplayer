@@ -16,7 +16,7 @@ namespace {
 using namespace engine;
 
 constexpr int kFrames[] = {5, 60, 150, 300, 600, 900};
-constexpr int kFrameCount = sizeof kFrames / sizeof *kFrames, kActorMax = 16;
+constexpr int kFrameCount = sizeof kFrames / sizeof *kFrames, kActorMax = 32;
 constexpr uint32_t kSkeleton = 0xc0, kSceneMap = 0x11dfae0;
 
 HANDLE g_file = INVALID_HANDLE_VALUE;
@@ -24,7 +24,6 @@ SRWLOCK g_lock = SRWLOCK_INIT;
 char g_text[1 << 18];
 size_t g_used;
 uint32_t g_scene;  // the actor table of the scene on record
-char g_name[64];   // of the scene expected to play
 int g_next[2];     // index into kFrames, per place
 
 void Flush() {
@@ -61,15 +60,18 @@ void SceneName(uint32_t unit, uint32_t cine, char (&out)[64]) {
     const uintptr_t data = UnitData(unit);
     if (data && cine < Get<uint32_t>(data + 0x74)) ReadBytes(nullptr, Get<uint32_t>(Get<uint32_t>(data + 0x80) + cine * 4), out, sizeof out - 1);
 }
+// visit(unit, scene number, the engine's object for it)
 template<class Visit> void EachReference(Visit visit) {
     const int count = Get<int>(Base() + kSceneMap);
     const uintptr_t entries = Get<uint32_t>(Base() + kSceneMap + 8);
     for (int i = 0; i < count && i < 1000; ++i) visit(Get<uint32_t>(entries + i * 12), Get<uint32_t>(entries + i * 12 + 4), Get<uint32_t>(entries + i * 12 + 8));
 }
 void Describe(uintptr_t handler, uintptr_t table, int actors) {
-    Row("scene,%s,%d,%d\n", g_name, Get<int>(handler + 0x20), Get<int>(handler + 0x30));
-    Log("sceneprobe: SCENE ON %s, %d actors", g_name, actors);
-    g_name[0] = 0;
+    char name[64]{};
+    coop::SceneKey key;
+    if (Running(&key)) SceneName(key.unit, key.cine, name);
+    Row("scene,%s,%d,%d\n", name, Get<int>(handler + 0x20), Get<int>(handler + 0x30));
+    Log("sceneprobe: SCENE ON %s, %d actors", name, actors);
     const uintptr_t resolver = Get<uint32_t>(handler + 0x17c), lists = resolver ? Get<uint32_t>(resolver + 0x14) : 0;
     const uintptr_t save = Get<uint32_t>(Base() + 0x1cdd540);
     for (int a = 0; a < actors; ++a) {
@@ -148,7 +150,19 @@ void Sample(Place place) {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-void Expect(uint32_t unit, uint32_t cine) { SceneName(unit, cine, g_name); }
+bool Running(coop::SceneKey* key) {
+    const uint32_t current = Get<uint32_t>(Base() + 0x1ddbf7c);
+    bool found = false;
+    EachReference([&](uint32_t unit, uint32_t cine, uint32_t scene) {
+        const int handle = found || !current ? -1 : Get<int>(scene + 4);
+        if (handle == -1) return;
+        const uintptr_t stream = Function<uintptr_t (__cdecl*)(uint32_t)>(0x2f0b20)(uint32_t(handle));
+        if (!stream || Get<uint32_t>(stream + 0x3cf0) != current) return;
+        found = true;
+        *key = {unit, cine};
+    });
+    return found;
+}
 
 bool Frame(int* frame, int* count) {
     const uintptr_t handler = Get<uint32_t>(Base() + 0x1ddbf7c);

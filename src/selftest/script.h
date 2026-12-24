@@ -14,7 +14,8 @@ enum class Do : uint8_t {
     // Lara and the camera
     walk, go, face, place, press, hold, release, look, lookAt, aim,
     // the friend, enemies and scenes
-    chooseFriend, friendJoins, friendLeaves, friendAt, friendLate, friendHurts, friendKills, friendScene, friendSceneEnds,
+    chooseFriend, friendJoins, friendLeaves, friendAt, friendLate, friendHurts, friendKills, friendScene, friendSceneRaw, friendSceneEnds,
+    friendAsks, friendDies, friendReloads, friendQuiet,
     enemy, enemyAt, sameEnemy, hurt, askScene, dropScene, die, save, level, mayLeave
 };
 enum class Target : uint8_t { enemy, friendly, home };

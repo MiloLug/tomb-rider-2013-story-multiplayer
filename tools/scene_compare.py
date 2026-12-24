@@ -6,7 +6,7 @@ For every sampled frame and actor the bones are matched by bone id. A bone count
 parent is more than 1 unit from the way the file moves it around that frame (the pose can lag the frame number by four when the game draws slowly). Bones without a scene id and bones the
 file does not tie to their parent are listed, not judged. Whether the file fits the actor's model is another question,
 answered by scene_fit.py.
-Exit 1 when a bone is off or nothing could be compared.
+Exit 1 when a bone is off, an actor is missing, or a scene could not be compared.
 """
 import collections, csv, math, sys
 
@@ -99,15 +99,19 @@ def main():
     archives, off, judged = Archives(sys.argv[1]), 0, 0
     for run in load(sys.argv[2]):
         print('scene', run['name'])
-        if not run['name']:
-            print('  not started by the test, not compared')
-            continue
         for actor in run['actors'].values():
             if not actor['there']:
                 # The game leaves out an actor whose later state the save already holds.
                 print('  actor %d IS MISSING' % actor['id'])
                 off += 1
+        if not run['name']:
+            print('  WITHOUT A NAME, not compared')
+            off += 1
+            continue
         bad, seen = compare(archives, run)
+        if not seen and (not run['samples'] or any(len(a['bones']) > 1 for a in run['actors'].values())):
+            print('  NOTHING COMPARED')
+            off += 1
         off, judged = off + bad, judged + seen
     print('RESULT %d bones judged, %d off' % (judged, off))
     return 1 if off or not judged else 0

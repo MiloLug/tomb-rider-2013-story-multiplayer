@@ -7,12 +7,15 @@
 #include "app/mod.h"
 #include "engine/engine.h"
 #include "engine/game.h"
+#include "features/forced_scene.h"
+#include "features/items.h"
 #include "features/models.h"
 #include "features/npcs.h"
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/hands.h"
 #include "selftest/sceneprobe.h"
+#include "selftest/scenery.h"
 #include "selftest/script.h"
 #include "selftest/selftest.h"
 #include "selftest/simpeer.h"
@@ -27,15 +30,18 @@ using script::Target;
 using coop::ScenePhase;
 
 constexpr uint32_t kLevelMs = 120000;
-constexpr uint32_t kFaceMs = 5000, kLookMs = 8000, kGoMs = 8000, kEnemyMs = 20000, kJoinMs = 15000, kRepeatMs = 500;
+constexpr uint32_t kFaceMs = 5000, kLookMs = 8000, kGoMs = 8000, kEnemyMs = 20000, kJoinMs = 15000, kAskMs = 30000, kRepeatMs = 500;
 constexpr int kAimAction = 167;
+constexpr uint32_t kBow = 14;                            // item type
 constexpr uint32_t kRaiseMs = 700;                      // until the weapon is up
 constexpr float kChest = 110, kCalmPitch = -5;
 
 bool g_there, g_alive;    // Lara is in the level; and lives
 bool g_mayDie, g_mayLeave, g_leaving;  // leaving: the script asked for another level
 uint32_t g_arrivals;                   // times Lara came back to life or into a level
-int g_friendScene = -1, g_sceneFriend;  // the scene a friend is in, and which friend
+bool g_friendActs;
+coop::SceneKey g_friendScene;          // the scene a friend is in
+int g_sceneFriend;                     // and which friend
 uint32_t g_friendToldAt;
 
 struct SeenValue { const char* name; double (*read)(); };
@@ -54,6 +60,16 @@ double Weapon() {
     const uintptr_t inventory = engine::Get<uint32_t>(engine::LaraPlayer() + 0x2310);
     return g_there && inventory ? engine::Function<int (__thiscall*)(uintptr_t)>(0x43e780)(inventory) : -1;
 }
+// What she holds for the weapon in her hands, without what is loaded in it.
+double Ammo() {
+    void* inventory = engine::Get<void*>(engine::LaraPlayer() + 0x2310);
+    if (!g_there || !inventory) return NAN;
+    uint32_t kind = 0;
+    engine::Function<uint32_t* (__thiscall*)(void*, uint32_t*)>(0x442620)(inventory, &kind);
+    return engine::Function<uint16_t (__thiscall*)(void*, const uint32_t*)>(0x43d2f0)(inventory, &kind);
+}
+// A ledge, pole or rope she hangs on.
+double Attached() { return g_there && engine::Function<void* (__thiscall*)(void*)>(0x569df0)(reinterpret_cast<void*>(engine::LaraPlayer())); }
 double Shots() { uint32_t owner, count; return game::ReadShots(&owner, &count) ? count : 0; }
 // What is gone is no number, so no comparison holds: gone must not pass for dead or near.
 double EnemyHealth() { return stage::target && engine::FindInstance(stage::target) ? stage::Hp(stage::target) : double(NAN); }
@@ -69,6 +85,7 @@ const SeenValue kSeen[] = {
     {"health", [] { return g_there ? double(stage::Hp(engine::Get<uint32_t>(engine::LaraInstance() + 0x44))) : 0; }},
     {"state", State<0>}, {"state2", State<1>},
     {"state3", State<2>}, {"weapon", Weapon}, {"shots", Shots},
+    {"ammo", Ammo}, {"has-bow", [] { return double(g_there && items::Has(kBow)); }}, {"attached", Attached},
     {"own-input", [] { return double(g_there && hands::OwnInput()); }},
     {"enemies", [] { return double(npcs::Alive()); }},
     {"enemy-health", EnemyHealth},
@@ -87,15 +104,17 @@ const SeenValue kSeen[] = {
     {"scene", [] { return double(scenes::Playing()); }},
     {"scene-frame", SceneFrame},
     {"scenes", [] { return double(g_there && stage::PickScene() ? stage::sceneCount : 0); }},
-    {"own-pieces", [] { return double(stage::Shows(stage::pieces.own)); }},
+    {"own-pieces", [] { return double(scenery::OwnShown()); }},
+    {"missing-actors", [] { return double(forced::Counted().missing); }},
+    {"given-up", [] { return double(forced::Counted().stopped); }},
 };
 constexpr size_t kSeenCount = sizeof kSeen / sizeof *kSeen;
 
 void TellScene(ScenePhase phase) {
-    if (g_friendScene < 0) return;
+    if (!g_friendActs) return;
     const int chosen = simpeer::Chosen();
     simpeer::Choose(g_sceneFriend);
-    stage::FriendScene(phase, uint32_t(g_friendScene));
+    stage::FriendScene(phase, g_friendScene);
     simpeer::Choose(chosen);
 }
 
@@ -128,11 +147,18 @@ struct GameHost : script::Host {
             if (!t) mod::AddSimulated(true);
             if (t > kJoinMs) *problem = "the friend did not connect";
             return mod::SeesSimulated();
-        case Do::friendLeaves: if (g_sceneFriend == simpeer::Chosen()) g_friendScene = -1; simpeer::Leave(); return true;
+        case Do::friendLeaves: if (g_sceneFriend == simpeer::Chosen()) g_friendActs = false; simpeer::Leave(); return true;
         case Do::friendLate: simpeer::Delay(uint32_t(a)); return true;
         case Do::mayLeave: g_mayLeave = true; return true;
         case Do::level: return ToLevel(line.text, t, problem);
-        case Do::friendSceneEnds: TellScene(ScenePhase::ended); g_friendScene = -1; return true;
+        case Do::friendSceneEnds: TellScene(ScenePhase::ended); g_friendActs = false; simpeer::EndScene(); return true;
+        case Do::friendQuiet: if (Friend(problem)) simpeer::Quiet(uint32_t(a)); return true;
+        case Do::friendReloads: if (Friend(problem)) simpeer::Reload(); return true;
+        case Do::friendDies:
+            if (!Friend(problem)) return true;
+            if (g_sceneFriend == simpeer::Chosen()) { TellScene(ScenePhase::actorDied); g_friendActs = false; }
+            simpeer::Die();
+            return true;
         default: break;
         }
         if (!g_alive) { if (t > 60000) *problem = "Lara did not come back"; return false; }
@@ -142,6 +168,7 @@ struct GameHost : script::Host {
 private:
     float target_[3];
     uint32_t arrivals_ = 0;
+    bool asking_ = false;  // t can stay 0 for several ticks
     bool ToLevel(const char* name, uint32_t t, const char** problem) {
         if (!g_leaving) {
             if (!g_alive) { if (t > kLevelMs) *problem = "Lara is not there to leave"; return false; }
@@ -216,18 +243,16 @@ private:
             if (auto* npc = simpeer::Npc(stage::kMirror)) npc->hp = what == Do::friendKills ? -1 : npc->hp - int(a);
             else *problem = "the friend has no such enemy";
             return true;
-        case Do::askScene: if (!Known(uint32_t(a))) *problem = "the level has no such scene"; else stage::AskFor(uint32_t(a)); return true;
+        case Do::askScene: if (!asking_ && Known(a, problem)) scenery::Play({stage::unit, uint32_t(a)});
+            if (t > kAskMs) *problem = "another scene or its level pieces are in the way";
+            asking_ = !*problem && !scenery::Asked(0) && !scenes::Current().watching;
+            return !asking_;
         case Do::dropScene: scenes::Drop(); return true;
         case Do::friendScene:
-            if (!Known(uint32_t(a))) { *problem = "the level has no such scene"; return true; }
-            if (!simpeer::Connected()) { *problem = "there is no friend"; return true; }
-            stage::ReadPieces();
-            sceneprobe::Expect(stage::unit, uint32_t(a));
-            g_friendScene = int(a);
-            g_friendToldAt = stage::now;
-            g_sceneFriend = simpeer::Chosen();
-            TellScene(ScenePhase::start);
+            if (Known(a, problem) && Friend(problem)) Announce({stage::unit, uint32_t(a)});
             return true;
+        case Do::friendSceneRaw: if (Friend(problem)) Announce({uint32_t(a), uint32_t(b)}); return true;
+        case Do::friendAsks: if (Known(a, problem) && Friend(problem)) simpeer::AskScene({stage::unit, uint32_t(a)}); return true;
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
         case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;
         default: *problem = "not a command for the game"; return true;
@@ -238,7 +263,22 @@ private:
         if (seen) memcpy(target_, seen->position, sizeof target_);
         return seen;
     }
-    static bool Known(uint32_t cine) { return stage::PickScene() && cine < stage::sceneCount; }
+    static bool Friend(const char** problem) {
+        if (!simpeer::Connected()) *problem = "there is no friend";
+        return !*problem;
+    }
+    static bool Known(float cine, const char** problem) {
+        if (cine < 0 || !stage::PickScene() || uint32_t(cine) >= stage::sceneCount) *problem = "the level has no such scene";
+        else if (!scenery::Known({stage::unit, uint32_t(cine)})) *problem = "the level pieces of the scene are not known";
+        return !*problem;
+    }
+    static void Announce(coop::SceneKey key) {
+        g_friendActs = true;
+        g_friendScene = key;
+        g_friendToldAt = stage::now;
+        g_sceneFriend = simpeer::Chosen();
+        TellScene(ScenePhase::start);
+    }
 };
 GameHost g_host;
 script::Runner g_runner;
@@ -272,12 +312,12 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     if (was && !g_alive) {
         Died();
         const bool dead = local.flags & coop::Dead;
-        if (!dead) { g_friendScene = -1; stage::ForgetLevel(); }
+        if (dead) scenery::Died(); else { g_friendActs = false; stage::ForgetLevel(); }
         if (!g_mayDie && (dead || !(g_mayLeave || g_leaving))) g_runner.Fail(dead ? "Lara died" : "the level was left");
     }
     if (!was && g_alive) { stage::ForgetHome(); stage::FindLara(); stage::PickScene(); stage::target = 0; g_mayDie = false; ++g_arrivals; }
     if (g_alive && !g_mayDie) stage::KeepAlive();
-    if (g_friendScene >= 0 && stage::now - g_friendToldAt >= kRepeatMs) {
+    if (g_friendActs && stage::now - g_friendToldAt >= kRepeatMs) {
         g_friendToldAt = stage::now;
         TellScene(ScenePhase::playing);
     }
@@ -286,6 +326,9 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
         logged = line->number;
         Log("scripted: line %d, %s; state %.0f, %.0f %.0f %.0f from home", logged, line->command->name, State<0>(), Offset<0>(), Offset<1>(), Offset<2>());
     }
+    if (g_alive) scenery::Tick();
+    if (scenery::Problem()) g_runner.Fail(scenery::Problem());
+    if (models::BoneFaults()) g_runner.Fail("deformed bones on a friend's model");
     g_runner.Step(stage::now, g_host);
     if (g_runner.finished()) { if (g_alive) hands::LetGo(); mod::DisconnectSimulated(); }
 }

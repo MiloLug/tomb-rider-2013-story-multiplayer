@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <windows.h>
+#include "core/scene.h"
 
 // Autotest builds: writes what the running scene's actors look like to trcoop-selftest-bones.csv next to the DLL, for
 // tools/scene_compare.py. Only reads the game.
@@ -12,8 +13,9 @@ enum class Place { tick, present };
 void Sample(Place place);
 // Scenes that scripts of the loaded levels refer to, to the log.
 void LogReferences();
-// The scene about to play: the engine's scene handler does not know its name.
-void Expect(uint32_t unit, uint32_t cine);
+// The scene on screen; the engine's scene handler knows neither its number nor its name.
+bool Running(coop::SceneKey* key);
+constexpr uint32_t Length(int frames) { return uint32_t(frames) * 1000 / 30; }  // in ms
 // Of the scene on screen; false when there is none.
 bool Frame(int* frame, int* count);
 

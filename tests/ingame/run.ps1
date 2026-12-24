@@ -7,7 +7,7 @@ param(
     [int]$TimeoutSec = 420,
     [int]$Slot = 0,   # save slot to continue from; 0 picks the least complete save
     [int]$Scene = -1, # scene of the level to play in the scene steps; -1 leaves the choice to the test
-    [string]$Level = 'mountain_climb', # the save's level, for the level pieces $Scene was made for
+    [string]$Level = 'mountain_climb', # the save's level, to know which level pieces its scenes were made for
     [int]$Seed = 0,   # of the random choices; 0 takes a new one
     [ValidateSet('basic', 'moves', 'scene')][string]$Set = 'basic',
     [string]$Script, # a file of tests/ingame/scripts to play instead of a set
@@ -92,11 +92,14 @@ try {
     if (-not $Seed) { $Seed = Get-Random -Minimum 1 -Maximum 1000000 }
     $shotsDir = Join-Path $runDir 'shots'
     New-Item -ItemType Directory -Force $shotsDir | Out-Null
-    # What a friend at the scene's place in the story would send.
-    # Without -Scene the test plays scene 0. The set 'basic' has no friend's scene.
-    $layers = if ($played -ne 'basic') { & python (Join-Path $root 'tools\scene_layers.py') $GameDir "${Level}:$([Math]::Max($Scene, 0))" --mask }
-    if ($played -ne 'basic' -and $LASTEXITCODE) { throw 'could not read the level pieces of the scene' }
-    Set-Content (Join-Path $GameDir 'trcoop-selftest-options.txt') "slot=$Slot`nscene=$Scene`nseed=$Seed`nset=$played`nlayers=$layers`nshots=$shotsDir`nbackground=$(if ($Foreground) { 0 } else { 1 })`n" -NoNewline
+    # The level pieces every scene of the levels in this run was made for.
+    $levels = @($Level) + @(if ($Script) { Select-String -Path $Script -Pattern '^\s*level\s+(\w+)' | ForEach-Object { $_.Matches[0].Groups[1].Value } })
+    $pieces = foreach ($name in $levels | Select-Object -Unique) {
+        & python (Join-Path $root 'tools\scene_layers.py') $GameDir $name --level --mask
+        if ($LASTEXITCODE) { throw "could not read the level pieces of the scenes of $name" }
+    }
+    Set-Content (Join-Path $GameDir 'trcoop-selftest-pieces.txt') $pieces
+    Set-Content (Join-Path $GameDir 'trcoop-selftest-options.txt') "slot=$Slot`nscene=$Scene`nseed=$Seed`nset=$played`nshots=$shotsDir`nbackground=$(if ($Foreground) { 0 } else { 1 })`n" -NoNewline
 
     if ($Script) { Copy-Item $Script (Join-Path $GameDir 'trcoop-selftest-script.txt') }
 
@@ -177,12 +180,15 @@ finally {
         if (Test-Path $bonesFile) {
             $bones = Join-Path $runDir 'bones.csv'
             Copy-Item $bonesFile $bones
-            if (Select-String -Path $bones -Pattern '^sample,' -Quiet) {
+            if (Select-String -Path $bones -Pattern '^scene,' -Quiet) {
                 $report = & python (Join-Path $root 'tools\scene_compare.py') $GameDir $bones 2>&1
                 $compared = $LASTEXITCODE
                 $report | Set-Content (Join-Path $runDir 'bones.txt')
                 Say "scene bones: $($report | Select-Object -Last 1)"
-                if ($compared -and $code -eq 0) { $code = 1 }
+                if ($compared) {
+                    Add-Content (Join-Path $runDir 'trcoop-selftest.txt') "BONES FAIL $($report | Select-Object -Last 1)"
+                    if ($code -eq 0) { $code = 1 }
+                }
             }
         }
         foreach ($place in $GameDir, "$env:LOCALAPPDATA\CrashDumps") {
@@ -201,7 +207,7 @@ finally {
     if ($started -and -not $game) { Remove-Item -LiteralPath $unfinished -ErrorAction SilentlyContinue }
     # The Autotest DLL replays kills and presses Continue on every game start: never leave it installed.
     if ($autotestInstalled) {
-        Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), (Join-Path $GameDir 'trcoop-selftest-script.txt'), $bonesFile -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), (Join-Path $GameDir 'trcoop-selftest-script.txt'), (Join-Path $GameDir 'trcoop-selftest-pieces.txt'), $bonesFile -ErrorAction SilentlyContinue
         $release = Join-Path $root 'local-tmp\out\Release\faultrep.dll'
         $restore = if ($previousDll -and (Test-Path $previousDll)) { $previousDll } elseif (Test-Path $release) { $release }
         if ($restore -and $game -and -not $game.HasExited) { Say 'game still running; the Autotest DLL stays installed' }

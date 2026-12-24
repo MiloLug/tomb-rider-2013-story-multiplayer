@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "core/scene.h"
 #include "core/snapshot.h"
 #include "core/world.h"
 
@@ -30,15 +31,9 @@ bool PutMirror();    // gives the friend the test's enemy, picked or made; false
 
 bool PickScene();    // finds the level and its scenes; false while it has none
 extern uint32_t sceneCount;
-void AskFor(uint32_t cine);                            // as the level's script would
+void AskFor(uint32_t cine);                            // the scene alone, whatever pieces are shown; see scenery::Play
 void Tell(coop::ScenePhase phase, uint32_t cine);      // the friend about a scene this level does not have
 void PlaceFriend(float x, float y);                    // from Lara
-
-// The level pieces a friend at the scene's place in the story would have; from the option `layers`.
-struct Pieces { coop::LayerSet friends, own; bool sceneHasLara; };
-extern Pieces pieces;
-void ReadPieces();
-bool Shows(const coop::LayerSet& wanted);
-void FriendScene(coop::ScenePhase phase, uint32_t cine);  // the friend about one of this level's scenes
+void FriendScene(coop::ScenePhase phase, coop::SceneKey key);  // the friend about a scene, with the pieces it has for it
 
 }  // namespace stage
