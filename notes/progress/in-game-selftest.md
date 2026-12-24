@@ -32,6 +32,10 @@
 | `kExpectedAnimated` mutated to 2, build 20261215-1236 | exit 1, `FAIL preview-on` after the 20 s limit |
 | game gone before the test started (earlier build, 12:33) | exit 2, result stayed `RUNNING` |
 
+## Failures that chance can cause
+
+The test's enemy is real and fights. Its fire can burn itself: in run `20261224-031724` it took two more hits during `npc-damage-out`, both games agreed on its health, and the step failed because it counted exactly one. That step now allows more hits; `npc-damage-in` and `npc-death-in` still expect none. In run `20261224-033029` it knocked Lara back three times into its own path, and `npc-drive` ended 1 unit over the limit; the step now has 25 s instead of 12. Look at `damage events` in the result and at the pictures before searching for a fault in the mod.
+
 ## Not verified
 
 - Exit 1 when the game vanishes after a step was logged (the code path exists, not run).

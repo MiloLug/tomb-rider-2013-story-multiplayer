@@ -434,7 +434,7 @@ void Begin(Act act) {
             simpeer::PutNpc(kMirror, object, where, stage::Hp(stage::target));
         }
         break;
-    case Act::hurtLocal: if (engine::FindInstance(stage::target)) npcs::Hurt(engine::FindInstance(stage::target), 50); break;
+    case Act::hurtLocal: if (engine::FindInstance(stage::target)) npcs::Hurt(engine::FindInstance(stage::target), selftest::kTestHit); break;
     case Act::hurtShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp -= 100; break;
     case Act::killShared: if (auto* npc = simpeer::Npc(kMirror)) npc->hp = -1; break;
     case Act::addShared: { const float at[3] = {stage::lara[0] + 500, stage::lara[1], stage::lara[2] + 20}; simpeer::PutNpc(kExtra, object, at, 1000); break; }

@@ -56,6 +56,8 @@ struct SharedWorld {
     Act broken{};
     bool breaks = false;
     bool echo = false;
+    int lost = selftest::kTestHit;
+    uint32_t burns = 0;  // hits by something else
     uint32_t shakes = 0;
     float farEnd = 100, drift = 1;
 
@@ -67,8 +69,8 @@ struct SharedWorld {
         case Act::friendDecides: s.connected = s.following = true; break;
         case Act::needNpc: s.alive = 1; s.haveTarget = true; s.localHp = 100; break;
         case Act::mirrorNpc: s.paired = true; s.sharedHp = 100; break;
-        case Act::hurtLocal: ++s.damages; s.localHp = s.sharedHp = 80; break;
-        case Act::hurtShared: s.localHp = s.sharedHp = 60; s.damages += echo; break;
+        case Act::hurtLocal: s.damages += 1 + burns; s.localHp = s.sharedHp = 100 - lost - burns * 5; break;
+        case Act::hurtShared: s.localHp = s.sharedHp = 20; s.damages += echo; break;
         case Act::killShared: s.localHp = s.sharedHp = -1; break;
         case Act::addShared: s.copy = true; break;
         case Act::dropShared: s.copy = false; break;
@@ -156,6 +158,18 @@ static void SharedSteps() {
         w.drift = 20;
         w.Run();
         CHECK(w.runner.failed() && strstr(w.runner.failure(), "scene-fence"));
+    }
+    {   // one hit counted twice
+        SharedWorld w;
+        w.lost = 2 * selftest::kTestHit - 10;
+        w.Run();
+        CHECK(w.runner.failed() && strstr(w.runner.failure(), "npc-damage-out"));
+    }
+    {   // the enemy burns as well
+        SharedWorld w;
+        w.burns = 2;
+        w.Run();
+        CHECK(w.runner.finished() && !w.runner.failed());
     }
     {   // copied health goes back as damage
         SharedWorld w;

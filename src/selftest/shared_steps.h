@@ -59,15 +59,17 @@ struct SharedStep {
     Skip skip;
 };
 
+constexpr int kTestHit = 50;  // the enemy's own fire may add more hits
+
 // The "basic" set.
 inline const SharedStep kSharedSteps[] = {
     {"friend-connects", Act::friendDecides, [](const Seen& s, const Seen&) { return s.connected && s.following; }, 0, 15000, Skip::never},
     {"npc-loaded", Act::needNpc, [](const Seen& s, const Seen&) { return s.alive > 0 && s.haveTarget; }, 1000, 20000, Skip::never},
     {"npc-pair", Act::mirrorNpc, [](const Seen& s, const Seen&) { return s.paired; }, 500, 8000, Skip::never},
     {"npc-drive", Act::moveNpc, 
-     [](const Seen& s, const Seen& b) { return s.paired && s.sinceAct > 8000 && s.error < 200 && s.farEnd < 160 && s.undone - b.undone < 10; }, 1000, 12000, Skip::never},
+     [](const Seen& s, const Seen& b) { return s.paired && s.sinceAct > 8000 && s.error < 200 && s.farEnd < 160 && s.undone - b.undone < 10; }, 1000, 25000, Skip::never},
     {"npc-damage-out", Act::hurtLocal,
-     [](const Seen& s, const Seen& b) { return s.damages == b.damages + 1 && s.localHp == s.sharedHp && s.localHp < b.localHp; }, 3000, 9000, Skip::never},
+     [](const Seen& s, const Seen& b) { return s.damages > b.damages && s.localHp == s.sharedHp && (s.damages > b.damages + 1 ? s.localHp < b.localHp : s.localHp == b.localHp - kTestHit); }, 3000, 9000, Skip::never},
     {"npc-damage-in", Act::hurtShared,
      [](const Seen& s, const Seen& b) { return s.damages == b.damages && s.localHp == s.sharedHp && s.localHp < b.localHp; }, 3000, 9000, Skip::never},
     {"npc-death-in", Act::killShared, [](const Seen& s, const Seen& b) { return s.damages == b.damages && s.localHp <= 0; }, 2000, 9000, Skip::never},
