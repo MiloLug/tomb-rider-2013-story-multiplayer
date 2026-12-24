@@ -1,5 +1,6 @@
 #include "engine/game.h"
 #include "core/capture.h"
+#include "engine/engine.h"
 
 #include <string.h>
 #include <windows.h>
@@ -13,28 +14,12 @@ constexpr DWORD kTimeDateStamp = 0x632CE0FA;
 constexpr DWORD kSizeOfImage = 0x24C2000;
 constexpr uint32_t kShotIncrementRva = 0x43AE2F;
 constexpr uint8_t kShotIncrement[] = {0xff, 0x80, 0x08, 0x05, 0x00, 0x00};  // inc [eax+0x508]
-constexpr uint32_t kPlayerManagerRva = 0x20C96D8;
 constexpr uint32_t kRendererRva = 0x1712664;
-
-// Game pointers go stale across level loads, so a bad one must fail instead of faulting.
-bool Read(uint32_t address, uint32_t* out) {
-    SIZE_T got = 0;
-    return address && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(uintptr_t(address)),
-                                        out, sizeof *out, &got) && got == sizeof *out;
-}
-
-uint32_t Address(const uint8_t* base, uint32_t rva) {
-    return uint32_t(reinterpret_cast<uintptr_t>(base)) + rva;
-}
 
 }  // namespace
 
 bool ReadSnapshot(const uint8_t* base, coop::Snapshot* out, CaptureInfo* info) {
-    return Capture([](void*, uint32_t address, void* dst, size_t size) {
-        SIZE_T got = 0;
-        return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(uintptr_t(address)),
-                                 dst, size, &got) && got == size;
-    }, nullptr, uint32_t(reinterpret_cast<uintptr_t>(base)), out, info);
+    return Capture(engine::ReadBytes, nullptr, uint32_t(reinterpret_cast<uintptr_t>(base)), out, info);
 }
 
 bool Matches(const uint8_t* base) {
@@ -52,16 +37,15 @@ bool Matches(const uint8_t* base) {
            memcmp(base + 0x33fab0, addEdi, sizeof addEdi) == 0 && areaOffset == kBaseAreaOffset;
 }
 
-int Renderer(const uint8_t* base) {
+int Renderer() {
     uint32_t value = 0;
-    return Read(Address(base, kRendererRva), &value) && value <= 1 ? int(value) : -1;
+    return engine::Read(engine::Base() + kRendererRva, value) && value <= 1 ? int(value) : -1;
 }
 
-bool ReadShots(const uint8_t* base, uint32_t* owner, uint32_t* count) {
-    uint32_t manager = 0, players = 0, data = 0, player = 0, combat = 0;
-    if (!Read(Address(base, kPlayerManagerRva), &manager) || !Read(manager, &players) || !players) return false;
-    if (!Read(manager + 8, &data) || !Read(data, &player) || !Read(player + 0x2314, &combat)) return false;
-    if (!Read(combat + 0x508, count)) return false;
+bool ReadShots(uint32_t* owner, uint32_t* count) {
+    const uintptr_t player = engine::LaraPlayer();
+    const uint32_t combat = player ? engine::Get<uint32_t>(player + 0x2314) : 0;
+    if (!combat || !engine::Read(combat + 0x508, *count)) return false;
     *owner = combat;
     return true;
 }

@@ -60,7 +60,7 @@ Add-Target 'capture_test.exe' @("$root\tests\capture_test.cpp", "$root\src\core\
 Add-Target 'model_state_test.exe' @("$root\tests\model_state_test.cpp")
 Add-Target 'selftest_test.exe' @("$root\tests\selftest_test.cpp")
 Add-Target 'animation_test.exe' @("$root\tests\animation_test.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
-Add-Target 'capture_probe.exe' @("$root\tests\capture_probe.cpp", "$root\src\core\capture.cpp", "$root\src\engine\game.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
+Add-Target 'capture_probe.exe' @("$root\tests\capture_probe.cpp", "$root\src\core\capture.cpp", "$root\src\engine\game.cpp", "$root\src\engine\engine.cpp", "$root\src\core\animation.cpp", "$root\src\core\animation_capture.cpp")
 Add-Target 'overlay_test.exe' @("$root\tests\overlay_test.cpp", "$root\src\platform\overlay.cpp", "$root\src\platform\log.cpp", '-ld3d11', '-lgdi32', '-luser32')
 Add-Target 'dll_test.exe' (@("$root\tests\dll_test.cpp", "$root\src\platform\log.cpp") +
     (Get-ChildItem "$root\src\core\*.cpp", "$root\src\engine\*.cpp", "$root\src\features\*.cpp" | ForEach-Object FullName))

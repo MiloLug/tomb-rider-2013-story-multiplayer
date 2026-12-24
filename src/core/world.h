@@ -345,6 +345,7 @@ public:
     void ShareTrait(const Peers& peers, uint32_t id);
     const AreaClaim& claim() const { return claim_; }
     NpcBook& book() { return book_; }
+    const NpcBook& book() const { return book_; }
     const DeathLog& deaths() const { return deaths_; }
     ItemSet& items() { return items_; }
     // Rises whenever the local world went back to a checkpoint.

@@ -19,11 +19,12 @@ inline uintptr_t Base() {
 }
 // One file cannot use the same parameter types with both __cdecl and __thiscall: the compiler mangles them alike.
 template<class Fn> Fn Function(uint32_t rva) { return reinterpret_cast<Fn>(Base() + rva); }
-template<class T> bool Read(uintptr_t address, T& out) {
+// Pointers of the game go stale across level loads: a bad one fails instead of faulting. The first parameter is a reader's context.
+inline bool ReadBytes(void*, uint32_t address, void* out, size_t size) {
     SIZE_T got = 0;
-    return address && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address), &out, sizeof out, &got) &&
-           got == sizeof out;
+    return address && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(uintptr_t(address)), out, size, &got) && got == size;
 }
+template<class T> bool Read(uintptr_t address, T& out) { return ReadBytes(nullptr, uint32_t(address), &out, sizeof out); }
 template<class T> T Get(uintptr_t address) { T out{}; Read(address, out); return out; }
 
 // The first bytes of an engine function, to recognise the exe.

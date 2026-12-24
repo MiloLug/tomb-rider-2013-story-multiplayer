@@ -27,10 +27,6 @@ uint32_t g_scene;  // the actor table of the scene on record
 char g_name[64];   // of the scene expected to play
 int g_next[2];     // index into kFrames, per place
 
-bool ReadBytes(void*, uint32_t address, void* out, size_t size) {
-    SIZE_T got = 0;
-    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(uintptr_t(address)), out, size, &got) && got == size;
-}
 void Flush() {
     DWORD written;
     if (g_file != INVALID_HANDLE_VALUE && g_used) WriteFile(g_file, g_text, DWORD(g_used), &written, nullptr);

@@ -1,9 +1,8 @@
 #include "app/mod.h"
 
-#include <stdarg.h>
-#include <stdio.h>
 #include <windows.h>
 
+#include "app/panel.h"
 #include "engine/game.h"
 #include "features/items.h"
 #include "core/link.h"
@@ -16,7 +15,6 @@
 #include "features/scenes.h"
 #include "platform/steam.h"
 #include "core/world.h"
-#include "platform/build_id.h"
 #ifdef TRCOOP_AUTOTEST
 #include "selftest/selftest.h"
 #include "selftest/sharedtest.h"
@@ -220,135 +218,16 @@ bool Shooting(uint32_t now) {
     }
 
     static int renderer = -2;
-    const int current = game::Renderer(base);
+    const int current = game::Renderer();
     if (current != renderer) {
         renderer = current;
         Log("game: renderer %s", current == 1 ? "DirectX 11" : current == 0 ? "DirectX 9" : "unknown");
     }
 
     uint32_t owner = 0, count = 0;
-    if (!game::ReadShots(base, &owner, &count)) owner = count = 0;
+    if (!game::ReadShots(&owner, &count)) owner = count = 0;
     if (owner && owner == g_shots.owner && count != g_shots.count) Log("game: shot counter %u", count);
     return g_shots.Update(owner, count, now);
-}
-
-struct Text {
-    overlay::Panel& panel;
-    int line = 0;
-
-    void Add(const wchar_t* format, ...) {
-        if (line >= overlay::kLines) return;
-        va_list args;
-        va_start(args, format);
-        _vsnwprintf(panel.lines[line], overlay::kLineChars - 1, format, args);
-        va_end(args);
-        line++;
-    }
-};
-
-int Metres(const float a[3], const float b[3]) {
-    return int(sqrtf((a[0]-b[0])*(a[0]-b[0]) + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2])) / 100.f + .5f);
-}
-
-void SceneText(Text& text, uint32_t now) {
-    const scenes::Status scene = scenes::Current();
-    wchar_t name[64] = L"";
-    if (scene.watching) {
-        steam::Name(scene.watching, name, 64);
-        text.Add(L"Watching %ls", name);
-    } else if (scene.holding) {
-        for (int i = 0; i < coop::kMaxPeers; ++i) {
-            const auto* remote = g_peers.at(i).peerSnapshot(now, coop::kLostAfterMs);
-            if (!remote || !coop::SameArea(g_local, *remote)) continue;
-            steam::Name(g_peers.at(i).peer(), name, 64);
-            text.Add(L"%ls is too far: %d m", name, Metres(remote->position, scene.spot));
-        }
-    } else if (scene.invitedBy) {
-        steam::Name(scene.invitedBy, name, 64);
-        text.Add(L"%ls waits for you: %d m", name, Metres(g_local.position, scene.spot));
-    }
-}
-
-void Status(Text& text, bool ready, uint32_t now) {
-    if (!ready) {
-        text.Add(L"offline (Steam not ready)");
-        return;
-    }
-    const wchar_t* shown = g_models ? L"on" : L"off";
-#ifdef TRCOOP_DEV
-    if (g_models && g_preview) shown = L"preview";
-#endif
-    text.Add(L"%d/4 connected | Models %d, animated %d (%ls)", g_peers.connected() + 1, models::Visible(), models::Animated(), shown);
-    SceneText(text, now);
-    const bool details = g_details && g_selected < 0;
-    if (details) {
-        if (g_local.flags & coop::Playing) {
-            text.Add(L"You: %hs  XYZ %.0f %.0f %.0f", g_local.area,
-                     g_local.position[0], g_local.position[1], g_local.position[2]);
-            if (g_local.flags & coop::Checkpoint)
-                text.Add(L"CP %d:%d | %hs", g_local.checkpointUnit, g_local.checkpoint, models::Status());
-            else text.Add(L"Checkpoint unavailable | %hs", models::Status());
-        } else text.Add(L"You: unavailable (%hs)", g_capture.reason);
-        if (g_peers.connected() && npcs::Alive()) {
-            const auto& claim = g_world.claim();
-            if (claim.deciding()) text.Add(L"Enemies: %d, this game decides", npcs::Alive());
-            else if (claim.decider()) text.Add(L"Enemies: %d, %u shared, %u could not be created", npcs::Alive(),
-                                               unsigned(g_world.book().paired()), unsigned(g_world.book().missing()));
-        }
-    }
-    if (g_full) text.Add(L"All 3 peer slots occupied; F8 disconnect");
-    const auto* ringing = g_peers.Ringing();
-    const wchar_t* states[] = {L"idle", L"calling", L"F7 accept / F8 dismiss",
-                              L"connected", L"lost", L"no answer"};
-    // Put the invitation F7 will accept first, then every other occupied slot.
-    for (int pass = 0; pass < 2; ++pass) for (int i = 0; i < coop::kMaxPeers; ++i) {
-        const auto& link = g_peers.at(i);
-        if (!link.peer() || ((&link == ringing) != (pass == 0))) continue;
-        wchar_t name[64] = L"";
-        steam::Name(link.peer(), name, 64);
-        steam::Session session{};
-        const bool known = steam::GetSession(link.peer(), &session);
-        if (link.peerProtocol()) text.Add(L"%ls: incompatible v%u", name, link.peerProtocol());
-        else if (known && session.error) text.Add(L"%ls: Steam error %u", name, session.error);
-        else if (link.state() == coop::State::connected)
-            text.Add(L"%d %ls: %ls, %d ms", i + 1, name,
-                     known && session.active ? (session.relay ? L"relay" : L"direct") : L"connected",
-                     link.pingMs());
-        else text.Add(L"%ls: %ls", name, states[int(link.state())]);
-        if (details && link.state() == coop::State::connected) {
-            const auto* remote = link.peerSnapshot(now);
-            if (!remote) text.Add(L"  menu/loading or stale state");
-            else if (!coop::SameArea(g_local, *remote)) text.Add(L"  other area: %hs", remote->area);
-            else {
-                const float dx = remote->position[0] - g_local.position[0];
-                const float dy = remote->position[1] - g_local.position[1];
-                const float dz = remote->position[2] - g_local.position[2];
-                text.Add(L"  %.0f units, Z %+.0f | %ls | CP %d:%d", sqrtf(dx*dx + dy*dy + dz*dz), dz,
-                         remote->flags & coop::Dead ? L"dead" : remote->flags & coop::Paused ? L"paused" : L"alive",
-                         remote->flags & coop::Checkpoint ? remote->checkpointUnit : -1,
-                         remote->flags & coop::Checkpoint ? remote->checkpoint : -1);
-            }
-        }
-    }
-}
-void FriendList(Text& text) {
-    if (g_selected < 0) {
-#ifdef TRCOOP_DEV
-        text.Add(L"F4 kill F6 friends F8 hang up F9 details F10 models F11 preview");
-#else
-        text.Add(L"F6 friends F8 hang up F9 details");
-#endif
-        return;
-    }
-    if (!g_friendCount) {
-        text.Add(L"no friends online (F6 close)");
-        return;
-    }
-    text.Add(L"F6 next, F7 call:");
-    const int first = g_selected > 1 ? g_selected - 1 : 0;
-    for (int i = first; i < g_friendCount && text.line < overlay::kLines - 1; i++)
-        text.Add(L"%ls %ls%ls", i == g_selected ? L"▶" : L"   ", g_friends[i].name,
-                 g_friends[i].inGame ? L" (in Tomb Raider)" : L"");
 }
 
 void LogChanges(bool ready) {
@@ -469,24 +348,11 @@ void Tick() {
     LogChanges(ready);
 
     if (!installed) return;
-    overlay::Panel panel;
-    panel.color = shooting || g_peers.firing()             ? overlay::Color::blue
-                  : g_peers.connected() > 0  ? overlay::Color::green
-                                                              : overlay::Color::grey;
-    Text text{panel};
-    Status(text, ready, now);
-    panel.radar = (g_local.flags & coop::Playing) != 0;
-    for (int i = 0; i < coop::kMaxPeers; ++i) {
-        const auto* remote = g_peers.at(i).peerSnapshot(now);
-        if (!remote || !coop::SameArea(g_local, *remote)) continue;
-        const float dx = (remote->position[0] - g_local.position[0]) / 2000.f;
-        const float dy = (remote->position[1] - g_local.position[1]) / 2000.f;
-        if (fabsf(dx) > 1 || fabsf(dy) > 1) continue;
-        panel.blips[i] = {int(dx * 1000), int(dy * 1000), true, (remote->flags & coop::Dead) != 0};
-    }
-    if (ready) FriendList(text);
-    text.Add(L"trcoop v%u %hs", coop::kProtocol, EXPANDED_TEXT_OF(BUILD_ID));
-    overlay::Publish(panel);
+    bool preview = false;
+#ifdef TRCOOP_DEV
+    preview = g_preview;
+#endif
+    panel::Show({ready, shooting, g_details, g_full, g_models, preview, g_peers, g_peers.Ringing(), g_world, g_local, g_capture.reason, g_friends, g_friendCount, g_selected}, now);
 }
 
 }  // namespace mod

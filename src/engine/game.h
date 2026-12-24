@@ -29,10 +29,10 @@ struct ShotDetector {
 bool Matches(const uint8_t* base);
 
 // -1 unknown, 0 DirectX 9, 1 DirectX 11. Only valid after Matches.
-int Renderer(const uint8_t* base);
+int Renderer();
 
 // The local player's combat manager and shot counter; false outside gameplay. Only valid after Matches.
-bool ReadShots(const uint8_t* base, uint32_t* owner, uint32_t* count);
+bool ReadShots(uint32_t* owner, uint32_t* count);
 bool ReadSnapshot(const uint8_t* base, coop::Snapshot* out, CaptureInfo* info = nullptr); // only after Matches
 
 }  // namespace game

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "platform/build_id.h"
+#include "engine/engine.h"
 #include "engine/game.h"
 #include "platform/log.h"
 #include "app/mod.h"
@@ -41,11 +42,7 @@ struct SaveProgress {
 };
 static_assert(sizeof(SaveProgress) == 0x28, "SaveProgressData layout");
 
-template<class T> bool Read(uintptr_t address, T& out) {
-    SIZE_T got = 0;
-    return address && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address), &out, sizeof out, &got) &&
-           got == sizeof out;
-}
+using engine::Read;
 
 void Press(uint32_t state, uint32_t handler, int index) {
     *reinterpret_cast<int*>(state + kSelectionOffset) = index;

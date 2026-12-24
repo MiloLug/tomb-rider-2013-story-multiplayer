@@ -42,11 +42,6 @@ animation::Frame g_localPose;
 uint32_t g_localPoseAt;
 bool g_haveLocalPose;
 
-bool ReadBytes(void*, uint32_t address, void* out, size_t size) {
-    SIZE_T got = 0;
-    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(uintptr_t(address)), out, size, &got) && got == size;
-}
-
 using namespace engine;
 using ThisVoid = void (__thiscall*)(void*);
 using GetComponent = void* (__thiscall*)(void*);
