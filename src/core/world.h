@@ -9,7 +9,7 @@ namespace coop {
 
 constexpr uint32_t kNpcMagic = 0x4e435254, kEventMagic = 0x45435254;
 constexpr size_t kNpcPerPart = 24, kNpcParts = 5, kNpcMax = kNpcPerPart * kNpcParts;
-constexpr size_t kInputMax = 32, kLookMax = 32;
+constexpr size_t kInputMax = 32, kLookMax = 32, kSkinBones = 256;
 constexpr uint32_t kListEveryMs = 100, kClaimLostMs = 3000, kClaimWaitMs = 1000, kUnpairedMs = 5000;
 constexpr float kPairRange = 3000.f;
 // Beyond this the level around the spot may not be loaded, so nothing is created there.
@@ -60,7 +60,7 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
                   const HitMark* marks, NpcMessage& out);  // marks: kMarks of them, or nullptr
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume };
 enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
 struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed, number; };  // id: the deciding game's; number: see HitMark
 struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy lives in the sender's game
@@ -94,6 +94,10 @@ struct ReloadedEvent { uint32_t area, dropAge, age; };
 // only on the same model of the same object.
 struct LookEntry { uint32_t id; uint16_t object, model; uint64_t hidden; };
 struct LooksEvent { uint32_t unit, cine, count, reserved; LookEntry entries[kLookMax]; };
+// What the sender's Lara wears in play, also while a script has her in the version of it for scenes.
+// object: holds the mesh, equal on every machine, unlike the number of the outfit. state: how worn it is.
+// hidden: see LookEntry. skin: dirt, blood and water per bone, in two layers.
+struct CostumeEvent { uint32_t object, state; uint64_t hidden; uint8_t skin[kSkinBones][2]; };
 struct EventMessage {
     uint32_t magic;
     uint8_t protocol;
@@ -110,12 +114,15 @@ struct EventMessage {
         ReloadedEvent reloaded;
         LooksEvent looks;
         AliveEvent alive;
+        CostumeEvent costume;
     };
 };
 constexpr size_t kEventHeader = 8;
 constexpr size_t kLooksHeader = 16;
+static_assert(sizeof(CostumeEvent) == 16 + 2 * kSkinBones, "wire size; bump kProtocol on change");
 static_assert(sizeof(LookEntry) == 16 && sizeof(LooksEvent) == kLooksHeader + 16 * kLookMax, "wire size; bump kProtocol on change");
-constexpr uint32_t kActionCount = 532, kTraitCount = 256, kStruggleStates = 11;
+constexpr uint32_t kActionCount = 532, kTraitCount = 256, kStruggleStates = 11, kCostumeStates = 16;
+constexpr uint32_t kCostumeEveryMs = 500;
 
 // Size of the message on the wire for its type, 0 for an unknown one.
 size_t EventSize(const EventMessage& message);
@@ -406,6 +413,10 @@ public:
     void SendToAll(const Peers& peers, EventMessage& message);
     void ShareItem(const Peers& peers, ItemEvent item);
     void ShareTrait(const Peers& peers, uint32_t id);
+    // What the local Lara wears, as often as wanted: friends hear of a change, and new ones of all of it.
+    void ShareCostume(const Peers& peers, const CostumeEvent& costume, uint32_t now);
+    // Object 0 until the friend of this slot told.
+    const CostumeEvent& costume(int peer) const { return costumes_[peer]; }
     const AreaClaim& claim() const { return claim_; }
     NpcBook& book() { return book_; }
     const NpcBook& book() const { return book_; }
@@ -429,6 +440,8 @@ private:
     NpcBook book_;
     DeathLog deaths_;
     ItemSet items_;
+    CostumeEvent costume_{}, costumes_[kMaxPeers]{};
+    uint32_t costumeAt_ = 0;
     NpcAssembler lists_[kMaxPeers];
     uint64_t listPeer_[kMaxPeers]{}, greeted_[kMaxPeers]{};
     uint32_t metAt_[kMaxPeers]{};

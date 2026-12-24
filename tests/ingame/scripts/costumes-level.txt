@@ -1,0 +1,21 @@
+# A friend's costume comes along to another level, and an own one that a friend shares is not lost with it.
+wait 1000
+friend-joins
+friend-at -100 -60
+friend-wears 4 0
+until friend-costume = 1868 10000
+wear 4 0
+until costume = 1868 10000
+wait 1500
+wear 0 0
+until costume = 1862 10000
+wait 3000
+expect friend-costume = 1868
+level ac_forest
+friend-at -100 -60
+until friend-costume = 1868 20000
+look 270
+wait 4500
+expect model = 1
+friend-leaves
+until costumes = 0 15000

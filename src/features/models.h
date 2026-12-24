@@ -1,11 +1,13 @@
 #pragma once
 #include "core/peers.h"
 #include "core/animation.h"
+#include "core/world.h"
 
 namespace models {
 // Publishes desired poses. Engine mutation happens only in GameShell's update callback.
 // local: with the flags this game sends to the others.
-void Publish(const coop::Peers& peers, const coop::Snapshot& local, uint32_t now, bool enabled);
+void Publish(const coop::Peers& peers, const coop::World& world, const coop::Snapshot& local, uint32_t now, bool enabled);
+void ShareCostume(coop::World& world, const coop::Peers& peers, const coop::Snapshot& local, uint32_t now);
 #ifdef TRCOOP_DEV
 void SetPreview(bool on);  // a copy of the local player beside them, without a friend
 #endif
@@ -15,6 +17,7 @@ bool Matches(const uint8_t* base);
 int Visible();
 int Animated();
 #ifdef TRCOOP_AUTOTEST
+uint32_t Costume(uint64_t peer);  // the object this friend's model wears; 0 without a model
 // Draw-side pose applications, created actors and finished removals since load.
 uint32_t Drawn();
 uint32_t Spawned();

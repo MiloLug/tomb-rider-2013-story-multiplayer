@@ -333,6 +333,22 @@ Without a session, `Player::InitFromLevelData` fills the inventory from the obje
 
 Internally these call virtual slots +0x3c `(size, tag)` and +0x40 `(ptr)` of the default `cdc::Allocator`. Use this pair for any memory the game will later free (for example a `Player` or component the mod constructs). The CRT `malloc` and `free` are a different heap. The allocator globals are `cdc::Alloc::s_allocGlobals` (`0xc7f4c8`) and `cdc::Alloc::s_initialized` (`0x1cf8574`). Instances and components come from fixed pools, so spawning needs no allocation by the mod. Call all of these from the game thread (thread safety **unverified**).
 
+## 9. Lara's costumes
+
+**analysis**, and used by the mod in the running game (**local**, 2026-12-24).
+
+- Lara's own object (18) has a placeholder mesh. A costume is another object; the engine loads it, creates an instance of it and points Lara's drawable `+0x48` at that instance's model. All have 238 bones.
+- The manager is at `*(base + 0x1DDCA40)`, its table at `+0x44`: `{count, maps}`; a map is `{u16 object, name, u32 outfits, list}` (0x10), an outfit `{u32 states, entries}`, an entry `{u16 object, name, u16 object for scenes, name}` (0x10). The state is how worn the costume is as the story goes on. DLC adds outfits at the end, so the number of an outfit is not the same in every game; the object is.
+- Objects by outfit: 0 standard: 1862, 1863, 1864, 1132, 1865 for states 0 to 4; 1: 1865; 2: 1866; 3: 1867; 4: 1868; 5 to 7: 3190, 3207, 3208. Outfits 2 to 7 each need a DLC licence, 0 and 1 none.
+
+| RVA | Does |
+|---|---|
+| `0x3485B0` | `bool __thiscall (manager, instance, int* outfit, int* state, bool* scene)`: what she wears |
+| `0x348620` | `entry* __thiscall (manager, int object, int outfit, int state, const char*)`: the entry, or the outfit's first one |
+| `0x348B20` | `uint __thiscall (manager, instance, int outfit, int state, bool scene, bool, bool)`: change; the game passes false, true, true |
+| `0x3C9D50` | `bool __thiscall (*(base + 0x1E96F60), pack, licence)`: owned; both strings are at `+0x80` and `+0x84` of the ability (`0x330140`, `+4` = 9) whose `+0x8C` is the outfit. The strings are numbers such as `0x00000002`, `0x00200000`; an unknown licence gives false |
+| `0x1CFAE0`, `0x1D55E0` | counted load and release of an object by number |
+
 ## Open
 
 | Question | Runtime test that settles it |

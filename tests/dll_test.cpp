@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include "engine/game.h"
+#include "features/costumes.h"
 #include "features/items.h"
 #include "features/models.h"
 #include "features/npcs.h"
@@ -93,6 +94,11 @@ static void BuildCheck(const char* exe) {
     Check(items::Matches(base), "installed exe item entry points not recognised");
     const uint32_t itemEntries[] = {0x43fcf0, 0x4474a0, 0x44d600, 0x56df00, 0x574730, 0x56fba0, 0x4aeb30, 0x987afc};
     for (uint32_t rva : itemEntries) Rejects(items::Matches, base, rva);
+    Check(costumes::Matches(base), "installed exe costume entry points not recognised");
+    const uint32_t costumeEntries[] = {0x3485b0, 0x348620, 0x3485a0, 0x330140, 0x32e9e5, 0x3c9e90, 0x3c9d50, 0x1c8f80, 0x1cfae0, 0x1d55e0};
+    for (uint32_t rva : costumeEntries) Rejects(costumes::Matches, base, rva);
+    Rejects(models::Matches, base, 0x3485b0);
+    Rejects(models::Matches, base, 0x2fe2a0);
     DWORD old;
     VirtualProtect(base + 0x3203c0, 1, PAGE_EXECUTE_READWRITE, &old);
     base[0x3203c0] ^= 1;

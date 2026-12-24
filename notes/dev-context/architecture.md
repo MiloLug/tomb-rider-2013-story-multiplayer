@@ -1,6 +1,6 @@
 # Co-op prototype: how it works
 
-Latest extension: [shared enemies, scenes and story items](../progress/shared-world.md) (`kProtocol` 10). Before it: [remote models and animation](../progress/remote-models-animation.md). Control and state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Shared saves are not implemented.
+Latest extension: [shared enemies, scenes and story items](../progress/shared-world.md) (`kProtocol` 11). Before it: [remote models and animation](../progress/remote-models-animation.md). Control and state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Shared saves are not implemented.
 
 Current transport extension: `peers.cpp` owns three independent links per local player. It routes packets by Steam ID, refuses additional peers at capacity and retains invitation rejection history across slot reuse. The UI lists each link and accepts/dismisses the first displayed invitation; F8 without an invitation disconnects all links. `steam.cpp` queues up to 16 distinct friend requests per callback burst. There is no host, common roster or forwarding: a four-player transport test requires six pairwise connections. See [multi-peer progress](../progress/multi-peer.md) for checks and the remaining story-co-op work. The link wire format below remains unchanged.
 
@@ -22,7 +22,7 @@ No executable instructions are patched. The mod attaches through an import, meth
 
 Current extension (2026-12-15): protocol v3 adds `models.cpp`, `animation.cpp` and `animation_capture.cpp`. A native GameShell callback creates/removes visual instances; a locked mailbox separates it from Steam callbacks. Puppet-only drawable vtables apply received skeletal matrices before rendering, without running a remote Player state machine. Channel 8 streams bounded pose chunks at up to 20 Hz, independently of control/state packets on channel 7. See [remote models and animation](../progress/remote-models-animation.md) for verified layouts, live capture evidence and remaining runtime tests.
 
-Puppets use independent DX11 render instances of the source's selected outfit mesh; Lara's default Object mesh alone produced placeholder geometry. Bone constants are copied by value into native allocations. Skeleton preparation is synchronous for puppets. Legacy physics initialization adds these assets to the trigger tracker, so the mod detaches them. A verified game removal callback table entry also filters only mod-owned salted handles, because that callback otherwise assumes every Lara asset has a Player controller even after component teardown. Both failure paths were identified in crash dumps. Build 0124 passed the user's local appearance/animation/removal test; this does not establish synchronized gameplay or saves.
+Puppets use independent DX11 render instances of the mesh of the friend's [costume](#costumes); Lara's default Object mesh alone produced placeholder geometry. Bone constants are copied by value into native allocations. Skeleton preparation is synchronous for puppets. Legacy physics initialization adds these assets to the trigger tracker, so the mod detaches them. A verified game removal callback table entry also filters only mod-owned salted handles, because that callback otherwise assumes every Lara asset has a Player controller even after component teardown. Both failure paths were identified in crash dumps. Build 0124 passed the user's local appearance/animation/removal test; this does not establish synchronized gameplay or saves.
 
 - Game thread (`SteamAPI_RunCallbacks`): keys, Steam reads and sends, link state, shot detection, panel text. Keys are polled with `GetAsyncKeyState`, only while the game window is in the foreground.
 - Render thread (`Present`): draws the panel. It is a different thread from the tick (seen in the log).
@@ -60,6 +60,7 @@ Each game keeps simulating its own world; the mod aligns the parts the players m
 | `scene_looks.h/.cpp` | Sends which parts of each actor the acting player's level script hides, shows them so in the watcher's scene, and undoes it afterwards |
 | `level_pieces.h/.cpp` | Borrows the acting player's level pieces for a scene, returns them, keeps them out of the save |
 | `scene_input.h/.cpp` | Sends the acting player's inputs and feeds them to the watcher's Lara, prompts and struggles |
+| `costume.h`, `costumes.h/.cpp` | What each player's Lara wears, and the loading of friends' costumes |
 | `items.h/.cpp` | Watches and grants story items and script-given abilities |
 | `engine.h/.cpp` | Guarded reads, instance walk, slot swap, engine calls used by several features |
 | `input.h/.cpp` | The controller object: taking it over, setting actions |
@@ -76,6 +77,16 @@ Each game keeps simulating its own world; the mod aligns the parts the players m
 - **Looks of a scene's actors.** The acting game sends each actor's hidden draw groups as the scene begins, on every change and once a second (`LooksEvent`). They are applied only in a scene the mod started, because there no script of the watcher's game sets them, and only on the same model of the same object. `LookLoan` remembers the bits it changed, so the actor gets those back and keeps what the own script changed meanwhile; only a change to exactly the lent state goes unnoticed. If the own script asks for the running scene after all, the looks go back at once and that script decides. Sections of a prop that draw by the mesh's own mask are left out, because the engine writes that mask into the save. Lara is not part of it.
 - **Watching.** The acting game sends its action states on channel 9. The watching game switches its controller's own input source off and the network source on. Script button prompts read the device directly, so three script node methods are wrapped as well. The struggle meter is copied, because mashing depends on the frame rate.
 - **Items.** Only types that are listed as story items, and that the player had none of, are shared. A player's own things are sent to each new link and forgotten when the loaded save does not hold them; a friend's entries go with the link.
+
+## Costumes
+
+`core/costume.h` holds the choice and the bookkeeping of loads, `features/costumes.cpp` the engine side, `models.cpp` puts the mesh on.
+
+- **What is sent.** `CostumeEvent` on channel 9: the object that holds the costume's mesh, how worn it is, the hidden draw groups, and dirt, blood and water per bone. It goes out on a change, at most every 500 ms, and to every new link. The object is sent and not the costume's number, because the number depends on the DLC a game has. Costumes also have a version for scenes, which level scripts put on; the one for play is sent.
+- **Which one is shown** (`costume::Choose`). The friend's, when this game has it, this player owns it and 400 MB of address space are free. Otherwise the standard one in the friend's state, down to 200 MB. Otherwise the one the local Lara wears, which costs nothing. Loads that still run count as 106 MB each, the size of the largest costume. Whether it is owned is asked the way the game asks before it puts on the costume of a save. A friend who has not told a costume for 3 s gets the standard one.
+- **Loading.** Each costume is a counted load of its own, also when Lara wears the same, so her changing cannot take the mesh away from a friend's model. `Wardrobe` releases one 10 s after the last model that needed it. One that is not there after 10 s is not tried again in the session, and used if it still arrives. Until a new one is there the model keeps the old one.
+- **Putting it on.** The mesh of Lara's own object is a placeholder. The mod replaces it with a new instance of the costume's mesh; a change of costume makes a new model. The game marks which passes draw skin and hair at birth, so `0x2FE2A0` is called again for the new instance. Dirt, blood and water are the X and Y of the bone constants.
+- **Cutscenes** need nothing: every game plays its own copy with its own Lara, and friends' models are hidden.
 
 ## Solid friends
 

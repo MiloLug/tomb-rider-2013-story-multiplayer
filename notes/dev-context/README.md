@@ -10,7 +10,7 @@ What a developer or agent needs to continue this project on a fresh Windows mach
 
 Player install and keys: [src/README.md](../../src/README.md).
 
-Current prototype: [shared enemies, scenes and story items, protocol v10](../progress/shared-world.md) on top of [remote models and skeletal animation](../progress/remote-models-animation.md). Build tests include model pose policy and animation codec/reassembly/capture. The read-only probe checks both state and skeleton matrices. Build 20261215-0124 passed local F11 and two-player model/animation/reconnect tests; connected checkpoint reload and larger parties remain to be tested.
+Current prototype: [shared enemies, scenes and story items, protocol v11](../progress/shared-world.md) on top of [remote models and skeletal animation](../progress/remote-models-animation.md). Build tests include model pose policy and animation codec/reassembly/capture. The read-only probe checks both state and skeleton matrices. Build 20261215-0124 passed local F11 and two-player model/animation/reconnect tests; connected checkpoint reload and larger parties remain to be tested.
 
 ## What travels with the repo
 

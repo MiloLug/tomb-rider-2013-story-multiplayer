@@ -1,6 +1,6 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 10. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 11. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
@@ -11,6 +11,7 @@ Status 2026-12-24: written, tested on one computer with a simulated friend. Prot
 - Players must be within about 1.7 m of each other, 170 game units: four solid players do not fit into less.
 - Friends are solid while walking, always. They are passable only while they overlap, in cutscenes, after a respawn, and in climbs and struggles. Shots pass through friends.
 - Shared: story weapons, tools and abilities. Everything else is separate.
+- Each Lara has her own costume, picked at a camp and as worn as in that player's game. A costume this player does not own is shown as the standard one. In cutscenes everyone sees their own.
 - With three or four players the first acts and the rest watch; the lowest Steam ID wins a tie; every pair must be connected.
 
 ## Experiments (one computer, save slot 2 unless stated)
@@ -143,6 +144,27 @@ Found on the way and fixed, each with a unit test that fails without the rule:
 - A scene could stay held for ever when two games each named the other as the acting one, or when an old request still named a friend who had given up. Random sessions of 2 to 4 players found it (`NothingStaysHeldTogether`).
 - A scene asked for near a player who was still in another one started without that player.
 - A scene's actors counted as enemies, so a friend whose event started late or never could have got copies of them.
+
+### Costumes, protocol 11
+
+How it works: [architecture](../dev-context/architecture.md#costumes). One computer, simulated friends, save slot 2, `costumes.txt` and `costumes-level.txt`. The costume's numbers and objects are in the log of an Autotest build (`costumes: outfit`).
+
+| Question | Result | Run |
+|---|---|---|
+| Can a friend's model wear another costume than Lara? | Yes: the mesh of an object loaded beside hers, 238 bones like hers. Loading took 0.08 to 0.3 s | `20261224-234928` |
+| Three friends in three costumes, one of them dirty | Each shows its own; the dirt shows only on that one, without a new model | `20261224-235201` |
+| Not owned, not a costume, 399 MB of space (all forced) | The standard costume, and the friend's own once there is room | `20261224-235917` |
+| Lara changes | The friends hear of it, the other models stay as they are | `20261224-235917` |
+| During scene 49:3 | Lara keeps her costume. A friend's change meanwhile is loaded and shown right after the scene | `20261224-235917` |
+| Death and reload | The friend's costume stays; Lara has the one of the save again, and the friends hear of it | `20261224-235917` |
+| Another level, and Lara wearing the friend's costume for a moment and changing back | The friend's costume stays | `20261225-001012` |
+| The final code: the first script again, and `solid-friend.txt` | pass; Lara is drawn in her own costume during the scene | `20261225-002844`, `20261225-000742` |
+| `costumes.txt` with one thing broken | fails as it must: the friend's costume received but not put on the model; Lara's change not sent; Lara drawn in another costume in a scene; Lara changed by a scene; costumes never unloaded | `20261225-001801`, `20261225-001955`, `20261225-002202`, `20261225-002358`, `20261225-002600` |
+
+Six costumes need a DLC licence (outfits 2 to 7). This PC owns all of them, so "not owned" was forced; the game's check does refuse a made-up licence (`20261225-001012`). Over 2100 MB of address space were free in every run, so the limit was only forced too.
+
+- A costume whose file is broken leaves a new friend without a model for 10 s, then the standard one is used. Not tried.
+- Friends' models have no ponytail: it is an object of its own that the mod does not create.
 
 ## What a scene costs
 

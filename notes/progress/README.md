@@ -5,7 +5,7 @@ Dated status of each project effort: what ran, what it showed, what is next. Set
 | Effort | State (2026-12-15 unless dated) | Details |
 |---|---|---|
 | In-game self-test (Release/Dev/Autotest modes) | `tests/ingame/run.ps1` passes end to end on this machine (exit 0, mutation gives exit 1); exit-1-after-step and stale-result paths not run | [in-game-selftest.md](in-game-selftest.md) |
-| Shared enemies, scenes and story items, protocol v10 (2026-12-24) | in-game self-test passes on one computer with a simulated friend; no two-player test yet | [shared-world.md](shared-world.md) |
+| Shared enemies, scenes, story items and costumes, protocol v11 (2026-12-24) | in-game self-test passes on one computer with a simulated friend; no two-player test yet | [shared-world.md](shared-world.md) |
 | Shared kills by placed id, protocol v4 | replaced by the row above | [shared-kills.md](shared-kills.md) |
 | Remote models and animation, protocol v3 | nine checks pass; 0124 local F11 and two-player models/animation/reconnect confirmed; connected reload and larger parties pending | [remote-models-animation.md](remote-models-animation.md) |
 | First-camp capture fix (2026-12-15) | corrected area offset; user confirmed two-player coordinates and alive/dead indicators | [capture-first-camp-fix.md](capture-first-camp-fix.md) |

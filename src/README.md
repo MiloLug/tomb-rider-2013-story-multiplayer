@@ -1,4 +1,4 @@
-# trcoop story co-op prototype (protocol v10)
+# trcoop story co-op prototype (protocol v11)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
@@ -12,7 +12,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - Developer builds only (Dev, Autotest): F11 toggles a local preview if the first peer slot is empty: another Lara appears 200 units along world +X and follows your movement and skeletal pose. Turn the camera to find her. This tests creation, rendering and cleanup without a second player. Press F11 again to remove her before connecting.
 - `Models N, animated M` counts created instances and instances supplied with compatible pose data. It does not by itself prove a model reached the screen. `models: first animated draw` in the log confirms the drawable callback ran.
 - Poses stream at up to 20 Hz and interpolate between updates. The visual pose covers the body animation used for movement, aiming, jumping and other actions; these actions are not executed in the receiver's world. Remote death poses may be displayed until the sender loads the checkpoint.
-- The puppet uses your locally loaded Lara outfit, with its own render instance and bone buffers. Animation requires a matching object ID, model index and bone count. Remote outfit selection and conversion between rigs are not implemented. Weapons as separate objects, hair simulation, muzzle flashes, projectiles, impacts and interaction targets are not replicated yet.
+- A friend's Lara wears what the friend wears: the outfit chosen at a camp, how worn it is, and the dirt and blood on it. Each player keeps their own outfit in cutscenes. You see the standard outfit instead when you do not own the friend's one, or when the game has less than 400 MB of address space left (below 200 MB your own outfit). Animation requires a matching object ID, model index and bone count. Weapons as separate objects, hair simulation, muzzle flashes, projectiles, impacts and interaction targets are not replicated yet.
 - Friends are solid: you cannot walk through them, but you slide around them. You can pass while the two of you overlap (after a respawn or a jump to the same place), and while either of you climbs, struggles or is in a cutscene. Bullets and arrows pass through friends.
 - Only complete frames render. Missing parts, old frames, invalid data and incompatible skeletons are discarded. Models use native no-save flags; durable cooperative saves are not implemented.
 

@@ -27,7 +27,7 @@ Read-only inspection of the user's next running game confirmed another differenc
 
 **Two-player Steam test passed on build 0124.** Both users confirmed models, animation and F8 disconnect/reconnect work on both machines. The local log records a direct connection at 01:32:36, independent outfit instance creation and 238-bone animation reception; further engine removals/recreations resumed animation without a crash. A window capture also showed two complete Lara body models, `2/4 connected`, `Models 1, animated 1`, direct route and approximately 46 ms ping. Several minutes of forest traversal were observed. The preserved partial network log is `local-tmp/network-test-v3-0124.log` (through 01:36:56). The game restarted at 01:38:24 before the final log copy, so the subsequent startup log is separately preserved as `local-tmp/post-test-restart-v3-0124.log`. F8 reconnect success is confirmed by the users; that final sequence is not in the preserved partial log.
 
-**Still unverified in-game:** cleanup on checkpoint reload while connected, long-session stability, different outfits and three/four players. The outfit is selected from locally loaded assets, not from remote appearance metadata. Weapons/impacts, shared world state and save persistence are still separate milestones.
+**Still unverified in-game:** cleanup on checkpoint reload while connected, long-session stability, three/four real players. Friends' own outfits: [costumes](shared-world.md#costumes-protocol-11). Weapons/impacts, shared world state and save persistence are still separate milestones.
 
 ## Next live test
 
@@ -37,7 +37,7 @@ Current tested artifact: `local-tmp/releases/trcoop-v3-20261215-0124.zip` (visib
 2. Alone, outside the camp menu, press F11. Turn the camera to find the second Lara along world +X; walk/turn/jump. Expect `Models 1, animated 1` and `models: first animated draw` in `trcoop.log`.
 3. F11 again must remove the preview. F10 off/on must not duplicate it. Reload checkpoint and repeat. If it crashes, preserve that run's `trcoop.log` before restarting (the log is recreated each launch).
 4. Both players install the same v3 build. Connect with F6/F7 in the same area. Observe walking, turning, jumping, aim/fire body motion, death/reload, disconnect/reconnect. Body animation does not imply remote weapons or impacts exist.
-5. Test three/four players only after the local preview and two-player lifecycle pass. Different outfits currently require compatible local assets; no asset selection or download is driven by the peer.
+5. Test three/four players only after the local preview and two-player lifecycle pass.
 
 ## Executable evidence (Steam build 9573671)
 

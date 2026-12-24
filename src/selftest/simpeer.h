@@ -35,6 +35,9 @@ void Reload();  // from the checkpoint; its NPCs stay as they are
 void AskScene(coop::SceneKey key);
 void FollowScenes();  // from now on it holds, starts and watches scenes by the mod's own rules, as after AskScene
 void EndScene();  // the scene it acts in is over
+// What it wears; without this the same as Lara. object 0: the same again.
+void Wear(const coop::CostumeEvent& costume);
+const coop::CostumeEvent* LaraWears();  // as it heard of her; nullptr before
 void Lock(bool on);  // its level script keeps it from walking
 bool Locked();
 bool Loose();     // the scene it acts in or follows by those rules leaves it free

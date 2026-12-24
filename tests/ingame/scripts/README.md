@@ -38,6 +38,10 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `friend-asks N` | the friend's level script asks for a scene; from then on this friend holds, starts and watches scenes by the mod's own rules |
 | `friend-follows` | from now on this friend follows scenes by those rules, without asking for one |
 | `friend-looks ACTOR OBJECT LOW HIGH` | in the scene the friend acts in, this actor of this object hides these draw groups there: the 64-bit mask in two halves |
+| `wear OUTFIT STATE` | Lara changes into this costume, as at a camp; the log lists the costumes with their objects at the start (`costumes: outfit`) |
+| `friend-wears OUTFIT STATE`, `friend-wears-object N`, `friend-dirt PERCENT` | what the friend says it wears; without these, the same as Lara. The object may be one that is no costume |
+| `deny-costume OUTFIT` | from now on this costume counts as not owned here; -1 for none |
+| `room MB` | as if so much address space was free; 0 for the real amount |
 | `friend-dies`, `friend-reloads` | the friend is dead from now on; reloads its checkpoint, which takes 1.5 s. Its enemies stay as they are |
 | `friend-quiet ms` | nothing arrives from this friend for that time; afterwards only what may not get lost comes late |
 | `die`, `save` | kills Lara; saves the game |

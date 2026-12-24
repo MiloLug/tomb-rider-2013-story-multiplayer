@@ -1,0 +1,85 @@
+# Three friends in three costumes, what they are shown in when that one is not to be had, changes in play, in a scene and over a reload.
+# The save is in state 0; objects: 1862 the standard costume there, 1865 its first one, 1866 aviatrix, 1867 guerilla, 1868 hunter.
+wait 1000
+expect costume = 1862
+friend 1
+friend-joins
+friend-at -100 -60
+friend-wears 2 0
+friend 2
+friend-joins
+friend-at 75 -60
+friend-wears 3 0
+friend 3
+friend-joins
+friend-at 150 -80
+friend-wears 4 0
+friend 1
+until friend-costume = 1866 10000
+friend 2
+until friend-costume = 1867 10000
+friend 3
+until friend-costume = 1868 10000
+expect model = 3
+expect friend-seen-costume = 1862
+look 270
+wait 4500
+note one costume is not owned, one friend's object is no costume, and for the third there is no room: all three in the standard one
+deny-costume 5
+friend 1
+friend-wears 5 0
+friend 2
+friend-wears-object 271
+until friend-costume = 1862 10000
+friend 1
+until friend-costume = 1862 10000
+friend 3
+room 399
+friend-wears 1 0
+until friend-costume = 1862 10000
+expect model = 3
+wait 4500
+note with room again the third gets it
+room 0
+until friend-costume = 1865 10000
+note Lara changes; the friends hear of it, and nobody else changes
+wear 2 0
+until costume = 1866 10000
+until friend-seen-costume = 1866 10000
+expect friend-costume = 1865
+friend 1
+expect friend-costume = 1862
+wait 3000
+note a scene: Lara keeps her costume in it, and a friend changes meanwhile
+friend 2
+friend-leaves
+friend 3
+friend-leaves
+friend 1
+friend-at 0 0
+friend-scene 3
+until scene = 1 20000
+until scene-frame > 30 15000
+expect costume = 1866
+expect costume-drawn = 1
+friend-wears 3 0
+wait 5000
+expect scene = 1
+expect costume-drawn = 1
+until scene = 0 60000
+friend-scene-ends
+expect costume = 1866
+expect friend-seen-costume = 1866
+until friend-costume = 1867 10000
+friend-at -100 -60
+look 270
+wait 2500
+note over a reload
+die
+until alive = 0 10000
+until alive = 1 60000
+until friend-costume = 1867 30000
+until friend-seen-costume = costume 5000
+wait 2500
+friend-leaves
+until costumes = 0 15000

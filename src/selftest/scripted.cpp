@@ -8,6 +8,7 @@
 #include "engine/engine.h"
 #include "engine/game.h"
 #include "engine/input.h"
+#include "features/costumes.h"
 #include "features/forced_scene.h"
 #include "features/items.h"
 #include "features/models.h"
@@ -104,6 +105,12 @@ const SeenValue kSeen[] = {
     {"friend-scene-word", [] { return double(simpeer::LastPhase()); }},
     {"model", [] { return double(models::Visible()); }},
     {"model-drawn", [] { return double(models::Drawn()); }},
+    {"costume", [] { coop::CostumeEvent own{}; return g_there && costumes::Own(own) ? double(own.object) : double(NAN); }},
+    {"costume-drawn", [] { return g_there && costumes::Drawn() ? 1. : 0; }},
+    {"friend-costume", [] { return double(models::Costume(simpeer::Id())); }},
+    {"friend-seen-costume", [] { return simpeer::LaraWears() ? double(simpeer::LaraWears()->object) : 0; }},
+    {"costumes", [] { return double(costumes::Loaded()); }},
+    {"free-mb", [] { return double(costumes::Free()); }},
     {"friend-nearest", [] { return double(g_nearest); }},
     {"let-through", [] { return double(models::LetThrough()); }},
     {"solid", [] { return double(models::SolidNow()); }},
@@ -200,6 +207,7 @@ private:
     float target_[3];
     uint32_t arrivals_ = 0;
     bool asking_ = false;
+    coop::CostumeEvent friendWears_[simpeer::kFriends]{};
     bool ToLevel(const char* name, uint32_t t, const char** problem) {
         if (!g_leaving) {
             if (!g_alive) { if (t > kLevelMs) *problem = "Lara is not there to leave"; return false; }
@@ -295,6 +303,20 @@ private:
             simpeer::Tell(m);
             return true;
         }
+        case Do::wear: if (!costumes::Change(int(a), int(b))) *problem = "the costume does not exist or is being changed"; return true;
+        case Do::friendWears: case Do::friendWearsObject: case Do::friendDirt: {
+            if (!Friend(problem)) return true;
+            if (!simpeer::LaraWears()) { if (t > kJoinMs) *problem = "the friend heard of no costume"; return false; }
+            coop::CostumeEvent& worn = friendWears_[simpeer::Chosen()];
+            if (!worn.object) worn = *simpeer::LaraWears();
+            if (what == Do::friendDirt) memset(worn.skin, int(fminf(fmaxf(a, 0), 100) * 2.55f), sizeof worn.skin);
+            else worn.object = what == Do::friendWears ? costumes::ObjectOf(int(a), int(b)) : uint32_t(a);
+            if (what == Do::friendWears) worn.state = uint32_t(b);
+            if (!worn.object) *problem = "no such costume"; else simpeer::Wear(worn);
+            return true;
+        }
+        case Do::denyCostume: costumes::Deny(int(a)); return true;
+        case Do::room: costumes::Room(uint32_t(a)); return true;
         case Do::lockWalking: LockWalking(int(a)); return true;
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
         case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;

@@ -47,6 +47,7 @@ struct Friend {
     bool placed = false;
     coop::ScenePhase phase{};
     int looks = 0;
+    coop::CostumeEvent wears{};
     coop::Snapshot own{};
     uint32_t posedAt = 0, poses = 0;
     uint32_t quietUntil = 0, playsAt = 0;  // playsAt: end of its reload
@@ -193,6 +194,13 @@ void AskScene(coop::SceneKey key) {
     g_friend->wanted = key;
 }
 void EndScene() { if (g_friend) g_friend->inScene = false; }
+static const coop::CostumeEvent* Heard(const Friend& f) {
+    for (int i = 0; i < coop::kMaxPeers; ++i)
+        if (f.peers.at(i).peer() == g_self && f.world.costume(i).object) return &f.world.costume(i);
+    return nullptr;
+}
+void Wear(const coop::CostumeEvent& costume) { if (g_friend) g_friend->wears = costume; }
+const coop::CostumeEvent* LaraWears() { return g_friend ? Heard(*g_friend) : nullptr; }
 void Lock(bool on) { if (g_friend) g_friend->locked = on; }
 bool Locked() { return g_friend && g_friend->locked; }
 bool Loose() { return g_friend && g_friend->gate.loose(); }
@@ -281,6 +289,8 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
     f.own = own;
     f.peers.Tick(now, false, own);
     f.world.Tick(now, f.peers, own, 0);
+    const coop::CostumeEvent* costume = f.wears.object ? &f.wears : Heard(f);
+    if (costume) f.world.ShareCostume(f.peers, *costume, now);
     if (own.flags & coop::Playing) Step(f, now, own.position);
     if (f.asks) StepScenes(f, now);
 }
