@@ -1,4 +1,5 @@
 #pragma once
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -10,6 +11,9 @@ constexpr uint32_t kStandardRoomMb = 200;
 constexpr uint32_t kLargestMb = 106;       // costume, unpacked
 constexpr uint32_t kUnknownMs = 3000;      // until a friend whose costume was not told gets the standard one
 constexpr uint32_t kLoadMs = 10000, kKeepMs = 10000;
+
+// A value of dirt or blood on the skin as it is sent.
+inline uint8_t SkinByte(float value) { return uint8_t(fminf(fmaxf(value, 0.f), 1.f) * 255.f + .5f); }
 
 struct Option {
     uint32_t object;  // 0: there is none

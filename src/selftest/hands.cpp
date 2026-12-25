@@ -25,8 +25,8 @@ void TakeOrGive() {
     g_taken = wanted;
 }
 uintptr_t CameraComponent() {
-    const uintptr_t manager = Get<uint32_t>(Base() + 0xed5a10);
-    return manager ? Function<uintptr_t (__thiscall*)(uintptr_t, uint32_t)>(0xfe060)(manager, 0) : 0;
+    const uintptr_t manager = Get<uint32_t>(Base() + at::kCameras);
+    return manager ? fn::CameraPart(manager, 0) : 0;
 }
 
 // A raised weapon and scenes have a camera of their own; the other one stands still meanwhile.
@@ -118,13 +118,12 @@ struct Axis {
 // The camera of a raised weapon does not answer the actions above, so its angles are set.
 bool TurnAimCamera(float offSide, float offUp) {
     const uintptr_t camera = CameraComponent();
-    const uintptr_t aim = camera ? Function<uintptr_t (__thiscall*)(uintptr_t)>(0xfe4d0)(camera) : 0;
-    if (!aim || aim != Function<uintptr_t (__thiscall*)(uintptr_t)>(0xfe5e0)(camera)) return false;
-    void* c = reinterpret_cast<void*>(aim);
-    const float yaw = Function<float (__thiscall*)(void*)>(0x5188c0)(c), pitch = Function<float (__thiscall*)(void*)>(0x5187e0)(c);
+    const uintptr_t aim = camera ? fn::AimCamera(camera) : 0;
+    if (!aim || aim != fn::ActiveCamera(camera)) return false;
+    const float yaw = fn::AimYaw(aim), pitch = fn::AimPitch(aim);
     const auto step = [](float off) { return fmaxf(-kAimStep, fminf(kAimStep, off * .5f)) / kDegrees; };
-    Function<void (__thiscall*)(void*, float, float, int)>(0x523940)(c, yaw + step(offSide), 0, 0);
-    Function<void (__thiscall*)(void*, float, float, int)>(0x523740)(c, pitch - step(offUp), 0, 0);  // grows downwards
+    fn::SetAimYaw(aim, yaw + step(offSide), 0, 0);
+    fn::SetAimPitch(aim, pitch - step(offUp), 0, 0);  // grows downwards
     return true;
 }
 }  // namespace

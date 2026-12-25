@@ -4,6 +4,11 @@
 
 namespace coop {
 
+bool WellFormed(const Packet& p) {
+    return (p.type == Msg::call || p.type == Msg::state || p.type == Msg::hangup) && p.firing <= 1 && !p.reserved &&
+           Valid(p.snapshot) && (p.type == Msg::state || !p.snapshot.flags);
+}
+
 void Link::Reset(uint64_t peer, State state, uint32_t now) {
     peer_ = peer;
     state_ = state;
@@ -59,10 +64,7 @@ void Link::Receive(uint64_t from, const void* data, size_t size, uint32_t now) {
         if (from == peer_ && state_ != State::idle) peerProtocol_ = p.protocol;
         return;
     }
-    if (size != sizeof p) return;
-    if ((p.type != Msg::call && p.type != Msg::state && p.type != Msg::hangup) ||
-        p.firing > 1 || p.reserved || !Valid(p.snapshot) ||
-        (p.type != Msg::state && p.snapshot.flags)) return;
+    if (size != sizeof p || !WellFormed(p)) return;
 
     if (state_ == State::idle || state_ == State::noAnswer) {
         if (p.type == Msg::call) Incoming(from, now);

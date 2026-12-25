@@ -798,6 +798,12 @@ void NpcBook::PairNearest() {
     }
 }
 
+bool NpcBook::TakeDeathElsewhere(Local& local, uint32_t area, DeathLog& deaths, uint32_t now) {
+    if (!deaths.TakeFor(area, local.npc.object, local.npc.position, local.aliveElsewhere ? &local.aliveAt : nullptr, now)) return false;
+    local.kill = local.repeat = true;
+    return true;
+}
+
 void NpcBook::Follow(uint32_t now, uint32_t area, const float lara[3], DeathLog& deaths, NpcOrders& out) {
     // The list is unreliable and quick, the death event reliable and slower: an absent id waits for its event.
     for (size_t i = 0; i < sharedCount_;) {
@@ -826,7 +832,7 @@ void NpcBook::Follow(uint32_t now, uint32_t area, const float lara[3], DeathLog&
         if (!shared) {
             if (local.birthed) { out.removals[out.removalCount++] = local.npc.id; continue; }
             if (local.kill || now - local.since < kUnpairedMs) continue;
-            if (deaths.TakeFor(area, local.npc.object, local.npc.position, local.aliveElsewhere ? &local.aliveAt : nullptr, now)) { local.kill = local.repeat = true; continue; }
+            if (TakeDeathElsewhere(local, area, deaths, now)) continue;
             uint32_t heardAt = 0;  // a death told just now may still be this one's: an offer would bring it back
             if (deaths.Open(area, local.npc.object, local.npc.position, 0, &heardAt) && now - heardAt < kUnpairedMs) continue;
             if (out.offerCount < kOpenMax) {
@@ -900,7 +906,7 @@ void NpcBook::Step(uint32_t now, uint32_t area, bool deciding, const float lara[
             Local& local = locals_[i];
             if (local.untold && out.eventCount < kNpcMax) { local.untold = false; Died(local, area, deaths, out, now); }
             if (local.dead || local.kill || now - local.since < kUnpairedMs) continue;
-            if (deaths.TakeFor(area, local.npc.object, local.npc.position, local.aliveElsewhere ? &local.aliveAt : nullptr, now)) local.kill = local.repeat = true;
+            TakeDeathElsewhere(local, area, deaths, now);
         }
         for (auto& birth : births_)
             if (birth.key && !birth.sent && !Within(birth.entry.position, lara, kBirthRange)) birth = {};
@@ -1063,14 +1069,12 @@ void World::Reloaded(uint32_t now, const Peers& peers) {
     DropIfAllReloaded(now, peers);
 }
 
-void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64_t savedAt) {
+// The own play: left, reloaded, a new area or checkpoint.
+void World::NotePlay(uint32_t now, const Peers& peers, const Snapshot& local, uint64_t savedAt) {
     const bool playing = (local.flags & Playing) != 0, dead = playing && (local.flags & Dead);
-    const uint32_t area = playing ? AreaHash(local.area) : 0;
-    paused_ = playing && (local.flags & Paused);
-    for (int i = 0; i < kMaxPeers; ++i)
-        if (const Snapshot* remote = peers.at(i).peerSnapshot(now)) if (remote->flags & Playing) peerArea_[i] = AreaHash(remote->area);
     if (gap_.Left(playing, now)) { left_ = true; ++leaves_; }
     if (playing) {
+        const uint32_t area = AreaHash(local.area);
         if (area == playedArea_ && (left_ || (wasDead_ && !dead))) Reloaded(now, peers);
         else if (left_) book_.Clear();
         left_ = false;
@@ -1083,42 +1087,57 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64
         checkpoint_ = local.checkpoint;
     }
     wasDead_ = dead;
+}
+
+void World::ForgetPeer(int i) {
+    claim_.Forget(listPeer_[i]);
+    deaths_.PeerReloaded(listPeer_[i]);
+    listPeer_[i] = 0;
+    lists_[i].Reset();
+    peerReload_[i] = {};
+    peerArea_[i] = 0;
+    items_.ForgetPeer(i);
+    costumes_[i] = {};
+    gears_[i] = {};
+}
+
+// Everything a friend who has just connected missed.
+void World::Greet(uint64_t peer, uint32_t now) {
+    EventMessage m{};
+    if (reload_.at && now - reload_.at < kTogetherMs) {
+        m.type = EventType::reloaded;
+        m.reloaded = {reload_.area, 0, now - reload_.at + 1};
+        Send(peer, m);
+    }
+    for (size_t n = 0; n < deaths_.size(); ++n) { m.type = EventType::death; m.death = deaths_.at(n); m.death.age = now - deaths_.when(n); m.death.open = !deaths_.used(n); Send(peer, m); }
+    for (size_t n = 0; n < items_.items(); ++n) if (items_.ownItem(n)) { m.type = EventType::item; m.item = items_.item(n); Send(peer, m); }
+    for (size_t n = 0; n < items_.traits(); ++n) if (items_.ownTrait(n)) { m.type = EventType::trait; m.trait = {items_.trait(n)}; Send(peer, m); }
+    if (costume_.object) { m.type = EventType::costume; m.costume = costume_; Send(peer, m); }
+    if (gearAt_) { m.type = EventType::gear; m.gear = gear_; Send(peer, m); }
+}
+
+void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64_t savedAt) {
+    const bool playing = (local.flags & Playing) != 0, dead = playing && (local.flags & Dead);
+    paused_ = playing && (local.flags & Paused);
+    for (int i = 0; i < kMaxPeers; ++i)
+        if (const Snapshot* remote = peers.at(i).peerSnapshot(now)) if (remote->flags & Playing) peerArea_[i] = AreaHash(remote->area);
+    NotePlay(now, peers, local, savedAt);
 
     for (int i = 0; i < kMaxPeers; ++i) {
         const Link& link = peers.at(i);
         const bool live = link.state() == State::connected || link.state() == State::lost;
-        if (listPeer_[i] && (listPeer_[i] != link.peer() || !live)) {
-            claim_.Forget(listPeer_[i]);
-            deaths_.PeerReloaded(listPeer_[i]);
-            listPeer_[i] = 0;
-            lists_[i].Reset();
-            peerReload_[i] = {};
-            peerArea_[i] = 0;
-            items_.ForgetPeer(i);
-            costumes_[i] = {};
-            gears_[i] = {};
-        }
+        if (listPeer_[i] && (listPeer_[i] != link.peer() || !live)) ForgetPeer(i);
         if (link.state() != State::connected) { greeted_[i] = 0; continue; }  // events of a gap are lost: tell all again after it
         if (listPeer_[i] != link.peer()) metAt_[i] = now;
         listPeer_[i] = link.peer();
         if (greeted_[i] == link.peer()) continue;
         greeted_[i] = link.peer();
-        EventMessage m{};
-        if (reload_.at && now - reload_.at < kTogetherMs) {
-            m.type = EventType::reloaded;
-            m.reloaded = {reload_.area, 0, now - reload_.at + 1};
-            Send(link.peer(), m);
-        }
-        for (size_t n = 0; n < deaths_.size(); ++n) { m.type = EventType::death; m.death = deaths_.at(n); m.death.age = now - deaths_.when(n); m.death.open = !deaths_.used(n); Send(link.peer(), m); }
-        for (size_t n = 0; n < items_.items(); ++n) if (items_.ownItem(n)) { m.type = EventType::item; m.item = items_.item(n); Send(link.peer(), m); }
-        for (size_t n = 0; n < items_.traits(); ++n) if (items_.ownTrait(n)) { m.type = EventType::trait; m.trait = {items_.trait(n)}; Send(link.peer(), m); }
-        if (costume_.object) { m.type = EventType::costume; m.costume = costume_; Send(link.peer(), m); }
-        if (gearAt_) { m.type = EventType::gear; m.gear = gear_; Send(link.peer(), m); }
+        Greet(link.peer(), now);
     }
     uint32_t friends[kMaxPeers];
     for (int i = 0; i < kMaxPeers; ++i) friends[i] = Account(listPeer_[i]);
     book_.SetFriends(friends);
-    claim_.Update(now, dead ? 0 : area, paused_);
+    claim_.Update(now, !playing || dead ? 0 : AreaHash(local.area), paused_);
     if (!claim_.deciding()) notDecidingAt_ = now;
     if (claim_.decider() && followed_ != claim_.decider()) {
         // Ids of the previous deciding game mean nothing in the next one.
@@ -1126,10 +1145,10 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64
         book_.Forget(now, claim_.deciding());
     }
     // A paused game's enemies stand still, so another one takes over when its lists stop.
-    if (now - sentAt_ >= kListEveryMs && !paused_) { sentAt_ = now; SendNpcs(peers, now); }
+    if (now - sentAt_ >= kListEveryMs && !paused_) { sentAt_ = now; SendNpcs(peers); }
 }
 
-void World::SendNpcs(const Peers& peers, uint32_t) {
+void World::SendNpcs(const Peers& peers) {
     if (!claim_.decider()) return;
     NpcEntry entries[kNpcMax];
     HitMark marks[kMarks]{};

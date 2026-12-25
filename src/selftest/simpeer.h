@@ -22,7 +22,7 @@ uint64_t Id();   // 0 when off
 // The wire to the mod.
 bool Deliver(uint64_t to, int channel, const void* data, size_t size);  // false: no such friend
 bool Take(int channel, void* out, size_t capacity, uint32_t* size, uint64_t* from);
-uint64_t WantsCall();  // a friend the mod has to call now, 0 for none
+uint64_t TakeCall();   // a friend the mod has to call now, 0 for none
 void Tick(uint32_t now, const coop::Snapshot& local);
 void Pose(uint32_t now, const animation::Frame& lara);  // they stand as Lara does, a quarter turn aside
 
@@ -46,6 +46,7 @@ const coop::Snapshot* Own();  // its own state, nullptr when off
 const coop::Snapshot* Sees(uint32_t now);  // the local player as it sees them, nullptr when unknown
 void Place(const float position[3]);  // stands there from now on; until then far from the local player
 void Tell(coop::EventMessage message);
+void TellReloaded(uint32_t area);  // as when its Lara died there
 void Share(coop::ItemEvent item);
 void PutNpc(uint32_t id, uint32_t object, const float position[3], int hp);
 void DropNpc(uint32_t id);

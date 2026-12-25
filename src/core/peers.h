@@ -22,7 +22,7 @@ public:
 
 private:
     Link* Allocate(uint64_t id);
-    bool Muted(uint64_t id, uint32_t now);
+    bool ProlongMute(uint64_t id, uint32_t now);  // false when there is none
     Link links_[kMaxPeers];
     // Keep rejection history outside reusable connection slots.
     struct Mute { uint64_t id = 0; uint32_t last = 0; } muted_[16];

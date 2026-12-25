@@ -16,7 +16,7 @@ Link* Peers::Allocate(uint64_t id) {
     return nullptr;
 }
 
-bool Peers::Muted(uint64_t id, uint32_t now) {
+bool Peers::ProlongMute(uint64_t id, uint32_t now) {
     for (auto& entry : muted_) {
         if (entry.id != id) continue;
         if (now - entry.last > kGiveUpAfterMs) { entry.id = 0; return false; }
@@ -37,7 +37,7 @@ Link* Peers::Call(uint64_t id, uint32_t now) {
 }
 
 Link* Peers::Incoming(uint64_t id, uint32_t now) {
-    if (!id || Muted(id, now)) return nullptr;
+    if (!id || ProlongMute(id, now)) return nullptr;
     auto* link = Allocate(id);
     if (!link) return nullptr;
     link->Incoming(id, now);
@@ -50,8 +50,7 @@ void Peers::Receive(uint64_t from, const void* data, size_t size, uint32_t now) 
     if (!data || size != sizeof p) return;
     memcpy(&p, data, sizeof p);
     // Unknown senders may allocate a slot only with a valid call.
-    if (p.magic != kMagic || p.protocol != kProtocol || p.type != Msg::call ||
-        p.firing > 1 || p.reserved || !Valid(p.snapshot) || p.snapshot.flags) return;
+    if (p.magic != kMagic || p.protocol != kProtocol || p.type != Msg::call || !WellFormed(p)) return;
     Incoming(from, now);
 }
 

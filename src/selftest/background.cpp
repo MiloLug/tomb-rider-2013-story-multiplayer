@@ -13,11 +13,10 @@ namespace {
 
 using namespace engine;
 
-constexpr uint32_t kWindow = 0x107cd58;
 constexpr int kWidth = 1280, kHeight = 720;  // the game draws in the window's size, whatever its settings say
 bool g_on;
 
-HWND Window() { return reinterpret_cast<HWND>(uintptr_t(Get<uint32_t>(Base() + kWindow))); }
+HWND Window() { return reinterpret_cast<HWND>(uintptr_t(Get<uint32_t>(Base() + at::kWindow))); }
 
 void Fit(int& w, int& h) { if (w > kWidth || h > kHeight) { w = kWidth; h = kHeight; } }
 
@@ -70,17 +69,17 @@ bool Replace(uint32_t slot, const char* name, void* replacement) {
 void Install() {
     if (!selftest::Option("background", 0)) return;
     const struct { uint32_t slot; const char* name; void* replacement; } calls[] = {
-        {0x9555ec, "GetForegroundWindow", reinterpret_cast<void*>(&Foreground)},
-        {0x9555f0, "SetForegroundWindow", reinterpret_cast<void*>(&ToForeground)},
-        {0x955570, "SetActiveWindow", reinterpret_cast<void*>(&Activate)},
-        {0x9555d4, "SetFocus", reinterpret_cast<void*>(&Activate)},
-        {0x955644, "CreateWindowExW", reinterpret_cast<void*>(&Create)},
-        {0x955638, "SetWindowPos", reinterpret_cast<void*>(&Place)},
-        {0x955608, "SetWindowPlacement", reinterpret_cast<void*>(&Restore)},
-        {0x95563c, "ShowWindow", reinterpret_cast<void*>(&Show)},
-        {0x955678, "SetCursorPos", reinterpret_cast<void*>(&MoveCursor)},
-        {0x955684, "ClipCursor", reinterpret_cast<void*>(&Clip)},
-        {0x955674, "ShowCursor", reinterpret_cast<void*>(&Cursor)},
+        {slot::kGetForegroundWindow, "GetForegroundWindow", reinterpret_cast<void*>(&Foreground)},
+        {slot::kSetForegroundWindow, "SetForegroundWindow", reinterpret_cast<void*>(&ToForeground)},
+        {slot::kSetActiveWindow, "SetActiveWindow", reinterpret_cast<void*>(&Activate)},
+        {slot::kSetFocus, "SetFocus", reinterpret_cast<void*>(&Activate)},
+        {slot::kCreateWindow, "CreateWindowExW", reinterpret_cast<void*>(&Create)},
+        {slot::kSetWindowPos, "SetWindowPos", reinterpret_cast<void*>(&Place)},
+        {slot::kSetWindowPlacement, "SetWindowPlacement", reinterpret_cast<void*>(&Restore)},
+        {slot::kShowWindow, "ShowWindow", reinterpret_cast<void*>(&Show)},
+        {slot::kSetCursorPos, "SetCursorPos", reinterpret_cast<void*>(&MoveCursor)},
+        {slot::kClipCursor, "ClipCursor", reinterpret_cast<void*>(&Clip)},
+        {slot::kShowCursor, "ShowCursor", reinterpret_cast<void*>(&Cursor)},
     };
     g_on = true;
     for (const auto& c : calls) g_on &= Replace(c.slot, c.name, c.replacement);
@@ -88,8 +87,8 @@ void Install() {
 }
 bool On() { return g_on; }
 void Mute() {
-    if (!g_on || !Get<uint32_t>(Get<uint32_t>(Base() + 0x1ce08c0) + 0x2c)) return;
-    for (uint32_t volume : {0x2dd900u, 0x2ddab0u, 0x2ddaf0u}) Function<void (__cdecl*)(int)>(volume)(0);  // music, effects, speech
+    if (!g_on || !Get<uint32_t>(Get<uint32_t>(Base() + at::kSound) + 0x2c)) return;
+    for (const auto& volume : {fn::MusicVolume, fn::EffectsVolume, fn::SpeechVolume}) volume(0);
 }
 
 }  // namespace background

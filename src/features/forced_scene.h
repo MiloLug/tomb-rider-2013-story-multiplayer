@@ -11,7 +11,7 @@ namespace forced {
 void Prepare(const coop::SceneKey* key, bool plays);
 // Takes over the reference to the scene and keeps it to the end: the game stops a scene nobody refers to.
 void Begin(coop::SceneKey key, uintptr_t scene, uint32_t now);
-void ScriptAsks(coop::SceneKey key);  // the own script asks for the same scene after all
+void HandToScript(coop::SceneKey key);  // the own script asks for the same scene after all
 // next: a friend's start that takes the place of any other, or nullptr
 void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::SceneKey* next);
 bool active();
@@ -21,7 +21,7 @@ uintptr_t Playing(coop::SceneKey key);  // the same, 0 also when only the own sc
 bool pending();  // asked for, first frame not shown yet
 void Release(uintptr_t scene);  // one reference to a scene
 
-bool __fastcall OnReadyToPlay(void* self, void*);  // in place of the engine's 0x117550
+bool __fastcall OnReadyToPlay(void* self, void*);  // in place of the engine's SceneCanPlay
 
 #ifdef TRCOOP_AUTOTEST
 struct Counts { uint32_t begun, stopped, missing; };  // since load, and actors they lacked

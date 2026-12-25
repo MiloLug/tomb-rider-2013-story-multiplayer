@@ -973,22 +973,22 @@ static void ForcedStarts() {
         f.Begin(kBow, 1000);
         f.Update(with(1500, listed));
         CHECK(!f.owned());
-        if (own) CHECK(!f.ScriptAsks(kBow) && f.owned());  // its own script came after all and goes on with it
+        if (own) CHECK(!f.HandToScript(kBow) && f.owned());  // its own script came after all and goes on with it
         const Do expected = own ? c.owned : c.expected;
         CHECK(f.Update(with(c.now, c.change)) == expected && f.active() == (expected == Do::nothing));
     }
     {   // the own script asks before the mod has played it, and its call is the one that does
         ForcedStart f;
         f.Begin(kBow, 1000);
-        CHECK(f.Update(with(1500, ready)) == Do::load && !f.ScriptAsks(kBow) && f.Update(with(1550, ready)) == Do::nothing);
+        CHECK(f.Update(with(1500, ready)) == Do::load && !f.HandToScript(kBow) && f.Update(with(1550, ready)) == Do::nothing);
     }
     {   // the game's script asks for another scene
         ForcedStart f;
-        CHECK(!f.ScriptAsks(kWolves));
+        CHECK(!f.HandToScript(kWolves));
         f.Begin(kBow, 1000);
-        CHECK(f.ScriptAsks(kWolves));
+        CHECK(f.HandToScript(kWolves));
         f.Update(with(1500, begun));
-        CHECK(!f.ScriptAsks(kWolves));  // running: the game itself replaces it
+        CHECK(!f.HandToScript(kWolves));  // running: the game itself replaces it
         f.Begin(kWolves, 5000);
         CHECK(f.pending() && f.Update(with(5050, listed)) == Do::load);  // nothing is left of the first
     }

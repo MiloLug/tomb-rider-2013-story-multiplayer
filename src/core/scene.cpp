@@ -66,7 +66,7 @@ bool SceneWall::Step(SceneKey key, const float spot[3], const float heading[2], 
     return true;
 }
 
-bool ForcedStart::ScriptAsks(SceneKey key) {
+bool ForcedStart::HandToScript(SceneKey key) {
     if (!active_) return false;
     if (key == key_) owned_ = true;
     return !owned_ && !begun_;
@@ -130,18 +130,23 @@ bool LayerLoan::InPlace(const LayerSet& shown) const {
     for (int k = -1; k < count_; ++k) if (touched_.Has(k) && shown.Has(k) != asked_.Has(k)) return false;
     return true;
 }
+// A save is a row of blocks: the kind in the first byte, the length in words above it. 0 at the end, or when it is broken.
+static size_t BlockLength(const uint8_t* save, size_t size, size_t at) {
+    if (at + 4 > size) return 0;
+    uint32_t head;
+    memcpy(&head, save + at, sizeof head);
+    const size_t length = size_t(head >> 8) * 4;
+    return length > size - at ? 0 : length;
+}
 // Where the save keeps the three sets of a unit (shown, ready, loaded); 0 when it has none.
 static size_t SavedSets(const uint8_t* save, size_t size, uint32_t unit) {
     constexpr size_t kUnits = 0xc0c, kEntries = 0xc10, kEntry = 0x3c;
     constexpr uint8_t kLayerBlock = 11;
     const auto word = [&](size_t at) { uint32_t v; memcpy(&v, save + at, sizeof v); return v; };
-    for (size_t at = 0; at + 4 <= size;) {
-        const size_t length = size_t(word(at) >> 8) * 4;
-        if (!length || length > size - at) return 0;
+    for (size_t at = 0, length; (length = BlockLength(save, size, at)) != 0; at += length) {
         const uint32_t units = save[at] == kLayerBlock && length >= kEntries ? word(at + kUnits) : 0;
         for (size_t i = 0; i < units && kEntries + (i + 1) * kEntry <= length; ++i)
             if (word(at + kEntries + i * kEntry + 4) == unit) return at + kEntries + i * kEntry + 0xc;
-        at += length;
     }
     return 0;
 }
@@ -159,14 +164,8 @@ void OutfitLoan::Asked(const Outfit& outfit) {
 static size_t SavedPlayers(const uint8_t* save, size_t size) {
     constexpr size_t kTracker = 0x7cd8;
     constexpr uint8_t kPlayerBlock = 7;
-    for (size_t at = 0; at + 4 <= size;) {
-        uint32_t head;
-        memcpy(&head, save + at, sizeof head);
-        const size_t length = size_t(head >> 8) * 4;
-        if (!length || length > size - at) return size;
-        if ((head & 0xff) == kPlayerBlock) return length >= kTracker ? at : size;
-        at += length;
-    }
+    for (size_t at = 0, length; (length = BlockLength(save, size, at)) != 0; at += length)
+        if (save[at] == kPlayerBlock) return length >= kTracker ? at : size;
     return size;
 }
 constexpr size_t kSavedTime = 0x9c, kSavedPlayer = 0x374, kSavedPlayerSize = 0xf2c, kSavedOutfit = 0x424;
@@ -255,8 +254,11 @@ void SceneGate::Queue(SceneOrders& out, ScenePhase phase, SceneKey key, const fl
 }
 
 // The game forgets a scene's actors at its end, before this gate is done with it: the answer is kept.
-bool SceneGate::Loose(const SceneInput& in) {
+void SceneGate::NoteCast(const SceneInput& in) {
     if (in.cast != Cast::unread || !engaged()) cast_ = in.cast;
+}
+
+bool SceneGate::Loose(const SceneInput& in) const {
     return Open() && !(actor_ ? theirsLocked_ : in.locked);
 }
 
@@ -279,7 +281,7 @@ bool SceneGate::Ask(SceneKey key, bool loading, const SceneInput& in) {
     bool someone = false;
     for (const auto& f : in.friends) someone |= CanCome(f, key);
     // From a scene that leaves the players free they may be far apart, so the next one gathers them again.
-    Loose(in);
+    NoteCast(in);
     const bool open = Open(), again = engaged() && key == scene_;
     const bool chained = (in.running && !open) || (everTaken_ && in.now - takenAt_ <= kSceneChainMs);
     if ((engaged() && (!open || again)) || loading || in.busy || chained || !someone || heldCount_ == kHeldMax) {
@@ -420,6 +422,7 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
     last_ = in;
     out.releaseCount = out.sendCount = 0;
     out.direct = out.move = out.die = false;
+    NoteCast(in);
     loose_ = Loose(in);
     if (in.running) { everRan_ = true; runningAt_ = now; }
     if (in.running && !Open()) { everTaken_ = true; takenAt_ = now; }

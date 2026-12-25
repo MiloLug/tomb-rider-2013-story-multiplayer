@@ -11,7 +11,6 @@ namespace {
 
 using namespace engine;
 
-constexpr uint32_t kActor = 0xc0;
 constexpr uint32_t kLeftoverMs = 200;  // the next updates remove the old object and make the new one
 constexpr uint16_t kRemove = 1, kDelayRemove = 0x2000;  // of an instance's flags
 constexpr int kActorMax = 32, kSceneMax = 4, kChannelMax = 512, kSegmentMax = 512;
@@ -34,14 +33,11 @@ size_t g_heldCount;
 int g_ownPlaces;
 #endif
 
-uintptr_t ActorOf(uintptr_t handler, int index) { return Get<uint32_t>(handler + 0x68) + uint32_t(index) * kActor; }
-int ObjectOf(uintptr_t instance) { return Get<int>(Get<uint32_t>(instance + 0x40) + 0xc); }
-
 int PlaceChannel(uintptr_t actor, int bone) { return Get<int>(actor + 0xc) + 14 * bone + 9; }
 
 // Where the running scene has the joints in this frame; 0 when it cannot be read.
 int ReadScene(uintptr_t handler, int index, fit::SceneJoint* out) {
-    const uintptr_t actor = ActorOf(handler, index), ids = Get<uint32_t>(Get<uint32_t>(handler + 0x17c) + 0x14);
+    const uintptr_t actor = ActorEntry(handler, index), ids = Get<uint32_t>(Get<uint32_t>(handler + 0x17c) + 0x14);
     const uintptr_t list = ids ? Get<uint32_t>(ids + uint32_t(index) * 0xc + 8) : 0, rests = Get<uint32_t>(actor + 0x10);
     const uintptr_t channels = Get<uint32_t>(handler + 0x100);
     const int count = Get<int>(actor + 8);
@@ -59,7 +55,7 @@ int ReadScene(uintptr_t handler, int index, fit::SceneJoint* out) {
 }
 // Where the actor's own model has them.
 int ReadModel(uintptr_t instance, fit::ModelJoint* out) {
-    const int base = Get<int8_t>(Base() + 0xdd6490 + Get<uint32_t>(instance + 0x50) * 0x40 + 0x15);
+    const int base = Get<int8_t>(MeshEntry(instance) + 0x15);
     const uintptr_t model = base >= 0 ? Get<uint32_t>(Get<uint32_t>(Get<uint32_t>(instance + 0x40) + 0x34) + uint32_t(base) * 4) : 0;
     const uintptr_t segments = Get<uint32_t>(model + 0x6c), ids = Get<uint32_t>(model + 0x70);
     const int total = segments ? Get<int>(segments) : 0, pairs = ids ? Get<int>(ids) : 0;
@@ -83,35 +79,28 @@ int ReadModel(uintptr_t instance, fit::ModelJoint* out) {
 
 bool Hold(int object, int id, uintptr_t handler) {
     if (g_heldCount == sizeof g_held / sizeof *g_held) return false;
-    Function<bool (__cdecl*)(int)>(0x1cfae0)(object);
+    fn::RequestObject(object);
     g_held[g_heldCount++] = {object, id, handler};
     return true;
 }
 
-// visit(handler) of every scene that is prepared or plays; true once it says so.
-template<class Visit> bool AnyHandler(Visit visit) {
-    uintptr_t stream = Get<uint32_t>(Base() + 0x1ce06ac);
-    for (int i = 0; stream && i < 64; ++i, stream = Get<uint32_t>(stream + 0x84))
-        if (const uintptr_t handler = Get<uint32_t>(stream + 0x3cf0); handler && visit(handler)) return true;
-    return false;
-}
 bool PlaysElsewhere(uintptr_t instance, uintptr_t handler) {
-    return AnyHandler([&](uintptr_t other) {
-        if (other == handler || !Get<uint8_t>(other + 0x10d)) return false;
-        for (int i = 0; i < Get<int>(other + 0x64) && i < kActorMax; ++i) if (Playing(other, i) == instance) return true;
+    return AnyScene([&](uintptr_t other, uintptr_t) {
+        if (other == handler || !ScenePlays(other)) return false;
+        for (int i = 0; i < ActorCount(other) && i < kActorMax; ++i) if (Playing(other, i) == instance) return true;
         return false;
     });
 }
 // An object whose level piece went off can stay, its removal delayed. The scene taking control ends the delay, so the object
 // would vanish and its successor stand idle: let it go before.
 bool LeftoversGone(Scene& scene, uint32_t now) {
-    for (int i = 0; i < Get<int>(scene.handler + 0x64) && i < kActorMax; ++i) {
-        const int id = Get<int>(ActorOf(scene.handler, i));
+    for (int i = 0; i < ActorCount(scene.handler) && i < kActorMax; ++i) {
+        const int id = Get<int>(ActorEntry(scene.handler, i));
         const uintptr_t instance = id >= 0 ? FindInstance(uint32_t(id)) : 0;
-        if (!instance || (Get<uint16_t>(instance + 0x5e) & (kRemove | kDelayRemove)) != (kRemove | kDelayRemove)) continue;
+        if (!instance || (FlagsOf(instance) & (kRemove | kDelayRemove)) != (kRemove | kDelayRemove)) continue;
         // The piece may stay off, and the game waits without end for an actor whose object is not loaded.
-        if (PlaysElsewhere(instance, scene.handler) || !Hold(ObjectOf(instance), id, scene.handler)) continue;
-        Function<void (__thiscall*)(uintptr_t)>(0x2eef70)(instance);
+        if (PlaysElsewhere(instance, scene.handler) || !Hold(int(ObjectNumber(instance)), id, scene.handler)) continue;
+        fn::EndRemovalDelay(instance);
         scene.clearedAt = now;
         scene.cleared = true;
         Log("scenes: actor %d was left from a level piece that went off, made anew", id);
@@ -124,7 +113,7 @@ void Dress(uintptr_t handler, int index) {
     static fit::SceneJoint joints[fit::kJointMax];
     static fit::ModelJoint model[fit::kJointMax];
     static float offsets[fit::kJointMax][3];
-    const uintptr_t actor = ActorOf(handler, index), instance = Playing(handler, index);
+    const uintptr_t actor = ActorEntry(handler, index), instance = Playing(handler, index);
     if (!instance || Get<int>(actor) < 0) return;
     const int count = ReadScene(handler, index, joints), modelCount = ReadModel(instance, model);
     const int off = fit::CountOff(joints, count, model, modelCount);
@@ -140,7 +129,7 @@ void Dress(uintptr_t handler, int index) {
 #ifdef TRCOOP_AUTOTEST
     ++g_ownPlaces;
 #endif
-    Log("scenes: actor %d, object %d, has %d joints off and keeps its own places", Get<int>(actor), ObjectOf(instance), off);
+    Log("scenes: actor %d, object %d, has %d joints off and keeps its own places", Get<int>(actor), int(ObjectNumber(instance)), off);
 }
 void ShiftChannels() {
     for (size_t i = 0; i < g_channelCount; ++i) {
@@ -151,7 +140,7 @@ void ShiftChannels() {
 
 Scene* Known(uintptr_t handler) {
     for (auto& s : g_scenes)
-        if (s.handler == handler && s.table == Get<uint32_t>(handler + 0x68) && s.frames == Get<int>(handler + 0x30)) return &s;
+        if (s.handler == handler && s.table == Get<uint32_t>(handler + 0x68) && s.frames == SceneLength(handler)) return &s;
     return nullptr;
 }
 Scene* Begin(uintptr_t handler, uint32_t now) {
@@ -165,7 +154,7 @@ Scene* Begin(uintptr_t handler, uint32_t now) {
     *use = {};
     use->handler = handler;
     use->table = Get<uint32_t>(handler + 0x68);
-    use->frames = Get<int>(handler + 0x30);
+    use->frames = SceneLength(handler);
     use->since = now;
     return use;
 }
@@ -173,46 +162,43 @@ Scene* Begin(uintptr_t handler, uint32_t now) {
 }  // namespace
 
 uintptr_t Playing(uintptr_t handler, int index) {
-    const uint64_t handle = Get<uint64_t>(ActorOf(handler, index) + 0x30);
-    const uint32_t slot = uint32_t(handle);
-    const uintptr_t instance = Base() + kInstancePool + slot * kInstanceStride;
-    return handle && slot < kInstanceMax && Get<uint64_t>(instance + 0xc8) == handle ? instance : 0;
+    return InstanceOf(Get<uint64_t>(ActorEntry(handler, index) + 0x30));
 }
 
 bool Ready(uintptr_t handler, uint32_t now) {
     Scene* scene = Known(handler);
     if (!scene) scene = Begin(handler, now);
-    return Get<uint8_t>(handler + 0x10d) || LeftoversGone(*scene, now);
+    return ScenePlays(handler) || LeftoversGone(*scene, now);
 }
 
 bool __fastcall OnIsOver(void* self, void*) {
     const uintptr_t handler = reinterpret_cast<uintptr_t>(self);
     // Its first frame is over: every actor is there.
-    if (Get<uint8_t>(handler + 0x10d) && !Get<uint8_t>(handler + 0x38))
+    if (ScenePlays(handler) && !SceneIsOver(handler))
         if (Scene* s = Known(handler); s && !s->dressed) {
             s->dressed = true;
             g_channelCount = 0;
             g_channelsOf = handler;
             g_channelTable = Get<uint32_t>(handler + 0x100);
-            for (int i = 0; i < Get<int>(handler + 0x64) && i < kActorMax; ++i) Dress(handler, i);
+            for (int i = 0; i < ActorCount(handler) && i < kActorMax; ++i) Dress(handler, i);
         }
-    if (g_channelCount && g_channelsOf == handler && g_channelTable == Get<uint32_t>(handler + 0x100) && !Get<uint8_t>(handler + 0x38) &&
-        Get<int>(handler + 0x2c) != -1) ShiftChannels();
-    return Function<bool (__thiscall*)(void*)>(0x113480)(self);
+    if (g_channelCount && g_channelsOf == handler && g_channelTable == Get<uint32_t>(handler + 0x100) && !SceneIsOver(handler) &&
+        SceneFrame(handler) != -1) ShiftChannels();
+    return fn::SceneFramesOver(handler);
 }
 
 void Tick(bool playing) {
-    const uintptr_t current = Get<uint32_t>(Base() + 0x1ddbf7c);
+    const uintptr_t current = SceneHandler();
     if (g_channelsOf && g_channelsOf != current) { g_channelsOf = 0; g_channelCount = 0; }
     // After a level or a checkpoint has loaded, nothing of the scenes before is there.
     if (!playing) memset(g_scenes, 0, sizeof g_scenes);
-    for (auto& s : g_scenes) if (s.handler && !AnyHandler([&](uintptr_t handler) { return handler == s.handler; })) s = {};
+    for (auto& s : g_scenes) if (s.handler && !AnyScene([&](uintptr_t handler, uintptr_t) { return handler == s.handler; })) s = {};
     for (size_t i = 0; i < g_heldCount;) {
         const uintptr_t instance = FindInstance(uint32_t(g_held[i].id));
-        bool wanted = instance && ObjectOf(instance) == g_held[i].object;
+        bool wanted = instance && int(ObjectNumber(instance)) == g_held[i].object;
         for (const auto& s : g_scenes) wanted |= s.handler == g_held[i].handler;
         if (wanted) { ++i; continue; }
-        Function<void (__cdecl*)(int)>(0x1d55e0)(g_held[i].object);
+        fn::DropObject(g_held[i].object);
         g_held[i] = g_held[--g_heldCount];
     }
 }

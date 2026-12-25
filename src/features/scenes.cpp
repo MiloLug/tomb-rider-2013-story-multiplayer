@@ -49,10 +49,10 @@ int At(const char* bytes) { int v; memcpy(&v, bytes, sizeof v); return v; }
 
 bool Hosted(uintptr_t lara) {
     alignas(8) char value[8]{};
-    void* goal = Function<void* (__cdecl*)(char*, const char*)>(0xda440)(value, "HostedState");
-    void* animation = Function<void* (__thiscall*)(void*)>(0x2f44a0)(reinterpret_cast<void*>(lara));
+    const char* goal = fn::GoalNamed(value, "HostedState");
+    const uintptr_t animation = fn::AnimationPart(lara);
     if (!goal || !animation) return false;
-    return Function<int (__thiscall*)(void*, int)>(0xd7620)(animation, 0) == At(static_cast<const char*>(goal));
+    return fn::AnimationGoal(animation, 0) == At(goal);
 }
 
 coop::Cast CastOf(uintptr_t handler) {
@@ -90,45 +90,46 @@ void DropHeld() {
     g_haveHeading = false;
 }
 
-using PlayFn = void (__cdecl*)(void*, int, uint8_t*, void*);
+void KeepReference(uintptr_t scene) { ++*reinterpret_cast<uint8_t*>(scene + 0xc); }
+
 void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
     const uintptr_t scene = Get<uint32_t>(reinterpret_cast<uintptr_t>(self));
     if (scene && g_registered && GetCurrentThreadId() == g_tickThread) {
         const SceneKey key{Get<uint32_t>(scene + 8), Get<uint32_t>(scene)};
-        const bool loading = Get<uint8_t>(Base() + 0x1ddbc51) != 0, loadIfNeeded = args[0] != 0;
-        forced::ScriptAsks(key);
+        const bool loading = Get<uint8_t>(Base() + at::kLoadingScreen) != 0, loadIfNeeded = args[0] != 0;
+        forced::HandToScript(key);
         const coop::SceneInput in = Input(GetTickCount());
         // Before looking for a held call: after a load the script asks again, and the old call is void.
         if (g_gap.Left(in.playing, in.now)) { DropHeld(); pieces::PlayStopped(); }
         for (size_t i = 0; i < g_callCount; ++i) if (g_calls[i].key == key) { *static_cast<bool*>(result) = true; return; }
         // Such a call fails at once when the scene is not loaded, and the script has to be told.
-        const bool canFail = !loadIfNeeded && !Function<void* (__cdecl*)(uint32_t)>(0x2f0b20)(Get<uint32_t>(scene + 4));
+        const bool canFail = !loadIfNeeded && !fn::SceneStream(Get<uint32_t>(scene + 4));
         const bool held = !canFail && g_callCount < coop::kHeldMax && g_gate.Ask(key, loading, in);
         Log("scenes: scene %u:%u asked for, %s", key.unit, key.cine, held ? "held" : "started");
         if (held) {
-            ++*reinterpret_cast<uint8_t*>(scene + 0xc);  // the script may drop its reference while the call waits
+            KeepReference(scene);  // the script may drop its own while the call waits
             g_calls[g_callCount++] = {key, scene, loadIfNeeded, g_haveHeading, {g_heading[0], g_heading[1]}, g_noScript};
             *static_cast<bool*>(result) = true;
             return;
         }
         if (g_noScript) {
-            ++*reinterpret_cast<uint8_t*>(scene + 0xc);
+            KeepReference(scene);
             forced::Begin(key, scene, in.now);
             *static_cast<bool*>(result) = true;
             return;
         }
     }
-    Function<PlayFn>(0x6f2c30)(self, argc, args, result);
+    fn::ScriptPlaysScene(self, argc, args, result);
 }
 
 bool __fastcall OnInitType(void* self, void*, void* type) {
-    const bool ok = Function<bool (__thiscall*)(void*, void*)>(0x6df160)(self, type);
-    Function<void (__thiscall*)(void*, int, void*)>(0x2c4720)(self, 1, reinterpret_cast<void*>(&OnPlay));
+    const bool ok = fn::InitSceneType(self, type);
+    fn::BindScriptCall(self, 1, reinterpret_cast<void*>(&OnPlay));
     return ok;
 }
 
 void Start(uintptr_t scene, bool loadIfNeeded) {
-    if (!Function<bool (__thiscall*)(void*, bool)>(0x195a90)(reinterpret_cast<void*>(scene), loadIfNeeded))
+    if (!fn::PlayScene(scene, loadIfNeeded))
         Log("scenes: the game refused to start scene %u:%u", Get<uint32_t>(scene + 8), Get<uint32_t>(scene));
     forced::Release(scene);
 }
@@ -161,13 +162,13 @@ bool Carry(const coop::SceneOrders& o, uint32_t now) {
             --g_callCount;
             Log("scenes: scene %u:%u released", call.key.unit, call.key.cine);
             if (call.noScript) { forced::Begin(call.key, call.scene, now); break; }
-            forced::ScriptAsks(call.key);
+            forced::HandToScript(call.key);
             Start(call.scene, call.loadIfNeeded);
             break;
         }
     if (o.direct) {
-        void* scene = Function<void* (__cdecl*)(uint32_t, uint32_t)>(0x190180)(o.scene.unit, o.scene.cine);
-        if (scene) forced::Begin(o.scene, reinterpret_cast<uintptr_t>(scene), now);
+        const uintptr_t scene = fn::SceneReference(o.scene.unit, o.scene.cine);
+        if (scene) forced::Begin(o.scene, scene, now);
     }
     bool told = false;
     for (size_t i = 0; i < o.sendCount; ++i) {
@@ -214,7 +215,7 @@ void __fastcall Update(Callback*, void*) {
     }
     if (orders.move) {
         Vector to{orders.to[0], orders.to[1], orders.to[2] - 50.f, 0};  // the engine's teleport adds 50 to the height
-        Function<void (__cdecl*)(void*, Vector*)>(0x58e9c0)(reinterpret_cast<void*>(player), &to);
+        fn::TeleportLara(player, &to);
     }
     scene_input::Update(*g_world, *g_peers, now, lara, g_gate.watching() != 0, g_gate.acting());
     // Watching, she goes where the acting player goes; in.position is from before a move.
@@ -226,56 +227,56 @@ Callback g_callback{g_table};
 
 struct Slot { uint32_t slot, original; void* replacement; };
 const Slot kSlots[] = {
-    {0x9a1c98, 0x6df160, reinterpret_cast<void*>(&OnInitType)},
-    {0x989094, 0x4ba410, reinterpret_cast<void*>(&scene_input::OnMiscInput)},
-    {0x988344, 0x4b5530, reinterpret_cast<void*>(&scene_input::OnTimedAction)},
-    {0x9646a8, 0x117550, reinterpret_cast<void*>(&forced::OnReadyToPlay)},
-    {0x9646ac, 0x113480, reinterpret_cast<void*>(&scene_models::OnIsOver)},
-    {0x988fd8, 0x4b8870, reinterpret_cast<void*>(&scene_input::OnAlternateAction)},
+    {slot::kInitSceneType, fn::InitSceneType.rva, reinterpret_cast<void*>(&OnInitType)},
+    {slot::kMiscInput, fn::RunMiscInput.rva, reinterpret_cast<void*>(&scene_input::OnMiscInput)},
+    {slot::kTimedAction, fn::RunTimedAction.rva, reinterpret_cast<void*>(&scene_input::OnTimedAction)},
+    {slot::kSceneCanPlay, fn::SceneCanPlay.rva, reinterpret_cast<void*>(&forced::OnReadyToPlay)},
+    {slot::kSceneFramesOver, fn::SceneFramesOver.rva, reinterpret_cast<void*>(&scene_models::OnIsOver)},
+    {slot::kAlternateAction, fn::RunAlternateAction.rva, reinterpret_cast<void*>(&scene_input::OnAlternateAction)},
 };
 
 }  // namespace
 
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {
-        {0x6df160, "\x55\x8b\xec\x56\xff\x75\x08\x8b\xf1", 9},
-        {0x6f2c30, "\x55\x8b\xec\x8b\x45\x10\x8b\x4d\x08", 9},
-        {0x2c4720, "\x55\x8b\xec\x8b\x41\x1c\x8b\x48\x08", 9},
-        {0x18e0a0, "\x55\x8b\xec\x56\x8b\xf1\xff\x76\x08", 9},
-        {0x195a90, "\x55\x8b\xec\x56\x8b\xf1\x8b\x46\x04", 9},
-        {0x2f0b20, "\x55\x8b\xec\x8b\x55\x08\x33\xc9\xb8", 9},
-        {0x190180, "\x55\x8b\xec\x83\xec\x0c\x53\x8b\x5d\x08", 10},
-        {0x2f0d50, "\xe9\x0b\x00\x00\x00\xcc\xcc\xcc\xcc", 9},
-        {0x2f3450, "\x55\x8b\xec\xff\x75\x08\xe8\xe5\x35", 9},
-        {0x2962b0, "\x55\x8b\xec\x56\x57\x8d\xb9\x4c\x21", 9},
-        {0x1d55e0, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b", 9},
-        {0x316ad0, "\x55\x8b\xec\x56\x8b\x75\x08\xb8", 8},
-        {0x322e90, "\xa1\x30", 2},
-        {0x322790, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x30\x43", 14},
-        {0x322ba0, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x20\x3f", 14},
-        {0x323060, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x60\x3a", 14},
-        {0x33fd30, "\x55\x8b\xec\x83\xec\x0c\x80\x3d", 8},
-        {0x115be0, "\xe9\x0b\x00\x00\x00\xcc\xcc\xcc\xcc", 9},
-        {0x113480, "\x83\x79\x2c\xff\x0f\x94\xc0\xc3", 8},
-        {0x2eef70, "\x0f\xb7\x51\x5e\x8b\xc2\xc1\xe8", 8},
-        {0x117550, "\x55\x8b\xec\x51\x56\x8b\xf1\x80\xbe", 9},
-        {0x2f7880, "\x55\x8b\xec\xff\x75\x14\xff\x75\x10", 9},
-        {0x2f97d0, "\x55\x8b\xec\x56\x8b\xf1\x0f\xb7", 8},
-        {0x2f50c0, "\x8b\x51\x50\x8b\x49\x54\x8b\xc1\x83\xc8\x00\x74\x21", 13},
-        {0x196280, "\x55\x8b\xec\x83\xec\x08\x56\x8b\xf1\x80\x46\x0c\xff", 13},
-        {0x342650, "\x55\x8b\xec\x51\x8b\x45\x08", 7},
-        {0x342700, "\x53\x8b\xdc\x83\xec\x08", 6},
-        {0x342950, "\x53\x8b\xdc\x83\xec\x08", 6},
-        {0x32a0a0, "\x55\x8b\xec\x8b\x45\x08\x80\x7c\x08\x18\x00\x74", 12},
-        {0x32aa10, "\x55\x8b\xec\x8b\x45\x08\x80\x7c\x08\x18\x00\x75", 12},
-        {0x535350, "\x55\x8b\xec\x56\x8b\x75\x08\x85\xf6", 9},
-        {0x58e9c0, "\x55\x8b\xec\x56\x8b\x75\x08\x8b\xce", 9},
-        {0xda440, "\x55\x8b\xec\xff\x75\x0c\x8b\x4d\x08\x68", 10},
-        {0x2f44a0, "\x8b\x51\x54\x8b\xc2\x83\xc8\x00\x56\x8b\x71\x50", 12},
-        {0xd7620, "\x55\x8b\xec\xff\x75\x08\x8b\xd1\xe8", 9},
-        {0x4ba410, "\x53\x8b\xdc\x83\xec\x08", 6},
-        {0x4b5530, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
-        {0x4b8870, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
+        {fn::InitSceneType.rva, "\x55\x8b\xec\x56\xff\x75\x08\x8b\xf1", 9},
+        {fn::ScriptPlaysScene.rva, "\x55\x8b\xec\x8b\x45\x10\x8b\x4d\x08", 9},
+        {fn::BindScriptCall.rva, "\x55\x8b\xec\x8b\x41\x1c\x8b\x48\x08", 9},
+        {fn::LoadScene.rva, "\x55\x8b\xec\x56\x8b\xf1\xff\x76\x08", 9},
+        {fn::PlayScene.rva, "\x55\x8b\xec\x56\x8b\xf1\x8b\x46\x04", 9},
+        {fn::SceneStream.rva, "\x55\x8b\xec\x8b\x55\x08\x33\xc9\xb8", 9},
+        {fn::SceneReference.rva, "\x55\x8b\xec\x83\xec\x0c\x53\x8b\x5d\x08", 10},
+        {fn::StopScene.rva, "\xe9\x0b\x00\x00\x00\xcc\xcc\xcc\xcc", 9},
+        {fn::PlacementOf.rva, "\x55\x8b\xec\xff\x75\x08\xe8\xe5\x35", 9},
+        {fn::SavedActor.rva, "\x55\x8b\xec\x56\x57\x8d\xb9\x4c\x21", 9},
+        {fn::DropObject.rva, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b", 9},
+        {fn::UnitWithId.rva, "\x55\x8b\xec\x56\x8b\x75\x08\xb8", 8},
+        {fn::PieceManager.rva, "\xa1\x30", 2},
+        {fn::ShowPiece.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x30\x43", 14},
+        {fn::DropPiece.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x20\x3f", 14},
+        {fn::HidePiece.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x60\x3a", 14},
+        {fn::WriteSave.rva, "\x55\x8b\xec\x83\xec\x0c\x80\x3d", 8},
+        {fn::SceneMovesLara.rva, "\xe9\x0b\x00\x00\x00\xcc\xcc\xcc\xcc", 9},
+        {fn::SceneFramesOver.rva, "\x83\x79\x2c\xff\x0f\x94\xc0\xc3", 8},
+        {fn::EndRemovalDelay.rva, "\x0f\xb7\x51\x5e\x8b\xc2\xc1\xe8", 8},
+        {fn::SceneCanPlay.rva, "\x55\x8b\xec\x51\x56\x8b\xf1\x80\xbe", 9},
+        {fn::CreatePlaced.rva, "\x55\x8b\xec\xff\x75\x14\xff\x75\x10", 9},
+        {fn::PostToInstance.rva, "\x55\x8b\xec\x56\x8b\xf1\x0f\xb7", 8},
+        {fn::ObjectPart.rva, "\x8b\x51\x50\x8b\x49\x54\x8b\xc1\x83\xc8\x00\x74\x21", 13},
+        {fn::DropScene.rva, "\x55\x8b\xec\x83\xec\x08\x56\x8b\xf1\x80\x46\x0c\xff", 13},
+        {fn::PressAction.rva, "\x55\x8b\xec\x51\x8b\x45\x08", 7},
+        {fn::PushAction.rva, "\x53\x8b\xdc\x83\xec\x08", 6},
+        {fn::PointAction.rva, "\x53\x8b\xdc\x83\xec\x08", 6},
+        {fn::SourceOff.rva, "\x55\x8b\xec\x8b\x45\x08\x80\x7c\x08\x18\x00\x74", 12},
+        {fn::SourceOn.rva, "\x55\x8b\xec\x8b\x45\x08\x80\x7c\x08\x18\x00\x75", 12},
+        {fn::StruggleOf.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x85\xf6", 9},
+        {fn::TeleportLara.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x8b\xce", 9},
+        {fn::GoalNamed.rva, "\x55\x8b\xec\xff\x75\x0c\x8b\x4d\x08\x68", 10},
+        {fn::AnimationPart.rva, "\x8b\x51\x54\x8b\xc2\x83\xc8\x00\x56\x8b\x71\x50", 12},
+        {fn::AnimationGoal.rva, "\x55\x8b\xec\xff\x75\x08\x8b\xd1\xe8", 9},
+        {fn::RunMiscInput.rva, "\x53\x8b\xdc\x83\xec\x08", 6},
+        {fn::RunTimedAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
+        {fn::RunAlternateAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
     if (!npcs::Matches(base) || !scene_materials::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
@@ -330,13 +331,13 @@ bool Busy() { return g_supported && InMove(LaraInstance()); }
 coop::Cast Cast(coop::SceneKey key) { return CastOf(forced::Current(key)); }
 void Drop() { DropHeld(); }
 void Ask(uint32_t unit, uint32_t cine) {
-    void* scene = Function<void* (__cdecl*)(uint32_t, uint32_t)>(0x190180)(unit, cine);
+    uintptr_t scene = fn::SceneReference(unit, cine);
     uint8_t loadIfNeeded[8] = {1};
     bool result = false;
     g_noScript = true;
     OnPlay(&scene, 1, loadIfNeeded, &result);
     g_noScript = false;
-    forced::Release(reinterpret_cast<uintptr_t>(scene));
+    forced::Release(scene);
 }
 #endif
 

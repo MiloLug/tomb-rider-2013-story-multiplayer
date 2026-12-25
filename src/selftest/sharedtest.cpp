@@ -381,7 +381,7 @@ void ContinueMove(uint32_t t, float& x, float& y) {
     default: break;
     }
 }
-void LookAtMoves(selftest::Seen& s) {
+void ReportMoves(selftest::Seen& s) {
     const Moves& m = g_moves;
     s.acted = m.acted;
     s.problem = m.problem;
@@ -480,6 +480,32 @@ void Continue() {
     Walk(x, y);
 }
 
+// The scene the run asks for, -1 for any.
+int WantedScene() {
+    static const int wanted = selftest::Option("scene", -1);
+    return wanted;
+}
+
+// The NPC of the local list that stands for the one the friend offered; 0 for none.
+uint32_t Offered() {
+    static coop::NpcEntry list[coop::kNpcMax];
+    const size_t count = mod::World().book().List(list);
+    uint32_t found = 0;
+    for (size_t i = 0; i < count; ++i) if (list[i].originId == kOffered) found = list[i].id;
+    return found;
+}
+
+// Picks what the steps work with: the enemy, the scene and the item.
+void Prepare() {
+    if (const uint32_t offered = Offered()) stage::target = offered;
+    else if (!stage::target) stage::PickTarget();
+    g_cine = WantedScene() > 0 ? uint32_t(WantedScene()) : 0;
+    if (g_item.type != ~0u) return;
+    g_item = {0, 31};
+    const coop::ItemEvent known[] = {{68, 0}, {71, 7}, {247, 2}, {15, 14}};
+    for (const auto& item : known) if (!items::Has(item.type)) { g_item = item; break; }
+}
+
 selftest::Seen Look() {
     selftest::Seen s;
     s.now = stage::now;
@@ -491,11 +517,8 @@ selftest::Seen Look() {
     s.alive = npcs::Alive();
     static coop::NpcEntry list[coop::kNpcMax];
     const size_t count = world.book().List(list);
-    for (size_t i = 0; i < count; ++i) {
-        s.copy |= world.book().SharedOf(list[i].id) == kExtra;
-        if (list[i].originId == kOffered) { s.offered = true; stage::target = list[i].id; }
-    }
-    if (!stage::target && !s.offered) stage::PickTarget();
+    for (size_t i = 0; i < count; ++i) s.copy |= world.book().SharedOf(list[i].id) == kExtra;
+    s.offered = Offered() != 0;
     s.haveTarget = stage::target && engine::FindInstance(stage::target);
     s.paired = stage::target && world.book().SharedOf(stage::target) == kMirror;
     s.localHp = stage::Hp(stage::target);
@@ -509,9 +532,7 @@ selftest::Seen Look() {
     s.sinceAct = stage::now - g_actAt;
     s.damages = simpeer::Damages();
     s.largeHits = simpeer::LargeHits();
-    s.sceneAvailable = stage::PickScene();
-    static const int wanted = selftest::Option("scene", -1);
-    g_cine = wanted > 0 ? uint32_t(wanted) : 0;
+    s.sceneAvailable = stage::sceneCount != 0;
     const auto status = scenes::Current();
     s.holding = status.holding;
     s.watching = status.watching != 0;
@@ -529,14 +550,10 @@ selftest::Seen Look() {
     g_mostWalked = fmaxf(g_mostWalked, Distance(stage::lara, g_actFrom, 2));
     s.walked = g_mostWalked;
     s.ownInput = OwnInput();
-    if (g_item.type == ~0u) {
-        const coop::ItemEvent known[] = {{68, 0}, {71, 7}, {247, 2}, {15, 14}};
-        for (const auto& item : known) if (!items::Has(item.type)) { g_item = item; s.itemMissing = true; break; }
-        if (!s.itemMissing) g_item = {0, 31};
-    } else s.itemMissing = g_item.object && !items::Has(g_item.type);
+    s.itemMissing = g_item.object && !items::Has(g_item.type);
     s.itemOwned = g_item.object && items::Has(g_item.type);
-    LookAtMoves(s);
-    if (wanted >= 0 && (stage::unit != ~0u || s.connected) && g_cine >= stage::sceneCount) s.problem = "the level has no such scene";
+    ReportMoves(s);
+    if (WantedScene() >= 0 && (stage::unit != ~0u || s.connected) && g_cine >= stage::sceneCount) s.problem = "the level has no such scene";
     return s;
 }
 
@@ -564,10 +581,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
             g_moves.died = true;
             if (local.flags & coop::Dead) scenery::Died(); else stage::ForgetLevel();
             Log("sharedtest: Lara is dead or the level is gone");
-            EventMessage m{};
-            m.type = EventType::reloaded;
-            m.reloaded = {coop::AreaHash(local.area), 0, 0};
-            simpeer::Tell(m);
+            simpeer::TellReloaded(coop::AreaHash(local.area));
         }
         return;
     }
@@ -583,6 +597,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     if (!g_deathWanted) stage::KeepAlive();
     stage::PickScene();
     scenery::Tick();
+    Prepare();
     const Act act = Runner().Step(Look());
     if (act != Act::none || Runner().finished()) LetGo();
     if (Runner().finished()) { mod::DisconnectSimulated(); return; }

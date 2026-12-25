@@ -42,7 +42,7 @@ void Update(const coop::CostumeEvent* theirs, bool sceneVersion, uint32_t now) {
     const uintptr_t lara = engine::LaraInstance();
     if (!lara) return;
     g_held.Follow(now);
-    const uint64_t handle = engine::Get<uint64_t>(lara + 0xc8);
+    const uint64_t handle = engine::PoolKey(lara);
     if (g_loan.active() && handle != g_lara) {
         Log("clothes: Lara was made anew, in her own");
         g_loan = {};
@@ -100,7 +100,7 @@ void CorrectSave(bool playing) {
     static bool played;
     const uintptr_t lara = engine::LaraInstance();
     // Another Lara comes from another save, which was right as it was loaded.
-    const bool hers = !lara || engine::Get<uint64_t>(lara + 0xc8) == g_lara;
+    const bool hers = !lara || engine::PoolKey(lara) == g_lara;
     size_t size;
     uint8_t* save = engine::KeptSave(size);
     if (hers && (playing || played) && g_loan.Correct(save, size)) {

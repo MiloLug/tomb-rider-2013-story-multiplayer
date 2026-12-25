@@ -100,18 +100,18 @@ bool Chain(int index, uint32_t* state) {
 template<int Index> double State() { uint32_t state; return g_there && Chain(Index, &state) ? state : -1; }
 double Weapon() {
     const uintptr_t inventory = engine::Get<uint32_t>(engine::LaraPlayer() + 0x2310);
-    return g_there && inventory ? engine::Function<int (__thiscall*)(uintptr_t)>(0x43e780)(inventory) : -1;
+    return g_there && inventory ? engine::fn::WeaponInHand(inventory) : -1;
 }
 // What she holds for the weapon in her hands, without what is loaded in it.
 double Ammo() {
-    void* inventory = engine::Get<void*>(engine::LaraPlayer() + 0x2310);
+    const uintptr_t inventory = engine::Get<uint32_t>(engine::LaraPlayer() + 0x2310);
     if (!g_there || !inventory) return NAN;
     uint32_t kind = 0;
-    engine::Function<uint32_t* (__thiscall*)(void*, uint32_t*)>(0x442620)(inventory, &kind);
-    return engine::Function<uint16_t (__thiscall*)(void*, const uint32_t*)>(0x43d2f0)(inventory, &kind);
+    engine::fn::AmmoKind(inventory, &kind);
+    return engine::fn::AmmoLeft(inventory, &kind);
 }
 // The climbing markup she is on: a ledge, pole or rope, but also a beam or cover.
-double Attached() { return g_there && engine::Function<void* (__thiscall*)(void*)>(0x569df0)(reinterpret_cast<void*>(engine::LaraPlayer())); }
+double Attached() { return g_there && engine::fn::MarkupHeld(engine::LaraPlayer()); }
 double Shots() { uint32_t owner, count; return game::ReadShots(&owner, &count) ? count : 0; }
 // What is gone is no number, so no comparison holds: gone must not pass for dead or near.
 double EnemyHealth() { return stage::target && engine::FindInstance(stage::target) ? stage::Hp(stage::target) : double(NAN); }
@@ -124,7 +124,7 @@ const SeenValue kSeen[] = {
     {"x", Offset<0>}, {"y", Offset<1>}, {"z", Offset<2>}, {"yaw", Yaw},
     {"camera", Camera<0>}, {"camera-up", Camera<1>},
     {"alive", [] { return double(g_alive); }},
-    {"health", [] { return g_there ? double(stage::Hp(engine::Get<uint32_t>(engine::LaraInstance() + 0x44))) : 0; }},
+    {"health", [] { return g_there ? double(stage::Hp(engine::InstanceId(engine::LaraInstance()))) : 0; }},
     {"state", State<0>}, {"state2", State<1>},
     {"state3", State<2>}, {"weapon", Weapon}, {"shots", Shots},
     {"ammo", Ammo}, {"has-bow", [] { return double(g_there && items::Has(kBow)); }}, {"attached", Attached},
@@ -192,11 +192,11 @@ constexpr size_t kSeenCount = sizeof kSeen / sizeof *kSeen;
 
 // The two ways a level's script has: 1 all input, 2 the groups of actions; 0 gives back both.
 void LockWalking(int way) {
-    void* control = engine::Get<void*>(engine::LaraPlayer() + 0x2330);
+    const uintptr_t control = engine::Get<uint32_t>(engine::LaraPlayer() + 0x2330);
     if (!control) return;
-    engine::Function<void (__thiscall*)(void*)>(way == 1 ? 0x5663d0 : 0x567e60)(control);
+    (way == 1 ? engine::fn::LockInput : engine::fn::UnlockInput)(control);
     for (int group = 0; group < 21; ++group)
-        if (group != 1 && group != 5 && group != 17) engine::Function<int (__cdecl*)(int, int, bool)>(0x1493f0)(group, way == 2 ? 0 : -1, false);
+        if (group != 1 && group != 5 && group != 17) engine::fn::LimitActions(group, way == 2 ? 0 : -1, false);
 }
 
 void TellScene(ScenePhase phase) {
@@ -272,7 +272,7 @@ private:
             char unit[script::kNoteLength];
             snprintf(unit, sizeof unit, "%s", name);
             // 4: a level's own script leaves this way; the story's progress and what she owns stay.
-            engine::Function<void (__cdecl*)(char*, uintptr_t, int, bool)>(0x33fa70)(unit, engine::Base() + 0x1ddbe90, 4, true);
+            engine::fn::LeaveForLevel(unit, engine::Base() + engine::at::kLevelState, 4, true);
             return false;
         }
         if (g_alive) stage::PickScene();
@@ -311,7 +311,7 @@ private:
         case Do::release: hands::Hold(line.action, false); return true;
         case Do::look: case Do::lookAt: case Do::aim: {
             if (what != Do::look && line.target == Target::enemy && !stage::PlaceOf(stage::target, target_)) { *problem = "there is no enemy"; return false; }
-            if (what != Do::look && line.target == Target::friendly && !FriendPlace()) { *problem = "there is no friend"; return false; }
+            if (what != Do::look && line.target == Target::friendly && !TargetFriend()) { *problem = "there is no friend"; return false; }
             if (what != Do::look && line.target == Target::home) stage::FromHome(0, 0, target_);
             if (what == Do::aim) hands::Hold(kAimAction, true);
             if (t > kLookMs) *problem = "the camera did not get there";
@@ -406,11 +406,11 @@ private:
         case Do::ledges: ledges::Log(a); return true;
         case Do::lockWalking: LockWalking(int(a)); return true;
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
-        case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;
+        case Do::save: engine::fn::AskToSave(); return true;
         case Do::savePart: {
             const uint8_t requested = 1;  // the save, and that it is a partial one
-            memcpy(reinterpret_cast<void*>(engine::Base() + 0x1cdec44), &requested, 1);
-            memcpy(reinterpret_cast<void*>(engine::Base() + 0x1cdec45), &requested, 1);
+            memcpy(reinterpret_cast<void*>(engine::Base() + engine::at::kSaveAsked), &requested, 1);
+            memcpy(reinterpret_cast<void*>(engine::Base() + engine::at::kSaveIsPartial), &requested, 1);
             return true;
         }
         default: *problem = "not a command for the game"; return true;
@@ -422,7 +422,7 @@ private:
     coop::LooksEvent friendLooks_{};
     coop::SwapsEvent friendSwaps_{};
     float actorDirt_ = 0;
-    bool FriendPlace() {
+    bool TargetFriend() {
         const auto* seen = simpeer::Connected() ? simpeer::Own() : nullptr;
         if (seen) memcpy(target_, seen->position, sizeof target_);
         return seen;
@@ -455,11 +455,8 @@ void Load() {
 void Died() {
     hands::LetGo();
     Log("scripted: Lara is dead or the level is gone");
-    coop::EventMessage m{};
-    m.type = coop::EventType::reloaded;
-    m.reloaded = {coop::AreaHash(mod::Local().area), 0, 0};
     const int chosen = simpeer::Chosen();
-    for (int i = 0; i < simpeer::kFriends; ++i) { simpeer::Choose(i); if (simpeer::Connected()) simpeer::Tell(m); }
+    for (int i = 0; i < simpeer::kFriends; ++i) { simpeer::Choose(i); if (simpeer::Connected()) simpeer::TellReloaded(coop::AreaHash(mod::Local().area)); }
     simpeer::Choose(chosen);
 }
 

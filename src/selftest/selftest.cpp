@@ -26,13 +26,9 @@ size_t g_written;
 bool g_menuPressed, g_slotPressed;
 uint32_t g_menuTriedAt, g_slotSeenAt;
 
-// Menu state layouts (UiMenuStateManager, UiMenuStateMainMenu, UiMenuStateSelectSaveSlot, SaveManager) of Steam
-// build 9573671, from the exe. Offsets are RVAs or struct offsets.
-constexpr uint32_t kManager = 0x20cf83c, kStatesOffset = 8, kCurrentStateOffset = 0x1ac, kStateCount = 89;
-constexpr uint32_t kMainMenuVtable = 0x99925c, kMainMenuSelect = 0x67a8b0;
-constexpr uint32_t kSlotVtable = 0x9992e0, kSlotSelect = 0x67b0e0;
+// Of the menus: the list of states, the main menu, the list of saves.
+constexpr uint32_t kStatesOffset = 8, kCurrentStateOffset = 0x1ac, kStateCount = 89;
 constexpr uint32_t kSelectionOffset = 0x24, kHasSaveOffset = 0x18a0, kEnteredOffset = 0x18a1, kLastCampSlotsOffset = 0x1478;
-constexpr uint32_t kSaveManager = 0x20cef60, kSaveExists = 0x63e060, kProgressData = 0x296f80;
 constexpr uint32_t kSlotSettleMs = 2000, kMaxSlot = 99;
 
 struct SaveProgress {
@@ -43,11 +39,11 @@ struct SaveProgress {
 };
 static_assert(sizeof(SaveProgress) == 0x28, "SaveProgressData layout");
 
-using engine::Read;
+using namespace engine;
 
-void Press(uint32_t state, uint32_t handler, int index) {
+void Press(uint32_t state, const Thiscall<void(uintptr_t, signed char)>& chosen, int index) {
     *reinterpret_cast<int*>(state + kSelectionOffset) = index;
-    reinterpret_cast<void(__thiscall*)(void*, signed char)>(handler)(reinterpret_cast<void*>(state), 0);
+    chosen(state, 0);
 }
 
 // The save slot to continue from, 0 for the least complete save.
@@ -57,18 +53,17 @@ int ConfiguredSlot() {
 }
 
 // The list index of the configured save, else of the save with the lowest completion; slot 0 of the list is the last-camp copy.
-const char* LeastCompleteSave(uintptr_t at, uint32_t state, int* index, int* slot, float* percent) {
+const char* ChooseSave(uint32_t state, int* index, int* slot, float* percent) {
     uint32_t lastCampSlots = 0, saves = 0;
-    if (!Read(state + kLastCampSlotsOffset, lastCampSlots) || lastCampSlots > 1 || !Read(at + kSaveManager, saves) || !saves)
+    if (!Read(state + kLastCampSlotsOffset, lastCampSlots) || lastCampSlots > 1 || !Read(Base() + at::kSaveSlots, saves) || !saves)
         return "save list unreadable";
     *slot = 0;
     const int wanted = ConfiguredSlot();
     for (uint32_t candidate = 1; candidate <= kMaxSlot; ++candidate) {
-        const bool exists = reinterpret_cast<bool(__thiscall*)(void*, int)>(at + kSaveExists)(reinterpret_cast<void*>(saves), int(candidate));
+        const bool exists = fn::SlotIsUsed(saves, int(candidate));
         if (!exists) continue;
-        const auto* progress = reinterpret_cast<const SaveProgress*(__cdecl*)(uint32_t)>(at + kProgressData)(candidate);
         SaveProgress data;
-        if (!Read(reinterpret_cast<uintptr_t>(progress), data) || data.corrupted || !(data.percentComplete >= 0)) continue;
+        if (!Read(fn::SlotProgress(candidate), data) || data.corrupted || !(data.percentComplete >= 0)) continue;
         Log("selftest: save slot %u is %.1f%% complete", candidate, data.percentComplete);
         if (wanted) {
             if (int(candidate) == wanted) { *slot = wanted; *percent = data.percentComplete; }
@@ -83,38 +78,38 @@ const char* LeastCompleteSave(uintptr_t at, uint32_t state, int* index, int* slo
 
 // Walks the menus to a loaded level: Continue on the main menu, then the least complete save in the list.
 // Returns why it cannot act yet; sets *final when it never will.
-const char* LeaveMenus(const uint8_t* base, uint32_t now, bool* final) {
-    const uintptr_t at = reinterpret_cast<uintptr_t>(base);
+const char* LeaveMenus(uint32_t now, bool* final) {
+    const uintptr_t at = Base();
     uint32_t manager = 0, state = 0, vtable = 0, handler = 0;
     int16_t current = 0;
-    if (!Read(at + kManager, manager) || !Read(manager + kCurrentStateOffset, current)) return "no menu manager";
+    if (!Read(at + at::kMenus, manager) || !Read(manager + kCurrentStateOffset, current)) return "no menu manager";
     if (current < 0 || uint32_t(current) >= kStateCount) return "no menu state";
     if (!Read(manager + kStatesOffset + 4 * uint32_t(current), state) || !Read(state, vtable) || !Read(vtable + 4, handler))
         return "no menu state";
-    if (vtable != at + kMainMenuVtable && vtable != at + kSlotVtable) return "not a menu this test handles";
-    const bool slotList = vtable == at + kSlotVtable;
-    if (handler != at + (slotList ? kSlotSelect : kMainMenuSelect)) { *final = true; return "unexpected menu layout"; }
+    if (vtable != at + table::kMainMenu && vtable != at + table::kSaveList) return "not a menu this test handles";
+    const bool slotList = vtable == at + table::kSaveList;
+    if (handler != at + (slotList ? fn::SaveListChosen : fn::MainMenuChosen).rva) { *final = true; return "unexpected menu layout"; }
     if (!slotList) {
         if (g_menuPressed) return "waiting for the save list";
         uint8_t hasSave = 0, entered = 0;
         if (!Read(state + kEnteredOffset, entered) || !Read(state + kHasSaveOffset, hasSave) || !entered) return "menu not entered";
         if (!hasSave) { *final = true; return "no save available"; }
         g_menuPressed = true;
-        Press(state, handler, 0);
+        Press(state, fn::MainMenuChosen, 0);
         return "continue pressed";
     }
     if (!g_slotSeenAt) g_slotSeenAt = now ? now : 1;
     if (now - g_slotSeenAt < kSlotSettleMs) return "save list loading";
     int index = 0, slot = 0;
     float percent = 0;
-    if (const char* why = LeastCompleteSave(at, state, &index, &slot, &percent)) { *final = true; return why; }
+    if (const char* why = ChooseSave(state, &index, &slot, &percent)) { *final = true; return why; }
     g_slotPressed = true;
     char note[96];
     snprintf(note, sizeof note, "save slot %d, %.1f%% complete (%s), list index %d", slot, percent,
              ConfiguredSlot() ? "configured" : "least of the saves", index);
     g_runner.Note(note);
     Log("selftest: %s", note);
-    Press(state, handler, index);
+    Press(state, fn::SaveListChosen, index);
     return "save pressed";
 }
 
@@ -194,8 +189,7 @@ void Open(HMODULE module) {
 void Tick(uint32_t now, bool captureOk, bool slot0Busy) {
     if (g_runner.verdict() != Verdict::running) return;
     if (captureOk) sceneprobe::Sample(sceneprobe::Place::tick);
-    static const uint8_t* base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
-    static const bool supported = game::Matches(base);
+    static const bool supported = game::Matches(reinterpret_cast<const uint8_t*>(Base()));
     if (supported) background::Mute();
     static bool skippedUnsupported = false;
     if (!supported && !skippedUnsupported) {
@@ -206,7 +200,7 @@ void Tick(uint32_t now, bool captureOk, bool slot0Busy) {
         g_menuTriedAt = now;
         bool final = false;
         static const char* lastWhy = "";
-        const char* why = LeaveMenus(base, now, &final);
+        const char* why = LeaveMenus(now, &final);
         if (why && strcmp(why, lastWhy)) Log("selftest: menu: %s", why);
         lastWhy = why ? why : "";
         if (final) { g_slotPressed = true; g_runner.Skip(why); }

@@ -37,7 +37,7 @@ float Away(const Vector& a, const Vector& b) {
 }  // namespace
 
 void Log(float within) {
-    const uintptr_t manager = Function<uintptr_t (__cdecl*)()>(0x308570)();
+    const uintptr_t manager = fn::MarkupLists();
     float home[3];
     stage::FromHome(0, 0, home);
     uint32_t seen = 0;
@@ -47,17 +47,16 @@ void Log(float within) {
             const uint32_t flags = Get<uint32_t>(box + 0x28);
             const char* kind = Kind(flags);
             if (!kind || !Get<uint32_t>(box + 0x20)) continue;
-            void* self = reinterpret_cast<void*>(box);
             const uint32_t stream = Get<uint32_t>(box + 0x48);
-            const bool usable = Function<bool (__thiscall*)(void*)>(0x30be60)(self) && !(stream && Get<uint8_t>(stream + 9));
+            const bool usable = fn::MarkupIsOn(box) && !(stream && Get<uint8_t>(stream + 9));
             const int segments = flags & kRope ? 1 : Get<int>(box + 0x40);
             for (int i = 0; i < segments; ++i) {
                 Vector a, b, out{};
-                if (!Function<bool (__thiscall*)(void*, int, Vector*, Vector*)>(0x309f00)(self, i, &a, &b)) break;
+                if (!fn::MarkupSegment(box, i, &a, &b)) break;
                 if (Away(a, b) > within) continue;
                 char faces[24] = "";
                 if (flags & kLedge) {
-                    Function<Vector* (__thiscall*)(void*, Vector*, int)>(0x309080)(self, &out, i);
+                    fn::MarkupFacing(box, &out, i);
                     snprintf(faces, sizeof faces, ", faces %.0f", double(atan2f(out.y, out.x) * hands::kDegrees));
                 }
                 ::Log("ledges: %s %x part %d, %.0f %.0f %.0f to %.0f %.0f %.0f from home%s%s", kind, unsigned(box), i,

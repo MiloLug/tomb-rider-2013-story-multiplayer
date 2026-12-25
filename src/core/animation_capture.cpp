@@ -1,6 +1,10 @@
 #include "core/animation_capture.h"
+#include "core/addresses.h"
 
 namespace animation {
+
+namespace at = engine::at;
+
 namespace {
 struct Memory {
     game::ReadFn read; void* context;
@@ -13,17 +17,17 @@ struct Memory {
 }
 bool ReadRig(game::ReadFn read, void* context, uint32_t base, uint32_t instance, Rig& out) {
     out = {};
-    if (base > UINT32_MAX - 0x24c2000 || !instance || instance > UINT32_MAX - 0xd0) return false;
+    if (base > UINT32_MAX - at::kImageSize || !instance || instance > UINT32_MAX - 0xd0) return false;
     Memory m{read, context};
     Rig r; r.instance = instance;
     uint32_t salt, modelArray, count, skeleton;
     uint16_t modelCount, flags;
     int8_t modelIndex;
-    if (!m.Get(instance + 0x50, r.index) || r.index >= 3000 || !m.Get(instance + 0x54, r.salt) || !r.salt ||
+    if (!m.Get(instance + 0x50, r.index) || r.index >= at::kInstanceMax || !m.Get(instance + 0x54, r.salt) || !r.salt ||
         !m.Get(instance + 0x5e, flags) || (flags & 1) ||
         !m.Get(instance + 0x40, r.object) || !r.object || r.object > UINT32_MAX - 0x50) return false;
-    const uint32_t mesh = base + 0xdd6490 + r.index*0x40;
-    r.transform = base + 0xa0ec10 + r.index*0x80;
+    const uint32_t mesh = base + at::kMeshes + r.index*at::kMeshSize;
+    r.transform = base + at::kTransforms + r.index*at::kTransformSize;
     if (!m.Get(mesh + 0x3c, salt) || salt != r.salt || !m.Get(r.transform + 0x74, salt) || salt != r.salt ||
         !m.Get(mesh + 0x14, modelIndex) || modelIndex < 0 || !m.Get(r.object + 0x2e, modelCount) ||
         modelIndex >= modelCount || !m.Get(r.object + 0xc, r.objectId) || !r.objectId ||
@@ -43,11 +47,11 @@ bool Capture(game::ReadFn read, void* context, uint32_t base, const coop::Snapsh
     const char* unused = nullptr;
     const char*& why = reason ? *reason : unused;
     why = "no player state";
-    if (!(state.flags & coop::Playing) || !coop::Valid(state) || base > UINT32_MAX - 0x24c2000) return false;
+    if (!(state.flags & coop::Playing) || !coop::Valid(state) || base > UINT32_MAX - at::kImageSize) return false;
     Memory m{read, context};
     uint32_t manager, array, player, instance, identity, after;
     why = "player changed";
-    if (!m.Get(base + 0x20c96d8, manager) || !manager || manager > UINT32_MAX - 12 ||
+    if (!m.Get(base + at::kPlayers, manager) || !manager || manager > UINT32_MAX - 12 ||
         !m.Get(manager + 8, array) || !m.Get(array, player) || !player || player > UINT32_MAX - 0x3170 ||
         !m.Get(player + 0x230c, instance) || !instance || instance > UINT32_MAX - 0xd0 ||
         !m.Get(instance + 0x48, identity) || identity != state.instance) return false;

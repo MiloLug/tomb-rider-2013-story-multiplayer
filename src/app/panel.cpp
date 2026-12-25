@@ -67,6 +67,51 @@ void SceneText(Text& text, const View& v, uint32_t now) {
     }
 }
 
+void OwnDetails(Text& text, const View& v) {
+    if (v.local.flags & coop::Playing) {
+        text.Add(L"You: %hs  XYZ %.0f %.0f %.0f", v.local.area,
+                 v.local.position[0], v.local.position[1], v.local.position[2]);
+        if (v.local.flags & coop::Checkpoint)
+            text.Add(L"CP %d:%d | %hs", v.local.checkpointUnit, v.local.checkpoint, models::Status());
+        else text.Add(L"Checkpoint unavailable | %hs", models::Status());
+    } else text.Add(L"You: unavailable (%hs)", v.captureReason);
+    if (v.peers.connected() && npcs::Alive()) {
+        const auto& claim = v.world.claim();
+        if (claim.deciding()) text.Add(L"Enemies: %d, this game decides", npcs::Alive());
+        else if (claim.decider()) text.Add(L"Enemies: %d, %u shared, %u could not be created", npcs::Alive(),
+                                           unsigned(v.world.book().paired()), unsigned(v.world.book().missing()));
+    }
+}
+
+// A friend, and with details a second line of where they are.
+void PeerLine(Text& text, const View& v, int i, bool details, uint32_t now) {
+    const auto& link = v.peers.at(i);
+    const wchar_t* states[] = {L"idle", L"calling", L"F7 accept / F8 dismiss",
+                              L"connected", L"lost", L"no answer"};
+    wchar_t name[64] = L"";
+    steam::Name(link.peer(), name, 64);
+    steam::Session session{};
+    const bool known = steam::GetSession(link.peer(), &session);
+    if (link.peerProtocol()) text.Add(L"%ls: incompatible v%u", name, link.peerProtocol());
+    else if (known && session.error) text.Add(L"%ls: Steam error %u", name, session.error);
+    else if (link.state() == coop::State::connected)
+        text.Add(L"%d %ls: %ls, %d ms", i + 1, name,
+                 known && session.active ? (session.relay ? L"relay" : L"direct") : L"connected",
+                 link.pingMs());
+    else text.Add(L"%ls: %ls", name, states[int(link.state())]);
+    if (details && link.state() == coop::State::connected) {
+        const auto* remote = link.peerSnapshot(now);
+        if (!remote) text.Add(L"  menu/loading or stale state");
+        else if (!coop::SameArea(v.local, *remote)) text.Add(L"  other area: %hs", remote->area);
+        else {
+            text.Add(L"  %.0f units, Z %+.0f | %ls | CP %d:%d", Distance(remote->position, v.local.position), remote->position[2] - v.local.position[2],
+                     remote->flags & coop::Dead ? L"dead" : remote->flags & coop::Paused ? L"paused" : L"alive",
+                     remote->flags & coop::Checkpoint ? remote->checkpointUnit : -1,
+                     remote->flags & coop::Checkpoint ? remote->checkpoint : -1);
+        }
+    }
+}
+
 void Status(Text& text, const View& v, uint32_t now) {
     if (!v.ready) {
         text.Add(L"offline (Steam not ready)");
@@ -79,65 +124,25 @@ void Status(Text& text, const View& v, uint32_t now) {
     text.Add(L"%d/4 connected | Models %d, animated %d (%ls)", v.peers.connected() + 1, models::Visible(), models::Animated(), shown);
     SceneText(text, v, now);
     const bool details = v.details && v.selected < 0;
-    if (details) {
-        if (v.local.flags & coop::Playing) {
-            text.Add(L"You: %hs  XYZ %.0f %.0f %.0f", v.local.area,
-                     v.local.position[0], v.local.position[1], v.local.position[2]);
-            if (v.local.flags & coop::Checkpoint)
-                text.Add(L"CP %d:%d | %hs", v.local.checkpointUnit, v.local.checkpoint, models::Status());
-            else text.Add(L"Checkpoint unavailable | %hs", models::Status());
-        } else text.Add(L"You: unavailable (%hs)", v.captureReason);
-        if (v.peers.connected() && npcs::Alive()) {
-            const auto& claim = v.world.claim();
-            if (claim.deciding()) text.Add(L"Enemies: %d, this game decides", npcs::Alive());
-            else if (claim.decider()) text.Add(L"Enemies: %d, %u shared, %u could not be created", npcs::Alive(),
-                                               unsigned(v.world.book().paired()), unsigned(v.world.book().missing()));
-        }
-    }
+    if (details) OwnDetails(text, v);
     if (v.full) text.Add(L"All 3 peer slots occupied; F8 disconnect");
-    const wchar_t* states[] = {L"idle", L"calling", L"F7 accept / F8 dismiss",
-                              L"connected", L"lost", L"no answer"};
     // Put the invitation F7 will accept first, then every other occupied slot.
     for (int pass = 0; pass < 2; ++pass) for (int i = 0; i < coop::kMaxPeers; ++i) {
         const auto& link = v.peers.at(i);
         if (!link.peer() || ((&link == v.ringing) != (pass == 0))) continue;
-        wchar_t name[64] = L"";
-        steam::Name(link.peer(), name, 64);
-        steam::Session session{};
-        const bool known = steam::GetSession(link.peer(), &session);
-        if (link.peerProtocol()) text.Add(L"%ls: incompatible v%u", name, link.peerProtocol());
-        else if (known && session.error) text.Add(L"%ls: Steam error %u", name, session.error);
-        else if (link.state() == coop::State::connected)
-            text.Add(L"%d %ls: %ls, %d ms", i + 1, name,
-                     known && session.active ? (session.relay ? L"relay" : L"direct") : L"connected",
-                     link.pingMs());
-        else text.Add(L"%ls: %ls", name, states[int(link.state())]);
-        if (details && link.state() == coop::State::connected) {
-            const auto* remote = link.peerSnapshot(now);
-            if (!remote) text.Add(L"  menu/loading or stale state");
-            else if (!coop::SameArea(v.local, *remote)) text.Add(L"  other area: %hs", remote->area);
-            else {
-                const float dx = remote->position[0] - v.local.position[0];
-                const float dy = remote->position[1] - v.local.position[1];
-                const float dz = remote->position[2] - v.local.position[2];
-                text.Add(L"  %.0f units, Z %+.0f | %ls | CP %d:%d", sqrtf(dx*dx + dy*dy + dz*dz), dz,
-                         remote->flags & coop::Dead ? L"dead" : remote->flags & coop::Paused ? L"paused" : L"alive",
-                         remote->flags & coop::Checkpoint ? remote->checkpointUnit : -1,
-                         remote->flags & coop::Checkpoint ? remote->checkpoint : -1);
-            }
-        }
+        PeerLine(text, v, i, details, now);
     }
 }
 
-void FriendList(Text& text, const View& v) {
-    if (v.selected < 0) {
+void KeyHelp(Text& text) {
 #ifdef TRCOOP_DEV
-        text.Add(L"F4 kill F6 friends F8 hang up F9 details F10 models F11 preview");
+    text.Add(L"F4 kill F6 friends F8 hang up F9 details F10 models F11 preview");
 #else
-        text.Add(L"F6 friends F8 hang up F9 details");
+    text.Add(L"F6 friends F8 hang up F9 details");
 #endif
-        return;
-    }
+}
+
+void FriendList(Text& text, const View& v) {
     if (!v.friendCount) {
         text.Add(L"no friends online (F6 close)");
         return;
@@ -165,7 +170,8 @@ void Show(const View& v, uint32_t now) {
         if (fabsf(dx) > 1 || fabsf(dy) > 1) continue;
         panel.blips[i] = {int(dx * 1000), int(dy * 1000), true, (remote->flags & coop::Dead) != 0};
     }
-    if (v.ready) FriendList(text, v);
+    if (v.ready && v.selected < 0) KeyHelp(text);
+    else if (v.ready) FriendList(text, v);
     text.Add(L"trcoop v%u %hs", coop::kProtocol, EXPANDED_TEXT_OF(BUILD_ID));
     overlay::Publish(panel);
 }

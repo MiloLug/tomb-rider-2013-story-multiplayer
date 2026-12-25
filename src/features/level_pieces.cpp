@@ -30,8 +30,8 @@ bool g_wanted, g_arrived, g_ordered;
 uint32_t g_borrowed[4096];  // objects standing in the added pieces
 size_t g_borrowedCount;
 
-uintptr_t UnitOf(uint32_t id) { return Function<uintptr_t (__cdecl*)(uint32_t)>(0x316ad0)(id); }
-void* Manager() { return Function<void* (__cdecl*)()>(0x322e90)(); }
+uintptr_t UnitOf(uint32_t id) { return fn::UnitWithId(id); }
+uintptr_t Manager() { return fn::PieceManager(); }
 bool AnyLoan() {
     for (const Loan& l : g_loans) if (l.layers.active()) return true;
     return false;
@@ -272,15 +272,15 @@ void Update(const coop::SceneInput& in, State state) {
 }
 
 void ReadAll(coop::PiecesEvent& out) {
+    static_assert(at::kUnitMax == coop::kUnitMax);
     out = {};
-    for (size_t i = 0; i < coop::kUnitMax; ++i) {
-        const uintptr_t unit = Base() + 0x1dc7c00 + i * 0xe4;
+    AnyUnit([&](uintptr_t unit) {
         coop::UnitPieces& to = out.units[out.count];
-        if ((Get<uint8_t>(unit + 8) & 0x7f) != 2) continue;
         to.unit = Get<uint32_t>(unit);
         if (to.unit <= 0xffff && ReadLayers(to.unit, Kind::shown, to.layers)) ++out.count;
         else to = {};
-    }
+        return false;
+    });
 }
 
 bool ReadLayers(uint32_t id, Kind which, coop::LayerSet& out) {
@@ -289,11 +289,11 @@ bool ReadLayers(uint32_t id, Kind which, coop::LayerSet& out) {
 }
 int Count(uint32_t id) {
     const uintptr_t unit = UnitOf(id);
-    return unit ? Get<int>(Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x2c) + 0xdb4) : 0;
+    return unit ? Get<int>(DataOfUnit(unit) + 0xdb4) : 0;
 }
 void Switch(uint32_t unit, int layer, coop::LayerLoan::Do what) {
-    const uint32_t call = what == coop::LayerLoan::Do::on ? 0x322790 : what == coop::LayerLoan::Do::hide ? 0x323060 : 0x322ba0;
-    if (void* manager = Manager()) Function<void (__thiscall*)(void*, int, int)>(call)(manager, int(unit), layer);
+    const auto& call = what == coop::LayerLoan::Do::on ? fn::ShowPiece : what == coop::LayerLoan::Do::hide ? fn::HidePiece : fn::DropPiece;
+    if (const uintptr_t manager = Manager()) call(manager, int(unit), layer);
 }
 
 }  // namespace pieces

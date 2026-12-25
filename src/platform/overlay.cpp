@@ -49,27 +49,8 @@ uint32_t Convert(uint32_t bgrx, DXGI_FORMAT format) {
     return 0xff000000u | bgrx;
 }
 
-// GDI renders the panel so that any Steam name draws with the system font fallback.
-void Upload(ID3D11DeviceContext* context, const Panel& panel) {
+void Paint(HDC dc, const Panel& panel) {
     const int w = g_cache.width, h = g_cache.height, text = g_cache.textHeight;
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof info.bmiHeader;
-    info.bmiHeader.biWidth = w;
-    info.bmiHeader.biHeight = -h;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HDC dc = CreateCompatibleDC(nullptr);
-    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!bitmap) {
-        DeleteDC(dc);
-        return;
-    }
-    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
-    HFONT font = CreateFontW(-text, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    HGDIOBJ oldFont = SelectObject(dc, font);
-
     RECT all{0, 0, w, h};
     HBRUSH back = CreateSolidBrush(RGB(16, 16, 16));
     FillRect(dc, &all, back);
@@ -105,6 +86,30 @@ void Upload(ID3D11DeviceContext* context, const Panel& panel) {
         RECT line{square.right + pad, pad + i * (text + 4), w - pad, pad + (i + 1) * (text + 4)};
         DrawTextW(dc, panel.lines[i], -1, &line, DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
+}
+
+// GDI renders the panel so that any Steam name draws with the system font fallback.
+void Upload(ID3D11DeviceContext* context, const Panel& panel) {
+    const int w = g_cache.width, h = g_cache.height;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap) {
+        DeleteDC(dc);
+        return;
+    }
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    HFONT font = CreateFontW(-g_cache.textHeight, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    HGDIOBJ oldFont = SelectObject(dc, font);
+
+    Paint(dc, panel);
     GdiFlush();
 
     uint32_t* pixels = static_cast<uint32_t*>(bits);

@@ -39,7 +39,6 @@ STEAM_FUNCTIONS(DECLARE)
 constexpr int kFriendFlagImmediate = 0x04;
 constexpr int kSendUnreliable = 0;
 constexpr int kSendReliable = 2;
-constexpr int kChannel = 7;  // the game reads no Steam P2P channel
 constexpr int kSessionRequestId = 1202;
 
 struct FriendGameInfo {
@@ -149,43 +148,15 @@ int ListFriends(Friend* out, int max) {
 
 bool IsFriend(uint64_t id) { return SteamAPI_ISteamFriends_HasFriend(g_friends, id, kFriendFlagImmediate); }
 
-void Send(uint64_t to, const void* data, uint32_t size, bool reliable) {
-    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, reliable ? kSendReliable : kSendUnreliable,
-                                            kChannel);
+void Send(Channel channel, uint64_t to, const void* data, uint32_t size, bool reliable) {
+    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, reliable ? kSendReliable : kSendUnreliable, int(channel));
 }
 
-bool Read(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
+bool Read(Channel channel, uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
     uint32_t waiting = 0;
-    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel)) return false;
+    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, int(channel))) return false;
     // A larger packet is truncated and fails the size check downstream.
-    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel);
-}
-
-void SendPose(uint64_t to, const void* data, uint32_t size) {
-    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, kSendUnreliable, kChannel + 1);
-}
-bool ReadPose(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
-    uint32_t waiting = 0;
-    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel + 1)) return false;
-    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 1);
-}
-
-void SendEvent(uint64_t to, const void* data, uint32_t size) {
-    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, kSendReliable, kChannel + 2);
-}
-bool ReadEvent(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
-    uint32_t waiting = 0;
-    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel + 2)) return false;
-    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 2);
-}
-
-void SendNpcs(uint64_t to, const void* data, uint32_t size) {
-    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, kSendUnreliable, kChannel + 3);
-}
-bool ReadNpcs(uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {
-    uint32_t waiting = 0;
-    if (!SteamAPI_ISteamNetworking_IsP2PPacketAvailable(g_networking, &waiting, kChannel + 3)) return false;
-    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, kChannel + 3);
+    return SteamAPI_ISteamNetworking_ReadP2PPacket(g_networking, buffer, capacity, size, from, int(channel));
 }
 
 uint64_t Self() { return g_self; }

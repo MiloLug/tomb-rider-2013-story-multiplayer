@@ -3,22 +3,13 @@
 #include <stdint.h>
 #include <string.h>
 #include <windows.h>
+#include "engine/addresses.h"
 
-// Guarded reads and entry points of the running game, shared by the modules that act on the engine.
-// Addresses are RVAs of Steam build 9573671; check game::Matches first.
+// Guarded reads and shared calls of the running game, for the modules that act on the engine. Check game::Matches first.
 namespace engine {
 
 constexpr uint16_t kRemoving = 0x1, kCinematicActor = 0x10, kPlayer = 0x400, kNpc = 0x800, kCorpse = 0x4000;
-constexpr uint32_t kInstancePool = 0x1d249e0, kInstanceStride = 0xd0, kInstanceMax = 3000, kFirstInstance = 0x1dbcff8;
 
-struct alignas(16) Vector { float x, y, z, w; };
-
-inline uintptr_t Base() {
-    static const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    return base;
-}
-// One file cannot use the same parameter types with both __cdecl and __thiscall: the compiler mangles them alike.
-template<class Fn> Fn Function(uint32_t rva) { return reinterpret_cast<Fn>(Base() + rva); }
 // Pointers of the game go stale across level loads: a bad one fails instead of faulting. The first parameter is a reader's context.
 inline bool ReadBytes(void*, uint32_t address, void* out, size_t size) {
     SIZE_T got = 0;
@@ -38,8 +29,19 @@ template<size_t N> bool SameBytes(const uint8_t* base, const Signature (&signatu
 uintptr_t LaraPlayer();
 uintptr_t LaraInstance();
 
+// Of an instance.
+inline uint16_t FlagsOf(uintptr_t instance) { return Get<uint16_t>(instance + 0x5e); }
+inline uint32_t InstanceId(uintptr_t instance) { return Get<uint32_t>(instance + 0x44); }
+inline uint64_t HandleOf(uintptr_t instance) { return Get<uint64_t>(instance + 0x50); }
+inline uint64_t PoolKey(uintptr_t instance) { return Get<uint64_t>(instance + 0xc8); }  // the handle, as the pool keeps it
+inline uint32_t ObjectNumber(uintptr_t instance) { return Get<uint32_t>(Get<uint32_t>(instance + 0x40) + 0xc); }
+inline uintptr_t DrawableEntry(uintptr_t instance) { return Base() + at::kDrawables + Get<uint32_t>(instance + 0x50) * at::kDrawableSize; }
+inline uintptr_t MeshEntry(uintptr_t instance) { return Base() + at::kMeshes + Get<uint32_t>(instance + 0x50) * at::kMeshSize; }
+
 uintptr_t FindInstance(uint32_t id);      // 0 when gone
-uintptr_t Health(uintptr_t instance);     // its health component; hit points at +0x18
+uintptr_t InstanceOf(uint64_t handle);    // 0 when gone
+uintptr_t Health(uintptr_t instance);     // its health component
+inline int HitPoints(uintptr_t health) { return Get<int>(health + 0x18); }
 void Place(uintptr_t instance, Vector to);
 void KeepFromSave(uintptr_t instance);
 uint8_t* KeptSave(size_t& size);          // the copy of the last save the game keeps in memory, a list of blocks; size 0: none
@@ -47,6 +49,15 @@ void WriteSaveAgain();                    // the kept copy, into the player's fi
 bool SceneRuns();                         // the game's current cutscene, whoever asked for it
 uintptr_t SceneHandler();                 // of that scene, also of one that is only prepared; 0 for none
 bool SceneIsRead(uintptr_t handler);      // its actors and cameras are known
+inline bool ScenePlays(uintptr_t handler) { return Get<uint8_t>(handler + 0x10d); }
+inline bool SceneIsOver(uintptr_t handler) { return Get<uint8_t>(handler + 0x38); }
+inline int SceneFrame(uintptr_t handler) { return Get<int>(handler + 0x2c); }
+inline int SceneLength(uintptr_t handler) { return Get<int>(handler + 0x30); }
+inline int ActorCount(uintptr_t handler) { return Get<int>(handler + 0x64); }
+inline uintptr_t ActorEntry(uintptr_t handler, int index) { return Get<uint32_t>(handler + 0x68) + uint32_t(index) * 0xc0; }
+inline uintptr_t StreamOf(uintptr_t reference) { return fn::SceneStream(Get<uint32_t>(reference + 4)); }
+inline int StreamState(uintptr_t stream) { return Get<int>(stream + 0x88); }
+inline uintptr_t StreamHandler(uintptr_t stream) { return Get<uint32_t>(stream + 0x3cf0); }
 bool SceneTakesPlayer(uintptr_t handler);  // it directs Lara or the camera
 
 struct Callback { void* const* table; };  // table[0]: void __fastcall (Callback*, void*)
@@ -57,14 +68,32 @@ bool KnownObject(uint32_t id);
 
 // Calls visit(instance address, flags) for every live instance.
 template<class Visit> void EachInstance(Visit visit) {
-    uint16_t index = Get<uint16_t>(Base() + kFirstInstance);
-    for (uint32_t n = 0; index < kInstanceMax && n < kInstanceMax; ++n) {
-        const uintptr_t instance = Base() + kInstancePool + index * kInstanceStride;
+    uint16_t index = Get<uint16_t>(Base() + at::kFirstInstance);
+    for (uint32_t n = 0; index < at::kInstanceMax && n < at::kInstanceMax; ++n) {
+        const uintptr_t instance = Base() + at::kInstances + index * at::kInstanceSize;
         const uint16_t next = Get<uint16_t>(instance + 0xc2);
-        visit(instance, Get<uint16_t>(instance + 0x5e));
+        visit(instance, FlagsOf(instance));
         index = next;
     }
 }
+
+// visit(handler, stream) of every scene that is prepared or plays; true once it says so.
+template<class Visit> bool AnyScene(Visit visit) {
+    uintptr_t stream = Get<uint32_t>(Base() + at::kSceneStreams);
+    for (int i = 0; stream && i < 64; ++i, stream = Get<uint32_t>(stream + 0x84))
+        if (const uintptr_t handler = StreamHandler(stream); handler && visit(handler, stream)) return true;
+    return false;
+}
+
+// visit(unit) of every level unit that is loaded; true once it says so. The unit begins with its id.
+template<class Visit> bool AnyUnit(Visit visit) {
+    for (uint32_t i = 0; i < at::kUnitMax; ++i) {
+        const uintptr_t unit = Base() + at::kUnits + i * at::kUnitSize;
+        if ((Get<uint8_t>(unit + 8) & 0x7f) == 2 && visit(unit)) return true;
+    }
+    return false;
+}
+inline uintptr_t DataOfUnit(uintptr_t unit) { return Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x2c); }
 
 // Replaces a function pointer in the exe's read-only data. False, with nothing changed, unless the slot holds expectedRva.
 bool SwapSlot(uint32_t slotRva, uint32_t expectedRva, void* replacement);

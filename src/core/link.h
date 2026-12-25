@@ -29,6 +29,8 @@ struct Packet {
 };
 static_assert(sizeof(Packet) == 184 && offsetof(Packet, snapshot) == 24, "wire size; bump kProtocol on change");
 
+bool WellFormed(const Packet& packet);  // its fields; magic and protocol are the caller's
+
 using SendFn = void (*)(void* ctx, uint64_t to, const Packet& packet);
 
 // Feed Receive only with packets from Steam friends: any of them can make it ring.

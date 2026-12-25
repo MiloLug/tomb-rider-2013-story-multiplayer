@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "app/panel.h"
+#include "engine/engine.h"
 #include "engine/game.h"
 #include "features/items.h"
 #include "core/link.h"
@@ -34,14 +35,13 @@ bool ToSimulated(uint64_t, int, const void*, size_t) { return false; }
 #endif
 
 void SendPacket(void*, uint64_t to, const coop::Packet& packet) {
-    if (ToSimulated(to, 7, &packet, sizeof packet)) return;
-    steam::Send(to, &packet, sizeof packet, packet.type == coop::Msg::hangup);
+    if (ToSimulated(to, int(steam::Channel::control), &packet, sizeof packet)) return;
+    steam::Send(steam::Channel::control, to, &packet, sizeof packet, packet.type == coop::Msg::hangup);
 }
 
 void SendWorld(void*, uint64_t to, bool reliable, const void* data, size_t size) {
-    if (ToSimulated(to, reliable ? 9 : 10, data, size)) return;
-    if (reliable) steam::SendEvent(to, data, uint32_t(size));
-    else steam::SendNpcs(to, data, uint32_t(size));
+    const auto channel = reliable ? steam::Channel::event : steam::Channel::npcs;
+    if (!ToSimulated(to, int(channel), data, size)) steam::Send(channel, to, data, uint32_t(size), reliable);
 }
 
 coop::Peers g_peers(SendPacket, nullptr);
@@ -124,16 +124,16 @@ void Receive(uint32_t now) {
     unsigned char buffer[sizeof(coop::Packet)];
     uint64_t from = 0;
     uint32_t size = 0;
-    for (int i = 0; i < kReadsPerTick && steam::Read(&from, buffer, sizeof buffer, &size); i++)
+    for (int i = 0; i < kReadsPerTick && steam::Read(steam::Channel::control, &from, buffer, sizeof buffer, &size); i++)
         if (steam::IsFriend(from)) g_peers.Receive(from, buffer, size, now);
     unsigned char pose[sizeof(animation::Chunk)];
-    for (int i = 0; i < 64 && steam::ReadPose(&from, pose, sizeof pose, &size); ++i)
+    for (int i = 0; i < 64 && steam::Read(steam::Channel::pose, &from, pose, sizeof pose, &size); ++i)
         if (steam::IsFriend(from)) models::ReceivePose(g_peers, from, pose, size, now);
     unsigned char list[sizeof(coop::NpcMessage)];
-    for (int i = 0; i < kEventsPerTick && steam::ReadNpcs(&from, list, sizeof list, &size); ++i)
+    for (int i = 0; i < kEventsPerTick && steam::Read(steam::Channel::npcs, &from, list, sizeof list, &size); ++i)
         if (steam::IsFriend(from)) g_world.ReceiveNpcs(g_peers, from, list, size, now);
     unsigned char event[sizeof(coop::EventMessage)];
-    for (int i = 0; i < kEventsPerTick && steam::ReadEvent(&from, event, sizeof event, &size); ++i)
+    for (int i = 0; i < kEventsPerTick && steam::Read(steam::Channel::event, &from, event, sizeof event, &size); ++i)
         if (steam::IsFriend(from)) ReceiveEvent(from, event, size, now);
 }
 
@@ -142,7 +142,7 @@ void ReceiveSimulated(uint32_t now) {
     simpeer::Tick(now, g_local);
     static animation::Frame pose;
     if (models::LocalPose(now, pose)) simpeer::Pose(now, pose);
-    while (const uint64_t id = simpeer::WantsCall()) g_peers.Call(id, now);
+    while (const uint64_t id = simpeer::TakeCall()) g_peers.Call(id, now);
     unsigned char buffer[sizeof(coop::NpcMessage)];
     uint32_t size = 0;
     uint64_t from = 0;
@@ -172,54 +172,64 @@ void SendPose(uint32_t now) {
         if (distance > models::kKeepRange*models::kKeepRange) continue;
         animation::Chunk chunk;
         for (int part = 0; part < animation::Parts(frame.count); ++part)
-            if (animation::MakeChunk(frame, sequence, part, chunk)) steam::SendPose(link.peer(), &chunk, sizeof chunk);
+            if (animation::MakeChunk(frame, sequence, part, chunk)) steam::Send(steam::Channel::pose, link.peer(), &chunk, sizeof chunk, false);
     }
 }
 
-bool Shooting(uint32_t now) {
-    static const uint8_t* base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
-    static const bool supported = [] {
-        const bool ok = game::Matches(base);
+// False: another exe, of which nothing may be read.
+bool KnownBuild() {
+    static const bool known = [] {
+        const bool ok = game::Matches(reinterpret_cast<const uint8_t*>(engine::Base()));
         Log("game: %s", ok ? "known build, shot detection on" : "unknown build, shot detection off");
         return ok;
     }();
-    if (!supported) { g_local = {}; g_capture.reason = "unsupported-build"; return false; }
-    static uint32_t sampledAt = now - coop::kSendEveryMs;
-    if (now - sampledAt >= coop::kSendEveryMs) {
-        sampledAt = now;
-        if (game::ReadSnapshot(base, &g_local, &g_capture) && (g_local.flags & coop::Playing)) {
-            if (scenes::TakesPlayer()) g_local.flags |= coop::InScene;
-            if (!(g_local.flags & coop::Dead) && scenes::Busy()) g_local.flags |= coop::Busy;
-        }
-        static game::CaptureInfo lastCapture;
-        if (strcmp(lastCapture.reason, g_capture.reason) || lastCapture.failedAddress != g_capture.failedAddress ||
-            lastCapture.mainState != g_capture.mainState || lastCapture.levelDone != g_capture.levelDone ||
-            lastCapture.mode != g_capture.mode) {
-            Log("capture: %s read-failure 0x%08x main %u levelDone %u mode %u", g_capture.reason,
-                g_capture.failedAddress, g_capture.mainState, g_capture.levelDone, g_capture.mode);
-            lastCapture = g_capture;
-        }
-        static coop::Snapshot last;
-        static uint32_t loggedAt;
-        static bool first = true;
-        if (first || last.flags != g_local.flags || last.instance != g_local.instance ||
-            last.checkpoint != g_local.checkpoint || last.checkpointUnit != g_local.checkpointUnit ||
-            strcmp(last.area, g_local.area) != 0 ||
-            ((g_local.flags & coop::Playing) && now - loggedAt >= 5000)) {
-            Log("snapshot: flags %u area %s instance %u pos %.1f %.1f %.1f yaw %.3f checkpoint %d:%d",
-                g_local.flags, g_local.area, g_local.instance, g_local.position[0], g_local.position[1],
-                g_local.position[2], g_local.yaw, g_local.checkpointUnit, g_local.checkpoint);
-            first = false; last = g_local; loggedAt = now;
-        }
-    }
+    return known;
+}
 
+void LogCapture() {
+    static game::CaptureInfo last;
+    if (!strcmp(last.reason, g_capture.reason) && last.failedAddress == g_capture.failedAddress &&
+        last.mainState == g_capture.mainState && last.levelDone == g_capture.levelDone && last.mode == g_capture.mode) return;
+    Log("capture: %s read-failure 0x%08x main %u levelDone %u mode %u", g_capture.reason,
+        g_capture.failedAddress, g_capture.mainState, g_capture.levelDone, g_capture.mode);
+    last = g_capture;
+}
+
+void LogLocal(uint32_t now) {
+    static coop::Snapshot last;
+    static uint32_t loggedAt;
+    static bool first = true;
+    if (!first && last.flags == g_local.flags && last.instance == g_local.instance &&
+        last.checkpoint == g_local.checkpoint && last.checkpointUnit == g_local.checkpointUnit &&
+        !strcmp(last.area, g_local.area) && !((g_local.flags & coop::Playing) && now - loggedAt >= 5000)) return;
+    Log("snapshot: flags %u area %s instance %u pos %.1f %.1f %.1f yaw %.3f checkpoint %d:%d",
+        g_local.flags, g_local.area, g_local.instance, g_local.position[0], g_local.position[1],
+        g_local.position[2], g_local.yaw, g_local.checkpointUnit, g_local.checkpoint);
+    first = false; last = g_local; loggedAt = now;
+}
+
+void SampleLocal(uint32_t now) {
+    static uint32_t sampledAt = now - coop::kSendEveryMs;
+    if (now - sampledAt < coop::kSendEveryMs) return;
+    sampledAt = now;
+    if (game::ReadSnapshot(reinterpret_cast<const uint8_t*>(engine::Base()), &g_local, &g_capture) && (g_local.flags & coop::Playing)) {
+        if (scenes::TakesPlayer()) g_local.flags |= coop::InScene;
+        if (!(g_local.flags & coop::Dead) && scenes::Busy()) g_local.flags |= coop::Busy;
+    }
+    LogCapture();
+    LogLocal(now);
+}
+
+void LogRenderer() {
     static int renderer = -2;
     const int current = game::Renderer();
-    if (current != renderer) {
-        renderer = current;
-        Log("game: renderer %s", current == 1 ? "DirectX 11" : current == 0 ? "DirectX 9" : "unknown");
-    }
+    if (current == renderer) return;
+    renderer = current;
+    Log("game: renderer %s", current == 1 ? "DirectX 11" : current == 0 ? "DirectX 9" : "unknown");
+}
 
+// Lara fires a weapon, or did a moment ago.
+bool Shooting(uint32_t now) {
     uint32_t owner = 0, count = 0;
     if (!game::ReadShots(&owner, &count)) owner = count = 0;
     if (owner && owner == g_shots.owner && count != g_shots.count) Log("game: shot counter %u", count);
@@ -247,6 +257,7 @@ void LogChanges(bool ready) {
         }
     }
 }
+
 void LogWorld() {
     static uint64_t decider;
     static uint32_t area;
@@ -329,7 +340,15 @@ void Tick() {
         ReceiveSimulated(now);
 #endif
     }
-    const bool shooting = Shooting(now);
+    bool shooting = false;
+    if (KnownBuild()) {
+        SampleLocal(now);
+        LogRenderer();
+        shooting = Shooting(now);
+    } else {
+        g_local = {};
+        g_capture.reason = "unsupported-build";
+    }
 #ifdef TRCOOP_AUTOTEST
     selftest::Tick(now, (g_local.flags & coop::Playing) && !strcmp(g_capture.reason, "ok"), g_peers.at(0).peer() != 0);
 #endif

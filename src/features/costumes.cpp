@@ -1,6 +1,5 @@
 #include "features/costumes.h"
 
-#include <math.h>
 #include <string.h>
 
 #include "core/costume.h"
@@ -19,7 +18,6 @@ using namespace engine;
 using loads::MeshOf;
 using coop::Outfit;
 
-constexpr uint32_t kManager = 0x1ddca40, kDlc = 0x1e96f60;
 constexpr int kOutfitTrait = 9;  // category of the abilities that stand for costumes
 constexpr uint32_t kCheckEveryMs = 2000, kFreeEveryMs = 10000;
 constexpr uint32_t kOutfitMax = 64;
@@ -37,14 +35,14 @@ int g_denied = -1;
 uint32_t g_room;
 #endif
 
-uintptr_t Manager() { return Get<uint32_t>(Base() + kManager); }
-uint32_t LaraObject() { return Get<uint32_t>(Get<uint32_t>(LaraInstance() + 0x40) + 0xc); }
+uintptr_t Manager() { return Get<uint32_t>(Base() + at::kOutfits); }
+uint32_t LaraObject() { return ObjectNumber(LaraInstance()); }
 
 // The entry {object, name, object of the scene version, name}; a state the outfit does not have gives its first one.
 uintptr_t Entry(int number, int state) {
     const uintptr_t manager = Manager();
     if (!manager || !Get<uint32_t>(manager + 0x44) || !LaraInstance()) return 0;
-    return Function<uintptr_t (__thiscall*)(uintptr_t, int, int, int, const char*)>(0x348620)(manager, int(LaraObject()), number, state, nullptr);
+    return fn::OutfitEntry(manager, int(LaraObject()), number, state, nullptr);
 }
 // What the game's manager of costumes keeps for Lara.
 uintptr_t Record() {
@@ -74,16 +72,16 @@ template<class Visit> bool AnyCostume(Visit visit) {
 }
 // The ability that stands for a costume from a DLC; 0 for one that every game has.
 uintptr_t DlcTrait(int number) {
-    const int traits = Function<int (__cdecl*)()>(0x32e9e0)();
+    const int traits = fn::AbilityCount();
     for (int i = 0; i < traits; ++i) {
-        const uintptr_t trait = Function<uintptr_t (__cdecl*)(int)>(0x330140)(i);
+        const uintptr_t trait = fn::AbilityAt(i);
         if (trait && Get<int>(trait + 4) == kOutfitTrait && Get<uint8_t>(trait + 0x7c) && Get<uint16_t>(trait + 0x8c) == number) return trait;
     }
     return 0;
 }
 bool Owned(uintptr_t pack, uintptr_t licence) {
-    const uintptr_t dlc = Get<uint32_t>(Base() + kDlc);
-    return dlc && Function<bool (__thiscall*)(uintptr_t, uintptr_t, uintptr_t)>(0x3c9d50)(dlc, pack, licence);
+    const uintptr_t dlc = Get<uint32_t>(Base() + at::kDlc);
+    return dlc && fn::OwnsContent(dlc, pack, licence);
 }
 // As the game asks before it puts on the costume of a save.
 bool Licensed(int number) {
@@ -148,7 +146,7 @@ uint32_t Choose(const Slot& slot, uint32_t now) {
 bool Current(Outfit& out) {
     const uintptr_t manager = Manager(), lara = LaraInstance();
     return manager && lara && Get<uint32_t>(manager + 0x44) &&
-           Function<bool (__thiscall*)(uintptr_t, uintptr_t, int*, int*, bool*)>(0x3485b0)(manager, lara, &out.number, &out.state, &out.scene) && out.number >= 0;
+           fn::OutfitWorn(manager, lara, &out.number, &out.state, &out.scene) && out.number >= 0;
 }
 uint32_t ObjectFor(const Outfit& outfit) {
     if (!Manager() || !AnyCostume([&](int number, int state, uint32_t) { return number == outfit.number && state == outfit.state; })) return 0;
@@ -160,27 +158,26 @@ bool PutOn(const Outfit& outfit) {
     const uintptr_t record = Record();
     if (!record || Get<uint8_t>(record + 0x16)) return false;
     constexpr bool kReleasePreloaded = false, kOldOneGoesFirst = false;
-    Function<uint32_t (__thiscall*)(uintptr_t, uintptr_t, int, int, bool, bool, bool)>(0x348b20)
-        (Manager(), LaraInstance(), outfit.number, outfit.state, outfit.scene, kReleasePreloaded, kOldOneGoesFirst);
+    fn::ChangeOutfit(Manager(), LaraInstance(), outfit.number, outfit.state, outfit.scene, kReleasePreloaded, kOldOneGoesFirst);
     Outfit now;
     return Current(now) && now == outfit;
 }
 
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {
-        {0x3485b0, "\x55\x8b\xec\x56\x8b\x75\x08\x85\xf6\x75\x07", 11},
-        {0x348620, "\x55\x8b\xec\x53\x8b\x5d\x0c\x33\xd2\x85\xdb", 11},
-        {0x330140, "\x55\x8b\xec\x8b\x0d", 5},
-        {0x32e9e5, "\x85\xc0\x74\x04\x8b\x40\x10", 7},
-        {0x3c9d50, "\x55\x8b\xec\x8b\x45\x08\x83\xec\x08\x56\x8b\xf1", 12},
-        {0x1c8f80, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1", 10},
-        {0x1cfae0, "\x55\x8b\xec\x6a\x00\x6a\x03\x6a\x00\x6a\x00\x68", 12},
-        {0x1d55e0, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1", 10},
-        {0x348b20, "\x55\x8b\xec\x51\x56\x8b\x75\x08\x57\x8b\xf9", 11},
+        {fn::OutfitWorn.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x85\xf6\x75\x07", 11},
+        {fn::OutfitEntry.rva, "\x55\x8b\xec\x53\x8b\x5d\x0c\x33\xd2\x85\xdb", 11},
+        {fn::AbilityAt.rva, "\x55\x8b\xec\x8b\x0d", 5},
+        {fn::AbilityCount.rva + 5, "\x85\xc0\x74\x04\x8b\x40\x10", 7},
+        {fn::OwnsContent.rva, "\x55\x8b\xec\x8b\x45\x08\x83\xec\x08\x56\x8b\xf1", 12},
+        {fn::LoadedObject.rva, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1", 10},
+        {fn::RequestObject.rva, "\x55\x8b\xec\x6a\x00\x6a\x03\x6a\x00\x6a\x00\x68", 12},
+        {fn::DropObject.rva, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1", 10},
+        {fn::ChangeOutfit.rva, "\x55\x8b\xec\x51\x56\x8b\x75\x08\x57\x8b\xf9", 11},
     };
     if (!game::Matches(base)) return false;
     // The two functions that return these globals: mov eax, [address]; ret.
-    const struct { uint32_t getter, global; } globals[] = {{0x3485a0, kManager}, {0x3c9e90, kDlc}};
+    const struct { uint32_t getter, global; } globals[] = {{code::kReadOutfits, at::kOutfits}, {code::kReadDlc, at::kDlc}};
     for (const auto& g : globals) {
         uint32_t address;
         memcpy(&address, base + g.getter + 1, 4);
@@ -205,7 +202,7 @@ bool Own(coop::CostumeEvent& out) {
     if (GetCurrentThreadId() != g_thread || clothes::Lent() || scene_looks::LaraLends() || !Current(outfit)) return false;
     const uint32_t object = ObjectOfEntry(Entry(outfit.number, outfit.state));
     if (!object) return false;
-    const uintptr_t drawable = Base() + 0xc825d0 + Get<uint32_t>(LaraInstance() + 0x50) * 0x110;
+    const uintptr_t drawable = DrawableEntry(LaraInstance());
     if (!Get<uint32_t>(drawable + 0x48)) return false;  // she is changing
     static float constants[coop::kSkinBones][4];
     const uint32_t bones = Get<uint16_t>(drawable + 0x38), values = Get<uint32_t>(drawable + 0x3c);
@@ -222,7 +219,7 @@ bool Own(coop::CostumeEvent& out) {
     out.hidden = shown & ~(attachments::kPlainHair | attachments::kStrandsScalp);  // as this game draws hair, not as the friend's does
     memset(out.skin, 0, sizeof out.skin);
     for (uint32_t i = 0; i < bones; ++i)
-        for (int k = 0; k < 2; ++k) out.skin[i][k] = uint8_t(fminf(fmaxf(constants[i][k], 0.f), 1.f) * 255.f + .5f);
+        for (int k = 0; k < 2; ++k) out.skin[i][k] = costume::SkinByte(constants[i][k]);
     return true;
 }
 
@@ -252,25 +249,29 @@ bool HasRoom(uint32_t now, uint32_t mb) { return RoomMb(now) >= mb; }
 
 void SetThread() { g_thread = GetCurrentThreadId(); }
 
+#ifdef TRCOOP_AUTOTEST
+static void ListCostumes() {
+    static bool listed;
+    if (listed || !LaraObject() || !Manager()) return;
+    listed = true;
+    AnyCostume([](int number, int state, uint32_t object) {
+        char pack[40]{}, licence[40]{};
+        if (const uintptr_t trait = DlcTrait(number)) {
+            ReadBytes(nullptr, Get<uint32_t>(trait + 0x80), pack, sizeof pack - 1);
+            ReadBytes(nullptr, Get<uint32_t>(trait + 0x84), licence, sizeof licence - 1);
+        }
+        Log("costumes: outfit %d state %d is object %u, pack '%s' licence '%s', %s", number, state, object, pack, licence,
+            Licensed(number) ? "owned" : "not owned");
+        return false;
+    });
+    const auto made = reinterpret_cast<uintptr_t>("no such licence");
+    Log("costumes: a licence that does not exist is %s", Owned(made, made) ? "owned" : "not owned");
+}
+#endif
 void Tick(uint32_t now) {
     if (GetCurrentThreadId() != g_thread) return;
 #ifdef TRCOOP_AUTOTEST
-    static bool listed;
-    if (!listed && LaraObject() && Manager()) {
-        listed = true;
-        AnyCostume([](int number, int state, uint32_t object) {
-            char pack[40]{}, licence[40]{};
-            if (const uintptr_t trait = DlcTrait(number)) {
-                ReadBytes(nullptr, Get<uint32_t>(trait + 0x80), pack, sizeof pack - 1);
-                ReadBytes(nullptr, Get<uint32_t>(trait + 0x84), licence, sizeof licence - 1);
-            }
-            Log("costumes: outfit %d state %d is object %u, pack '%s' licence '%s', %s", number, state, object, pack, licence,
-                Licensed(number) ? "owned" : "not owned");
-            return false;
-        });
-        const auto made = reinterpret_cast<uintptr_t>("no such licence");
-        Log("costumes: a licence that does not exist is %s", Owned(made, made) ? "owned" : "not owned");
-    }
+    ListCostumes();
 #endif
     g_wardrobe.Follow(now);
 }
@@ -278,8 +279,7 @@ void Tick(uint32_t now) {
 #ifdef TRCOOP_AUTOTEST
 uint32_t ObjectOf(int outfit, int state) { return outfit < 0 ? 0 : ObjectOfEntry(Entry(outfit, state)); }
 bool Change(int outfit, int state) {
-    return ObjectOf(outfit, state) && Function<uint32_t (__thiscall*)(uintptr_t, uintptr_t, int, int, bool, bool, bool)>(0x348b20)
-        (Manager(), LaraInstance(), outfit, state, false, true, true);
+    return ObjectOf(outfit, state) && fn::ChangeOutfit(Manager(), LaraInstance(), outfit, state, false, true, true);
 }
 void Deny(int outfit) { g_denied = outfit; }
 void Room(uint32_t mb) { g_room = mb; g_free = 0; }
@@ -287,7 +287,7 @@ uint32_t Free() { return FreeMb(); }
 bool Drawn() {
     Outfit outfit;
     const uintptr_t entry = Current(outfit) ? Entry(outfit.number, outfit.state) : 0;
-    const uint32_t model = Get<uint32_t>(Base() + 0xc825d0 + Get<uint32_t>(LaraInstance() + 0x50) * 0x110 + 0x48);
+    const uint32_t model = Get<uint32_t>(DrawableEntry(LaraInstance()) + 0x48);
     const uint32_t mesh = model ? Get<uint32_t>(model + 0x1c) : 0;
     return entry && mesh && mesh == MeshOf(Get<uint16_t>(entry + (outfit.scene ? 8 : 0)));
 }

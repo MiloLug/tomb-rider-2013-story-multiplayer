@@ -57,8 +57,8 @@ bool FindLara() {
 // The enemies the test creates would otherwise end it with a reload.
 void KeepAlive() {
     const uintptr_t health = Health(LaraInstance());
-    const int hp = health ? Get<int>(health + 0x18) : 0;
-    if (hp > 0 && hp < kKeptHealth) Function<void (__thiscall*)(void*, int)>(0x1d7420)(reinterpret_cast<void*>(health), kKeptHealth);
+    const int hp = health ? HitPoints(health) : 0;
+    if (hp > 0 && hp < kKeptHealth) fn::PutHitPoints(health, kKeptHealth);
 }
 void GoHome() {
     const float away = hands::Distance(lara, g_home);
@@ -73,11 +73,11 @@ void FromHome(float x, float y, float out[3]) { out[0] = g_home[0] + x; out[1] =
 
 int Hp(uint32_t id) {
     const uintptr_t instance = id ? FindInstance(id) : 0, health = instance ? Health(instance) : 0;
-    return health ? Get<int>(health + 0x18) : 0;
+    return health ? HitPoints(health) : 0;
 }
 uint32_t ObjectOf(uint32_t id) {
     const uintptr_t instance = id ? FindInstance(id) : 0;
-    return instance ? Get<uint32_t>(Get<uint32_t>(instance + 0x40) + 0xc) : 0;
+    return instance ? ObjectNumber(instance) : 0;
 }
 bool PlaceOf(uint32_t id, float at[3]) {
     const uintptr_t instance = id ? FindInstance(id) : 0;
@@ -88,7 +88,7 @@ bool PlaceOf(uint32_t id, float at[3]) {
 }
 void PickTarget() {
     const uintptr_t instance = npcs::Nearest(1e6f);
-    target = instance ? Get<uint32_t>(instance + 0x44) : 0;
+    target = instance ? InstanceId(instance) : 0;
 }
 bool PutMirror() {
     PickTarget();
@@ -103,40 +103,35 @@ bool PutMirror() {
 bool PickScene() {
     if (g_pickedScene) return sceneCount != 0;
     // Units around the one she plays in are loaded too, and may have scenes of their own.
-    for (int i = 0; i < 16; ++i) {
+    AnyUnit([](uintptr_t at) {
         char name[sizeof coop::Snapshot::area]{};
-        const uintptr_t at = Base() + 0x1dc7c00 + i * 0xe4;
-        if ((Get<uint8_t>(at + 8) & 0x7f) != 2) continue;
-        if (!ReadBytes(nullptr, uint32_t(at + 0x14), name, sizeof name - 1) || _stricmp(name, mod::Local().area)) continue;
-        const uintptr_t data = Get<uint32_t>(Get<uint32_t>(at + 0xc) + 0x2c);
+        if (!ReadBytes(nullptr, uint32_t(at + 0x14), name, sizeof name - 1) || _stricmp(name, mod::Local().area)) return false;
+        const uintptr_t data = DataOfUnit(at);
         const uint32_t count = data ? Get<uint32_t>(data + 0x74) : 0;
         unit = Get<uint32_t>(at);
         sceneCount = count > 1000 ? 0 : count;
         g_pickedScene = true;
         sceneprobe::LogReferences();
-        return sceneCount != 0;
-    }
-    return false;
+        return true;
+    });
+    return sceneCount != 0;
 }
 void AskFor(uint32_t cine) { scenes::Ask(unit, cine); }
-void Tell(ScenePhase phase, uint32_t cine) {
+static void Tell(ScenePhase phase, coop::SceneKey key, const float at[3], bool locked) {
     EventMessage m{};
     m.type = EventType::scene;
-    m.scene = {0xffff, cine, phase, {lara[0], lara[1], lara[2]}, 0};
+    m.scene = {key.unit, key.cine, phase, {at[0], at[1], at[2]}, locked};
     simpeer::Tell(m);
 }
+void Tell(ScenePhase phase, uint32_t cine) { Tell(phase, {0xffff, cine}, lara, false); }
 void PlaceFriend(float x, float y) {
     const float at[3] = {lara[0] + x, lara[1] + y, lara[2]};
     simpeer::Place(at);
 }
 
 void FriendScene(ScenePhase phase, coop::SceneKey key, const float* at, bool locked) {
-    if (!at) at = lara;
     simpeer::Tell(scenery::PiecesFor(key));
-    EventMessage m{};
-    m.type = EventType::scene;
-    m.scene = {key.unit, key.cine, phase, {at[0], at[1], at[2]}, locked};
-    simpeer::Tell(m);
+    Tell(phase, key, at ? at : lara, locked);
 }
 
 }  // namespace stage

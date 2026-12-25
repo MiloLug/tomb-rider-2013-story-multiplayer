@@ -83,7 +83,7 @@ public:
     enum class Do { nothing, load, play, checkActors, finish, stop };  // finish: only let go of it; stop: end it as well
     void Begin(SceneKey key, uint32_t now) { *this = ForcedStart(); active_ = true; key_ = key; since_ = now; }
     // A script asks for a scene. True: a start still waiting has to be stopped first.
-    bool ScriptAsks(SceneKey key);
+    bool HandToScript(SceneKey key);
     Do Update(const ForcedInput& input);
     void Drop() { active_ = false; }
     bool active() const { return active_; }
@@ -251,7 +251,8 @@ private:
     bool HasPlayed(uint64_t peer, SceneKey key) const;
     void MarkPlayed(uint64_t peer, SceneKey key);
     bool CanJoin(uint64_t actor, SceneKey key) const;
-    bool Loose(const SceneInput& input);
+    void NoteCast(const SceneInput& input);
+    bool Loose(const SceneInput& input) const;
     bool Open() const { return cast_ == Cast::open; }  // also while a script keeps the acting player from walking
     void Turn(SceneKey key) { scene_ = key; cast_ = Cast::unread; }
     void GoOn(SceneKey key, uint32_t now) { Turn(key); followedAt_ = now; shown_ = false; }  // following

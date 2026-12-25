@@ -65,20 +65,19 @@ void GiveBack() {
 
 // Script prompts read the device's results directly, past the controller object.
 uintptr_t Results() {
-    const uintptr_t input = Get<uint32_t>(Base() + 0x107fa14);
+    const uintptr_t input = Get<uint32_t>(Base() + at::kInput);
     return Get<uint32_t>(Get<uint32_t>(input + 0x94));
 }
-using NodeFn = void (__thiscall*)(void*, int, void*);
-void Prompt(uint32_t original, void* node, int message, void* data) {
+void Prompt(const Thiscall<void(void*, int, void*)>& original, void* node, int message, void* data) {
     const uintptr_t results = g_controller ? Results() : 0;
-    if (!results) { Function<NodeFn>(original)(node, message, data); return; }
+    if (!results) { original(node, message, data); return; }
     static bool own[coop::kActionCount];
     for (uint32_t action = 0; action < coop::kActionCount; ++action) {
         bool& requested = *reinterpret_cast<bool*>(results + action * kResultStride + 0x1c);
         own[action] = requested;
         requested = g_remote[action].requested || g_remote[action].pulseRequested;
     }
-    Function<NodeFn>(original)(node, message, data);
+    original(node, message, data);
     for (uint32_t action = 0; action < coop::kActionCount; ++action)
         *reinterpret_cast<bool*>(results + action * kResultStride + 0x1c) = own[action];
 }
@@ -111,7 +110,7 @@ void SendInputs(coop::World& world, const coop::Peers& peers, uint32_t now, uint
     g_sent = m.input;
     world.SendToAll(peers, m);
     if (!npcs::InStruggle(lara)) return;
-    const uintptr_t session = Function<uintptr_t (__cdecl*)(uintptr_t)>(0x535350)(lara);
+    const uintptr_t session = fn::StruggleOf(lara);
     m = {};
     m.type = EventType::struggle;
     if (Read(session + 0xc, m.struggle.meter) && Read(session + 0x10, m.struggle.state)) world.SendToAll(peers, m);
@@ -121,20 +120,20 @@ void SendInputs(coop::World& world, const coop::Peers& peers, uint32_t now, uint
 void FollowStruggle(uintptr_t lara) {
     constexpr uint32_t kFighting = 3;
     if (!g_haveStruggle || g_struggle.state != kFighting || !npcs::InStruggle(lara)) return;
-    const uintptr_t session = Function<uintptr_t (__cdecl*)(uintptr_t)>(0x535350)(lara);
+    const uintptr_t session = fn::StruggleOf(lara);
     if (session && Get<uint32_t>(session + 0x10) == kFighting) *reinterpret_cast<float*>(session + 0xc) = g_struggle.meter;
 }
 
 }  // namespace
 
-void __fastcall OnMiscInput(void* node, void*, int message, void* data) { Prompt(0x4ba410, node, message, data); }
-void __fastcall OnAlternateAction(void* node, void*, int message, void* data) { Prompt(0x4b8870, node, message, data); }
+void __fastcall OnMiscInput(void* node, void*, int message, void* data) { Prompt(fn::RunMiscInput, node, message, data); }
+void __fastcall OnAlternateAction(void* node, void*, int message, void* data) { Prompt(fn::RunAlternateAction, node, message, data); }
 void __fastcall OnTimedAction(void* node, void*, int message, void* data) {
     // This node also looks for wrong buttons on the own device; those must not fail the watcher's copy.
     auto* checks = g_controller ? reinterpret_cast<uint8_t*>(uintptr_t(Get<uint32_t>(reinterpret_cast<uintptr_t>(node) + 0x2c))) : nullptr;
     uint8_t saved[6];
     if (checks) { memcpy(saved, checks + 0x11, sizeof saved); memset(checks + 0x11, 0, sizeof saved); }
-    Prompt(0x4b5530, node, message, data);
+    Prompt(fn::RunTimedAction, node, message, data);
     if (checks) memcpy(checks + 0x11, saved, sizeof saved);
 }
 

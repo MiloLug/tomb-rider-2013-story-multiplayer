@@ -341,6 +341,8 @@ private:
     void TellHits(NpcOrders& out, uint32_t now);
     void TellHit(size_t i, uint32_t shared, NpcOrders& out);
     void TellAlive(Local& local, const Shared& shared, uint32_t area, const DeathLog& deaths, NpcOrders& out);
+    // It died in another game: that death is used up and the enemy is to be killed here too.
+    bool TakeDeathElsewhere(Local& local, uint32_t area, DeathLog& deaths, uint32_t now);
     Local* FindLocal(uint32_t id);
     Shared* FindShared(uint32_t id);
     void Pair(Local& local, Shared& shared);
@@ -455,7 +457,10 @@ public:
 
 private:
     void Send(uint64_t to, EventMessage& message);
-    void SendNpcs(const Peers& peers, uint32_t now);
+    void NotePlay(uint32_t now, const Peers& peers, const Snapshot& local, uint64_t savedAt);
+    void ForgetPeer(int i);
+    void Greet(uint64_t peer, uint32_t now);
+    void SendNpcs(const Peers& peers);
     void Reloaded(uint32_t now, const Peers& peers);
     void DropIfAllReloaded(uint32_t now, const Peers& peers);
     WorldSendFn send_;

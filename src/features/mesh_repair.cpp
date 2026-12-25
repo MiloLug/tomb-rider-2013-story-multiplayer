@@ -10,8 +10,6 @@ namespace {
 
 using namespace engine;
 
-constexpr uint32_t kStart = 0x28fcf0, kRelease = 0x28f500, kCancel = 0x28c300;
-
 MeshUsers g_users;
 
 // The loader calls these once per reference; `mesh` is the id it keeps the mesh under.
@@ -21,32 +19,31 @@ uint32_t __fastcall Start(void* type, void*, uint32_t mesh, int resource, uint32
         *there = true;
         return address;
     }
-    const uint32_t address = Function<uint32_t (__thiscall*)(void*, uint32_t, int, uint32_t, uint32_t, uint32_t, bool*)>(kStart)(
-        type, mesh, resource, mask, version, size, there);
+    const uint32_t address = fn::BeginMesh(type, mesh, resource, mask, version, size, there);
     g_users.Made(mesh, address);
     return address;
 }
 void __fastcall Release(void* type, void*, uint32_t mesh, uint32_t address) {
-    if (g_users.Leave(mesh)) Function<void (__thiscall*)(void*, uint32_t, uint32_t)>(kRelease)(type, mesh, address);
+    if (g_users.Leave(mesh)) fn::UnloadMesh(type, mesh, address);
 }
 void __fastcall Cancel(void* type, void*, uint32_t mesh, uint32_t address) {
-    if (g_users.Leave(mesh)) Function<void (__thiscall*)(void*, uint32_t, uint32_t)>(kCancel)(type, mesh, address);
+    if (g_users.Leave(mesh)) fn::CancelMesh(type, mesh, address);
 }
 
 // Start goes last: without it the other two only pass calls on.
 const struct { uint32_t slot, original; void* replacement; } kSlots[] = {
-    {0x976304, kRelease, reinterpret_cast<void*>(&Release)},
-    {0x976314, kCancel, reinterpret_cast<void*>(&Cancel)},
-    {0x9762f4, kStart, reinterpret_cast<void*>(&Start)},
+    {slot::kUnloadMesh, fn::UnloadMesh.rva, reinterpret_cast<void*>(&Release)},
+    {slot::kCancelMesh, fn::CancelMesh.rva, reinterpret_cast<void*>(&Cancel)},
+    {slot::kBeginMesh, fn::BeginMesh.rva, reinterpret_cast<void*>(&Start)},
 };
 
 }  // namespace
 
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {
-        {kStart, "\x55\x8b\xec\xff\x75\x1c\x8b\x01\xff\x75\x18\xff\x75\x14\xff\x75\x10\xff\x75\x0c\xff\x50\x08\x5d\xc2\x18\x00", 27},
-        {kRelease, "\x55\x8b\xec\x8b\x01\xff\x75\x0c\xff\x50\x18\x5d\xc2\x08\x00", 15},
-        {kCancel, "\x55\x8b\xec\x8b\x01\xff\x75\x0c\xff\x50\x28\x5d\xc2\x08\x00", 15},
+        {fn::BeginMesh.rva, "\x55\x8b\xec\xff\x75\x1c\x8b\x01\xff\x75\x18\xff\x75\x14\xff\x75\x10\xff\x75\x0c\xff\x50\x08\x5d\xc2\x18\x00", 27},
+        {fn::UnloadMesh.rva, "\x55\x8b\xec\x8b\x01\xff\x75\x0c\xff\x50\x18\x5d\xc2\x08\x00", 15},
+        {fn::CancelMesh.rva, "\x55\x8b\xec\x8b\x01\xff\x75\x0c\xff\x50\x28\x5d\xc2\x08\x00", 15},
     };
     if (!game::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)

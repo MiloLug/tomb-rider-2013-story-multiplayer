@@ -1,8 +1,8 @@
 #include "features/scene_looks.h"
 
-#include <math.h>
 #include <string.h>
 
+#include "core/costume.h"
 #include "engine/engine.h"
 #include "features/costumes.h"
 #include "features/forced_scene.h"
@@ -36,24 +36,21 @@ coop::LooksEvent g_heard, g_shown, g_sent;  // g_shown: of the scene that runs h
 uint32_t g_noted;  // a bit per entry of g_shown that was found not to fit
 bool g_laraNoted;
 
-uintptr_t Drawable(uintptr_t instance) { return Base() + 0xc825d0 + Get<uint32_t>(instance + 0x50) * 0x110; }
 // The mask that counts for drawing: a script can put one in place of the mesh's own.
 uintptr_t MaskOf(uintptr_t instance) {
-    const uint32_t index = Get<uint32_t>(instance + 0x50);
-    if (index >= kInstanceMax || !Get<uint32_t>(instance + 0x54)) return 0;
-    const uintptr_t drawable = Drawable(instance);
-    return Get<uint8_t>(drawable + 0x4c) ? drawable + 0x50 : Base() + 0xdd6490 + index * 0x40 + 0x20;
+    if (Get<uint32_t>(instance + 0x50) >= at::kInstanceMax || !Get<uint32_t>(instance + 0x54)) return 0;
+    const uintptr_t drawable = DrawableEntry(instance);
+    return Get<uint8_t>(drawable + 0x4c) ? drawable + 0x50 : MeshEntry(instance) + 0x20;
 }
 int Bones(uintptr_t instance, float (*out)[4]) {
-    const uintptr_t drawable = Drawable(instance);
+    const uintptr_t drawable = DrawableEntry(instance);
     const uint32_t bones = Get<uint16_t>(drawable + 0x38), values = Get<uint32_t>(drawable + 0x3c);
     return bones && bones <= coop::kSkinBones && ReadBytes(nullptr, values, out, bones * 16) ? int(bones) : 0;
 }
 void SetBones(uintptr_t instance, float (*values)[4], int bones) {
     constexpr uint32_t kFirstTwo = 3;  // the scene itself writes the other two
-    Function<void (__thiscall*)(uintptr_t, float (*)[4], uint32_t, uint32_t)>(0x2fd910)(Drawable(instance), values, kFirstTwo, uint32_t(bones));
+    fn::SetBoneValues(DrawableEntry(instance), values, kFirstTwo, uint32_t(bones));
 }
-uint8_t Byte(float value) { return uint8_t(fminf(fmaxf(value, 0.f), 1.f) * 255.f + .5f); }
 alignas(16) float g_bones[coop::kSkinBones][4];
 // False when the bones differ. A mesh that never had any dirt has no values at all.
 bool EvenSkin(uintptr_t instance, uint8_t out[2]) {
@@ -61,7 +58,7 @@ bool EvenSkin(uintptr_t instance, uint8_t out[2]) {
     out[0] = out[1] = 0;
     for (int i = 0; i < bones; ++i)
         for (int k = 0; k < 2; ++k) {
-            const uint8_t value = Byte(g_bones[i][k]);
+            const uint8_t value = costume::SkinByte(g_bones[i][k]);
             if (i && value != out[k]) { out[0] = out[1] = 0; return false; }
             out[k] = value;
         }
@@ -73,8 +70,8 @@ void SetEvenSkin(uintptr_t instance, const uint8_t skin[2]) {
 }
 bool ReadLook(uintptr_t instance, int id, LookEntry& out) {
     const uintptr_t mask = instance ? MaskOf(instance) : 0;
-    const int object = Get<int>(Get<uint32_t>(instance + 0x40) + 0xc);
-    const int model = Get<int8_t>(Base() + 0xdd6490 + Get<uint32_t>(instance + 0x50) * 0x40 + 0x15);
+    const int object = int(ObjectNumber(instance));
+    const int model = Get<int8_t>(MeshEntry(instance) + 0x15);
     if (!mask || object <= 0 || object > 0xffff || model < 0) return false;
     out = {uint32_t(id), uint16_t(object), uint16_t(model), Get<uint64_t>(mask), {}, 0, {}};
     out.evenSkin = EvenSkin(instance, out.skin);
@@ -90,11 +87,11 @@ bool ReadLara(LookEntry& out, bool* sceneVersion) {
 // For a section of a prop the engine writes the mesh's own mask into the save, where a lent one would stay.
 bool SavesMask(uintptr_t instance) {
     const uintptr_t data = Get<uint32_t>(instance + 0xa8), extra = data ? Get<uint32_t>(data + 0x14) : 0;
-    return extra && Get<uint32_t>(extra + 0x4c) == 0xf0012345 && !Get<uint8_t>(Drawable(instance) + 0x4c);
+    return extra && Get<uint32_t>(extra + 0x4c) == 0xf0012345 && !Get<uint8_t>(DrawableEntry(instance) + 0x4c);
 }
 // The actor of the scene, or before its first frame the object that will be it. Not Lara and what she holds.
 uintptr_t ActorOf(uintptr_t handler, int index, int* id) {
-    *id = Get<int>(Get<uint32_t>(handler + 0x68) + uint32_t(index) * 0xc0);
+    *id = Get<int>(ActorEntry(handler, index));
     if (*id < 0) return 0;
     const uintptr_t playing = scene_models::Playing(handler, index);
     return playing ? playing : FindInstance(uint32_t(*id));
@@ -102,7 +99,7 @@ uintptr_t ActorOf(uintptr_t handler, int index, int* id) {
 
 void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey key, bool again) {
     const uintptr_t handler = forced::Current(key);
-    if (!handler || !Get<uint8_t>(handler + 0xf8)) return;
+    if (!SceneIsRead(handler)) return;
     coop::LooksEvent now{};
     now.unit = key.unit;
     now.cine = key.cine;
@@ -110,7 +107,7 @@ void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey key, bool
     bool sceneVersion = false;
     if (ReadLara(now.entries[0], &sceneVersion)) { now.count = 1; scene_materials::Collect(LaraInstance(), coop::kLaraLook, swaps); }
     now.sceneVersion = sceneVersion;
-    for (int i = 0, id; i < Get<int>(handler + 0x64) && now.count < coop::kLookMax; ++i)
+    for (int i = 0, id; i < ActorCount(handler) && now.count < coop::kLookMax; ++i)
         if (const uintptr_t actor = ActorOf(handler, i, &id); actor && ReadLook(actor, id, now.entries[now.count])) {
             ++now.count;
             scene_materials::Collect(actor, uint32_t(id), swaps);
@@ -132,7 +129,7 @@ void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey key, bool
 }
 
 void Lend(uintptr_t instance, const LookEntry& theirs) {
-    const uint64_t handle = Get<uint64_t>(instance + 0xc8);
+    const uint64_t handle = PoolKey(instance);
     const uint32_t at = uint32_t(MaskOf(instance));
     Lent* use = nullptr;
     for (auto& l : g_lent) if (l.handle == handle && l.at == at) use = &l;
@@ -147,7 +144,7 @@ void Lend(uintptr_t instance, const LookEntry& theirs) {
 void LendSkin(uintptr_t instance, const LookEntry& theirs) {
     uint8_t now[2];
     if (!theirs.evenSkin || !EvenSkin(instance, now) || !memcmp(now, theirs.skin, 2)) return;
-    const uint64_t handle = Get<uint64_t>(instance + 0xc8);
+    const uint64_t handle = PoolKey(instance);
     SkinLent* use = nullptr;
     for (auto& s : g_skins) if (s.handle == handle) use = &s;
     for (auto& s : g_skins) if (!use && !s.handle) use = &s;
@@ -158,20 +155,16 @@ void LendSkin(uintptr_t instance, const LookEntry& theirs) {
     SetEvenSkin(instance, theirs.skin);
     Log("scenes: actor %u is as dirty or bloody as in the acting player's game: %u %u", theirs.id, theirs.skin[0], theirs.skin[1]);
 }
-bool Alive(uint64_t handle) {
-    const uint32_t slot = uint32_t(handle);
-    return handle && slot < kInstanceMax && Get<uint64_t>(Base() + kInstancePool + slot * kInstanceStride + 0xc8) == handle;
-}
 void ReturnSkins() {
     for (auto& s : g_skins) {
-        const uintptr_t instance = Base() + kInstancePool + uint32_t(s.handle) * kInstanceStride;
+        const uintptr_t instance = InstanceOf(s.handle);
         uint8_t now[2];
-        if (Alive(s.handle) && EvenSkin(instance, now) && !memcmp(now, s.lent, 2)) SetEvenSkin(instance, s.own);
+        if (instance && EvenSkin(instance, now) && !memcmp(now, s.lent, 2)) SetEvenSkin(instance, s.own);
         s = {};
     }
     if (!g_laraSkin.active()) return;
     const uintptr_t lara = LaraInstance();
-    const int bones = lara && Get<uint64_t>(lara + 0xc8) == g_lara ? Bones(lara, g_bones) : 0;
+    const int bones = lara && PoolKey(lara) == g_lara ? Bones(lara, g_bones) : 0;
     g_laraSkin.Return(g_bones, bones);
     if (bones) SetBones(lara, g_bones, bones);
     Log("scenes: her own dirt and blood are back");
@@ -179,7 +172,7 @@ void ReturnSkins() {
 void ShowLara() {
     const uintptr_t lara = LaraInstance();
     if (!lara) return;
-    const uint64_t handle = Get<uint64_t>(lara + 0xc8);
+    const uint64_t handle = PoolKey(lara);
     if (g_laraSkin.active() && g_lara != handle) g_laraSkin = {};
     const int bones = g_theirs.object ? Bones(lara, g_bones) : 0;
     if (bones) {
@@ -204,7 +197,7 @@ void ReturnAll() {
     for (auto& l : g_lent) {
         if (!l.handle) continue;
         const uint32_t slot = uint32_t(l.handle);
-        if (l.loan.lent() && Alive(l.handle)) {
+        if (l.loan.lent() && InstanceOf(l.handle)) {
             uint64_t& mask = *reinterpret_cast<uint64_t*>(uintptr_t(l.at));
             mask = l.loan.Own(mask);
             Log("scenes: the actor in slot %u hides its own draw groups %016llx again", slot, mask);
@@ -212,11 +205,10 @@ void ReturnAll() {
         l = {};
     }
 }
-bool MovesLara(uintptr_t handler) { return Function<bool (__thiscall*)(uintptr_t)>(0x115be0)(handler); }
 void Show(uintptr_t handler) {
     // In a scene without her she walks about as her own.
-    if (MovesLara(handler)) ShowLara();
-    for (int i = 0, id; i < Get<int>(handler + 0x64) && i < 32; ++i) {
+    if (fn::SceneMovesLara(handler)) ShowLara();
+    for (int i = 0, id; i < ActorCount(handler) && i < 32; ++i) {
         const uintptr_t actor = ActorOf(handler, i, &id);
         if (actor) scene_materials::Show(actor, uint32_t(id), g_shownSwaps);
         for (uint32_t k = 0; id >= 0 && k < g_shown.count; ++k) {
@@ -227,7 +219,7 @@ void Show(uintptr_t handler) {
                               : own.object != theirs.object || own.model != theirs.model ? "another mesh here"
                               : own.hidden != theirs.hidden && SavesMask(actor) ? "a prop the save remembers" : nullptr;
             if (!why) { Lend(actor, theirs); LendSkin(actor, theirs); }
-            else if (!(g_noted >> k & 1) && !Get<uint8_t>(handler + 0x38)) {
+            else if (!(g_noted >> k & 1) && !SceneIsOver(handler)) {
                 g_noted |= 1u << k;
                 Log("scenes: actor %d keeps its look, it is %s", id, why);
             }
@@ -264,7 +256,7 @@ void Update(coop::World& world, const coop::Peers& peers, const coop::SceneKey* 
     const uintptr_t handler = g_shown.count ? forced::Playing({g_shown.unit, g_shown.cine}) : 0;
     if (!handler) GiveBack();
     // Before the rest: another mesh has none of the swaps.
-    clothes::Update(handler && MovesLara(handler) && g_theirs.object ? &g_theirs : nullptr, g_shown.sceneVersion != 0, GetTickCount());
+    clothes::Update(handler && fn::SceneMovesLara(handler) && g_theirs.object ? &g_theirs : nullptr, g_shown.sceneVersion != 0, GetTickCount());
     if (handler) Show(handler);
     else if (!clothes::Lent()) ReturnSkins();  // onto her own mesh
 }
@@ -277,7 +269,7 @@ int Lent() {
 }
 uintptr_t Actor(uint32_t wanted) {
     const uintptr_t handler = SceneRuns() ? SceneHandler() : 0;
-    for (int i = 0, id; handler && i < Get<int>(handler + 0x64) && i < 32; ++i)
+    for (int i = 0, id; handler && i < ActorCount(handler) && i < 32; ++i)
         if (const uintptr_t actor = ActorOf(handler, i, &id); id >= 0 && uint32_t(id) == wanted) return actor;
     return 0;
 }

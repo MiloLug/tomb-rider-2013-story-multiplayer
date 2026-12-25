@@ -15,7 +15,7 @@ namespace {
 
 using namespace engine;
 
-constexpr uint32_t kDataSize = 0x230, kMaxData = 16, kResetTimer = 0x1711400, kDevices = 0x1712270;
+constexpr uint32_t kDataSize = 0x230, kMaxData = 16;
 constexpr uint32_t kStrands = 0x200;  // of a primitive group
 constexpr int kResetFrames = 5;
 constexpr uint32_t kUnseenMs = 500, kFreeAfterMs = 2000;
@@ -33,7 +33,7 @@ struct { Simulation simulation; uint32_t at; } g_old[8];  // a frame still under
 
 uint32_t Count(uint32_t mesh) { return Get<uint16_t>(mesh + 0x1c); }
 
-// Not with the engine's destructor (0x23b380): that also destroys buffers which all hair shares and the render thread uses.
+// Not with the engine's destructor: that also destroys buffers which all hair shares and the render thread uses.
 void Free(Simulation& s) {
     for (uint32_t i = 0; i < s.count; ++i) {
         auto** const buffers = reinterpret_cast<IUnknown**>(s.data + i * kDataSize);
@@ -56,14 +56,14 @@ bool Make(Simulation& s) {
     auto* data = static_cast<uint8_t*>(_aligned_malloc(count * kDataSize, 16));
     if (!data) return false;
     memset(data, 0, count * kDataSize);
-    for (uint32_t i = 0; i < count; ++i) Function<void* (__thiscall*)(void*)>(0x23b040)(data + i * kDataSize);
+    for (uint32_t i = 0; i < count; ++i) fn::InitHairPart(data + i * kDataSize);
     uint32_t group = 0, made = 0;
     for (uint32_t b = 0; b < batchCount; ++b) {
         const uint32_t batch = batches + b * 0x30, end = group + Get<uint32_t>(batch);
         for (; group < end && group < groupCount; ++group) {
             const uint32_t at = groups + group * 0x50;
             if (!(Get<uint32_t>(at + 0x1c) & kStrands) || made == count) continue;
-            Function<void (__cdecl*)(uint32_t, void*, uint32_t, uint32_t)>(0x22afc0)(batch, data + made++ * kDataSize, at, header);
+            fn::FillHairPart(batch, data + made++ * kDataSize, at, header);
         }
     }
     s.count = count; s.data = data;
@@ -76,7 +76,7 @@ void Collide(Simulation& s, uintptr_t holder) {
     constexpr uint32_t kMost = 11, kCapsule = 1;
     float capsules[kMost][8]{};
     int count = 0;
-    const uintptr_t lara = LaraInstance(), cloth = lara ? Function<uintptr_t (__cdecl*)(uintptr_t)>(0x118f10)(lara) : 0;
+    const uintptr_t lara = LaraInstance(), cloth = lara ? fn::ClothOf(lara) : 0;
     const uint32_t states = cloth ? Get<uint32_t>(cloth + 0x14) : 0, state = states ? Get<uint32_t>(states) : 0;
     const uint32_t shapes = state ? Get<uint32_t>(state + 0x18) : 0, shapeCount = shapes ? Get<uint32_t>(state + 0x4ac) : 0;
     for (uint32_t i = 0; i < shapeCount && i < 64 && count < int(kMost); ++i) {
@@ -88,7 +88,7 @@ void Collide(Simulation& s, uintptr_t holder) {
         for (int end = 0; end < 2; ++end) {
             alignas(16) float at[16]{};
             const uint32_t bone = Get<uint32_t>(shape + 0x44 + uint32_t(end) * 4);
-            if (bone) Function<int (__cdecl*)(uintptr_t, uint32_t, float*, bool)>(0x1223c0)(holder, bone, at, false);
+            if (bone) fn::PlaceOfBone(holder, bone, at, false);
             else found = false;
             memcpy(out + end * 4, at + 12, 12);
         }
@@ -105,17 +105,17 @@ void Collide(Simulation& s, uintptr_t holder) {
 
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {
-        {0x22afc0, "\x53\x8b\xdc\x83\xec\x08\x83\xe4\xf0\x83\xc4\x04\x55\x8b\x6b\x04", 16},
-        {0x23b040, "\x80\x3d", 2},
-        {0x23b046, "\x00\x0f\x57\xc0\xc7\x01", 6},
-        {0x1223c0, "\x55\x8b\xec\x5d\xe9", 5},
-        {0x118f10, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\x70\x50", 10},
-        {0x241af0, "\x8d\x41\x44\xc3", 4},
+        {fn::FillHairPart.rva, "\x53\x8b\xdc\x83\xec\x08\x83\xe4\xf0\x83\xc4\x04\x55\x8b\x6b\x04", 16},
+        {fn::InitHairPart.rva, "\x80\x3d", 2},
+        {fn::InitHairPart.rva + 6, "\x00\x0f\x57\xc0\xc7\x01", 6},
+        {fn::PlaceOfBone.rva, "\x55\x8b\xec\x5d\xe9", 5},
+        {fn::ClothOf.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\x70\x50", 10},
+        {code::kRendererSettings, "\x8d\x41\x44\xc3", 4},
     };
     return SameBytes(base, signatures);
 }
 
-bool Simulated() { return Get<int>(Get<uint32_t>(Base() + kDevices) + 0x44 + 0x58) == 1; }
+bool Simulated() { return Get<int>(Get<uint32_t>(Base() + at::kRenderDevices) + 0x44 + 0x58) == 1; }
 bool Of(uint32_t mesh) { return Count(mesh) != 0; }
 
 void Prepare(int slot, uint32_t object, uint32_t mesh, uint32_t now) {
@@ -146,7 +146,7 @@ bool Draw(int slot, uint32_t mesh, uintptr_t holder, const Vector& place, void* 
     own.place = place;
     own.drawnAt = now;
     auto& current = *reinterpret_cast<uint8_t**>(uintptr_t(mesh + 0x20));
-    auto& timer = *reinterpret_cast<int*>(Base() + kResetTimer);
+    auto& timer = *reinterpret_cast<int*>(Base() + at::kHairResetTimer);
     uint8_t* const laras = current;
     const int larasTimer = timer;
     current = own.data; timer = own.reset;
@@ -158,7 +158,7 @@ bool Draw(int slot, uint32_t mesh, uintptr_t holder, const Vector& place, void* 
 }
 
 #ifdef TRCOOP_AUTOTEST
-void Simulate(bool on) { *reinterpret_cast<int*>(uintptr_t(Get<uint32_t>(Base() + kDevices)) + 0x44 + 0x58) = on; }
+void Simulate(bool on) { *reinterpret_cast<int*>(uintptr_t(Get<uint32_t>(Base() + at::kRenderDevices)) + 0x44 + 0x58) = on; }
 int Held() {
     int count = 0;
     for (const Simulation& own : g_own) count += own.data != nullptr;

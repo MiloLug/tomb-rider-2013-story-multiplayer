@@ -11,7 +11,7 @@ bool Ready(uintptr_t handler, uint32_t now);
 uintptr_t Playing(uintptr_t handler, int index);
 void Tick(bool playing);  // every frame
 
-bool __fastcall OnIsOver(void* self, void*);  // in place of the engine's 0x113480, asked right after each frame is read
+bool __fastcall OnIsOver(void* self, void*);  // in place of the engine's SceneFramesOver, asked right after each frame is read
 
 #ifdef TRCOOP_AUTOTEST
 int JointsOff(uintptr_t handler, int index);  // of a scene that has just begun; -1 with too few joints to tell

@@ -10,7 +10,7 @@ void Receive(const coop::EventMessage& event);  // input and struggle events of 
 // Once a frame with Lara in the level.
 void Update(coop::World& world, const coop::Peers& peers, uint32_t now, uintptr_t lara, bool watching, bool acting);
 
-// In place of the engine's script prompts: 0x4ba410, 0x4b8870, 0x4b5530.
+// In place of the engine's script prompts.
 void __fastcall OnMiscInput(void* node, void*, int message, void* data);
 void __fastcall OnAlternateAction(void* node, void*, int message, void* data);
 void __fastcall OnTimedAction(void* node, void*, int message, void* data);

@@ -130,7 +130,7 @@ The local player's combat manager holds a fire counter (pointer chain and offset
 
 ## Risks
 
-- A game update changes the exe: shot detection switches off, the rest keeps working, and the RVAs in the notes need re-checking with `check-addresses.py`.
+- A game update changes the exe: everything that reads or calls the engine switches off (own state, shots, models, enemies, scenes, items), only links, panel and Steam go on, and the RVAs in `src/engine/addresses.h`, `src/core/addresses.h` and the notes need re-checking (`check-addresses.py` for the notes).
 - Steam may relay all traffic of the old `ISteamNetworking` API, so the status may never read `direct` (**unverified**).
 - Antivirus may flag an unsigned proxy DLL on a player's machine (**unverified**).
 - A player who already has a `faultrep.dll` from another mod must not overwrite it; the two cannot coexist under one name.

@@ -13,7 +13,6 @@ namespace {
 using namespace engine;
 using coop::SwapEntry;
 
-constexpr uint32_t kTable = 0x1cdcde8, kTableSize = 0x1cdcdf4;  // of all materials that are loaded
 constexpr uint32_t kListEveryMs = 1000;
 
 struct Loan {
@@ -27,13 +26,12 @@ struct Loan {
 
 struct Mesh { uintptr_t model = 0, parts = 0, now = 0; int count = 0; };
 bool MeshOf(uintptr_t instance, Mesh& out) {
-    const uint32_t index = instance ? Get<uint32_t>(instance + 0x50) : kInstanceMax;
-    if (index >= kInstanceMax || !Get<uint32_t>(instance + 0x54)) return false;
-    const uintptr_t drawable = Base() + 0xc825d0 + index * 0x110;
+    if (!instance || Get<uint32_t>(instance + 0x50) >= at::kInstanceMax || !Get<uint32_t>(instance + 0x54)) return false;
+    const uintptr_t drawable = DrawableEntry(instance);
     out.model = Get<uint32_t>(drawable + 0x48);
-    const uint32_t chosen = Get<uint8_t>(Base() + 0xdd6490 + index * 0x40 + 0x14);
+    const uint32_t chosen = Get<uint8_t>(MeshEntry(instance) + 0x14);
     if (!out.model && chosen < Get<uint32_t>(drawable + 0x1c)) out.model = Get<uint32_t>(Get<uint32_t>(drawable + 0x24) + chosen * 4);
-    if (!out.model || Get<uint32_t>(out.model) != Base() + 0x96f854) return false;
+    if (!out.model || Get<uint32_t>(out.model) != Base() + table::kMeshInstance) return false;
     const uintptr_t header = Get<uint32_t>(Get<uint32_t>(out.model + 0x1c) + 0x18);
     out.parts = Get<uint32_t>(header + 0x74);
     out.now = Get<uint32_t>(out.model + 0xc);
@@ -42,7 +40,7 @@ bool MeshOf(uintptr_t instance, Mesh& out) {
 }
 uintptr_t Own(const Mesh& mesh, int part) { return Get<uint32_t>(mesh.parts + uint32_t(part) * 0x50 + 0x38); }
 uintptr_t Now(const Mesh& mesh, int part) { return Get<uint32_t>(mesh.now + uint32_t(part) * 0x70); }
-uintptr_t Find(uint32_t id) { return id ? Function<uintptr_t (__thiscall*)(void*, uint32_t)>(0x28bb60)(nullptr, id) : 0; }
+uintptr_t Find(uint32_t id) { return id ? fn::MaterialWithId(0, id) : 0; }
 
 // The game finds a material by its id only. A material itself does not know its id.
 struct Known { uint32_t material, id; } g_known[8192];
@@ -51,7 +49,7 @@ uint32_t g_listedAt;
 bool g_listed;
 void ListAll() {
     g_knownCount = 0;
-    const uint32_t buckets = Get<uint32_t>(Base() + kTable), size = Get<uint32_t>(Base() + kTableSize);
+    const uint32_t buckets = Get<uint32_t>(Base() + at::kMaterials), size = Get<uint32_t>(Base() + at::kMaterialsSize);
     struct Node { uint32_t next, id, material; } node;
     static uint32_t first[1024];
     for (uint32_t i = 0; i < size && i < 1u << 20; ++i) {
@@ -81,18 +79,17 @@ int PartWith(const Mesh& mesh, uint32_t from) {
 }
 // The game may move the values of the mesh instance to a new place with this.
 void Set(uintptr_t instance, const Mesh& mesh, int part, uintptr_t to, uint32_t id) {
-    Function<void (__thiscall*)(uintptr_t, uintptr_t, uintptr_t)>(0x1ffde0)(mesh.model, Own(mesh, part), to);
+    fn::SwapMaterial(mesh.model, Own(mesh, part), to);
     // The passes are worked out by the drawable that owns the mesh instance, and a costume is a thing of its own.
     const uintptr_t costume = instance == LaraInstance() ? costumes::Thing() : 0, owner = costume ? costume : instance;
-    Function<void (__thiscall*)(uintptr_t)>(0x2fe2a0)(Base() + 0xc825d0 + Get<uint32_t>(owner + 0x50) * 0x110);
+    fn::ChoosePasses(DrawableEntry(owner));
     Mesh after;
     Log("scenes: actor %u shows material %u in place of %u", id, MeshOf(instance, after) ? IdOf(Now(after, part)) : 0, IdOf(Own(mesh, part)));
 }
 void GiveBack(Loan& l) {
-    const uint32_t slot = uint32_t(l.handle);
-    const uintptr_t instance = Base() + kInstancePool + slot * kInstanceStride;
+    const uintptr_t instance = InstanceOf(l.handle);
     Mesh mesh;
-    if (slot < kInstanceMax && Get<uint64_t>(instance + 0xc8) == l.handle && MeshOf(instance, mesh) && mesh.model == l.model) {
+    if (instance && MeshOf(instance, mesh) && mesh.model == l.model) {
         const int part = PartWith(mesh, l.swap.from);
         if (part >= 0 && l.shown && Now(mesh, part) == l.shown) Set(instance, mesh, part, Find(l.own), l.swap.id);
     }
@@ -103,16 +100,16 @@ void GiveBack(Loan& l) {
 
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {
-        {0x1ffde0, "\x55\x8b\xec\x83\xec\x10\x56\x8b\xf1", 9},
-        {0x28bb60, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1\xf7\x35", 12},
-        {0x2fe2a0, "\x55\x8b\xec\x83\xec\x2c\x53\x56", 8},
-        {0x2fd910, "\x53\x8b\xdc\x83\xec\x08", 6},
+        {fn::SwapMaterial.rva, "\x55\x8b\xec\x83\xec\x10\x56\x8b\xf1", 9},
+        {fn::MaterialWithId.rva, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1\xf7\x35", 12},
+        {fn::ChoosePasses.rva, "\x55\x8b\xec\x83\xec\x2c\x53\x56", 8},
+        {fn::SetBoneValues.rva, "\x53\x8b\xdc\x83\xec\x08", 6},
     };
     uint32_t table[2];
-    memcpy(&table[0], base + 0x28bb60 + 17, 4);
-    memcpy(&table[1], base + 0x28bb60 + 12, 4);
+    memcpy(&table[0], base + fn::MaterialWithId.rva + 17, 4);
+    memcpy(&table[1], base + fn::MaterialWithId.rva + 12, 4);
     const auto at = uint32_t(reinterpret_cast<uintptr_t>(base));
-    return SameBytes(base, signatures) && table[0] == at + kTable && table[1] == at + kTableSize && *reinterpret_cast<const uintptr_t*>(base + 0x96f854 + 9 * 4) == reinterpret_cast<uintptr_t>(base + 0x1ffde0);
+    return SameBytes(base, signatures) && table[0] == at + at::kMaterials && table[1] == at + at::kMaterialsSize && *reinterpret_cast<const uintptr_t*>(base + table::kMeshInstance + 9 * 4) == reinterpret_cast<uintptr_t>(base + fn::SwapMaterial.rva);
 }
 
 void Collect(uintptr_t instance, uint32_t id, coop::SwapsEvent& out) {
@@ -129,7 +126,7 @@ void Collect(uintptr_t instance, uint32_t id, coop::SwapsEvent& out) {
 }
 
 void Show(uintptr_t instance, uint32_t id, const coop::SwapsEvent& theirs) {
-    const uint64_t handle = Get<uint64_t>(instance + 0xc8);
+    const uint64_t handle = PoolKey(instance);
     for (Loan& l : g_lent) l.told = false;
     Mesh mesh;
     const bool here = MeshOf(instance, mesh);
@@ -181,7 +178,7 @@ void PutBack(uintptr_t instance, const coop::SwapsEvent& own) {
 }
 void ReturnAll() { for (Loan& l : g_lent) if (l.handle) GiveBack(l); }
 void Return(uintptr_t instance) {
-    const uint64_t handle = Get<uint64_t>(instance + 0xc8);
+    const uint64_t handle = PoolKey(instance);
     for (Loan& l : g_lent) if (l.handle && l.handle == handle) GiveBack(l);
 }
 int Lent() {

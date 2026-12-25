@@ -28,32 +28,31 @@ constexpr int kPrepared = 4;  // state of a stream
 int g_forcedObjects[32];
 size_t g_forcedObjectCount;
 
-uintptr_t StreamOf(uintptr_t scene) { return Function<uintptr_t (__cdecl*)(uint32_t)>(0x2f0b20)(Get<uint32_t>(scene + 4)); }
 // 0 while another scene, or none, is the game's current one.
 uintptr_t HandlerOf(uintptr_t scene) {
     const uintptr_t stream = StreamOf(scene);
-    const uint32_t handler = stream ? Get<uint32_t>(stream + 0x3cf0) : 0;
+    const uintptr_t handler = stream ? StreamHandler(stream) : 0;
     return handler && handler == SceneHandler() ? handler : 0;
 }
 // Without `waits` it takes the place of a scene that plays or is about to.
 void Read(uintptr_t scene, bool waits) {
-    if (!StreamOf(scene)) Function<bool (__thiscall*)(uintptr_t, bool)>(0x18e0a0)(scene, waits);
+    if (!StreamOf(scene)) fn::LoadScene(scene, waits);
 }
 // Another scene is loaded and not yet played, by a script that would find it gone.
 bool OtherWaits() {
     const uintptr_t handler = SceneHandler(), stream = handler ? Get<uint32_t>(handler + 4) : 0;
-    const int state = stream ? Get<int>(stream + 0x88) : 0;
+    const int state = stream ? StreamState(stream) : 0;
     return (state == 3 || state == kPrepared) && handler != HandlerOf(g_prepared);
 }
 // Read and buffered: played now, it takes its actors with the next update, and those have to be there.
 bool CanPlay(uintptr_t handler, uint32_t now) {
-    return SceneIsRead(handler) && Get<int>(StreamOf(g_forcedScene) + 0x88) == kPrepared && Function<bool (__thiscall*)(uintptr_t)>(0x117550)(handler) &&
+    return SceneIsRead(handler) && StreamState(StreamOf(g_forcedScene)) == kPrepared && fn::SceneCanPlay(handler) &&
            scene_models::Ready(handler, now) && pieces::Ready(now) && clothes::Ready(now);
 }
 // Except Lara and what she holds.
 template<class Visit> void EachActor(uintptr_t handler, Visit visit) {
-    for (int i = 0; i < Get<int>(handler + 0x64) && i < 32; ++i) {
-        const int id = Get<int>(Get<uint32_t>(handler + 0x68) + uint32_t(i) * 0xc0);
+    for (int i = 0; i < ActorCount(handler) && i < 32; ++i) {
+        const int id = Get<int>(ActorEntry(handler, i));
         if (id >= 0) visit(id, i);
     }
 }
@@ -63,16 +62,16 @@ template<class Visit> void EachMissingActor(uintptr_t handler, Visit visit) {
 // In a scene without her Lara stays where she is, and so does the ground around her.
 void PreparePieces(uintptr_t handler, uint32_t now) {
     if (!SceneIsRead(handler) || !g_watching) return;
-    const bool movesLara = Function<bool (__thiscall*)(uintptr_t)>(0x115be0)(handler);
+    const bool movesLara = fn::SceneMovesLara(handler);
     pieces::Prepare(movesLara, g_starts, now);
 }
 // The first frame creates the actors itself, but only from objects that are loaded.
 void LoadActors(uintptr_t handler) {
     EachMissingActor(handler, [&](int id, int) {
-        const uintptr_t intro = Function<uintptr_t (__cdecl*)(int, int)>(0x2f3450)(Get<int>(handler + 0x20), id);
+        const uintptr_t intro = fn::PlacementOf(Get<int>(handler + 0x20), id);
         if (!intro || g_forcedObjectCount == sizeof g_forcedObjects / sizeof *g_forcedObjects) { Log("scenes: actor %d cannot be loaded", id); return; }
         const int object = Get<uint16_t>(intro + 0x50);
-        Function<bool (__cdecl*)(int)>(0x1cfae0)(object);
+        fn::RequestObject(object);
         g_forcedObjects[g_forcedObjectCount++] = object;
         Log("scenes: loading object %d for actor %d", object, id);
     });
@@ -80,17 +79,17 @@ void LoadActors(uintptr_t handler) {
 // The scene itself leaves out an actor the save holds a later state of: a body Lara hides behind would be missing.
 // Such an actor is created for this scene only and never reaches the save.
 void AddSavedActors(uintptr_t handler) {
-    void* save = Get<void*>(Base() + 0x1cdd540);
+    const uintptr_t save = Get<uint32_t>(Base() + at::kStorySave);
     EachMissingActor(handler, [&](int id, int index) {
-        if (!save || !Function<void* (__thiscall*)(void*, int)>(0x2962b0)(save, id)) return;
+        if (!save || !fn::SavedActor(save, id)) return;
         const int unit = Get<int>(handler + 0x20);
-        const uintptr_t intro = Function<uintptr_t (__cdecl*)(int, int)>(0x2f3450)(unit, id);
-        void* born = intro ? Function<void* (__cdecl*)(uintptr_t, int, int, void*)>(0x2f7880)(intro, unit, 1, nullptr) : nullptr;
+        const uintptr_t intro = fn::PlacementOf(unit, id);
+        const uintptr_t born = intro ? fn::CreatePlaced(intro, unit, 1, nullptr) : 0;
         Log("scenes: actor %d of the save %s", id, born ? "added for the scene" : "could not be added");
         if (!born) return;
-        KeepFromSave(reinterpret_cast<uintptr_t>(born));
-        Function<void (__thiscall*)(void*, int, int)>(0x2f97d0)(born, -0x52daacf7, 1);  // as the scene tells its own actors
-        *reinterpret_cast<bool*>(uintptr_t(Get<uint32_t>(handler + 0x68)) + uint32_t(index) * 0xc0 + 0x38) = true;  // removed with the scene
+        KeepFromSave(born);
+        fn::PostToInstance(born, -0x52daacf7, 1);  // as the scene tells its own actors
+        *reinterpret_cast<bool*>(ActorEntry(handler, index) + 0x38) = true;  // removed with the scene
     });
 }
 void EndForced(bool stop) {
@@ -99,10 +98,10 @@ void EndForced(bool stop) {
 #ifdef TRCOOP_AUTOTEST
         ++g_forcedStopped;
 #endif
-        Function<void (__cdecl*)(uint32_t)>(0x2f0d50)(Get<uint32_t>(g_forcedScene + 4));
+        fn::StopScene(Get<uint32_t>(g_forcedScene + 4));
     }
     Release(g_forcedScene);
-    for (size_t i = 0; i < g_forcedObjectCount; ++i) Function<void (__cdecl*)(int)>(0x1d55e0)(g_forcedObjects[i]);
+    for (size_t i = 0; i < g_forcedObjectCount; ++i) fn::DropObject(g_forcedObjects[i]);
     g_forcedScene = 0;
     g_forcedObjectCount = 0;
     g_forced.Drop();
@@ -110,15 +109,16 @@ void EndForced(bool stop) {
 
 }  // namespace
 
-void Release(uintptr_t scene) { Function<void (__thiscall*)(void*)>(0x196280)(reinterpret_cast<void*>(scene)); }
+void Release(uintptr_t scene) { fn::DropScene(scene); }
 
 // The game asks this until the scene is prepared, and once more before the first frame takes its actors: a scene
 // refused then reads its frames from the wrong place ever after.
 bool __fastcall OnReadyToPlay(void* self, void*) {
-    const bool ready = Function<bool (__thiscall*)(void*)>(0x117550)(self);
+    const uintptr_t handler = reinterpret_cast<uintptr_t>(self);
+    const bool ready = fn::SceneCanPlay(handler);
     // Alone the game plays as it is.
     if (!ready || GetCurrentThreadId() != g_thread || !(g_friends || g_forced.pending())) return ready;
-    return scene_models::Ready(reinterpret_cast<uintptr_t>(self), GetTickCount());
+    return scene_models::Ready(handler, GetTickCount());
 }
 
 void Begin(coop::SceneKey key, uintptr_t scene, uint32_t now) {
@@ -135,20 +135,20 @@ void Prepare(const coop::SceneKey* key, bool plays) {
     if (g_prepared && !(key && *key == g_preparedKey)) {
         // Released before its file has been read, the scene would leave a stream behind that later takes over by itself.
         const bool last = Get<uint8_t>(g_prepared + 0xc) == 1;
-        if (!plays && last && StreamOf(g_prepared)) Function<void (__cdecl*)(uint32_t)>(0x2f0d50)(Get<uint32_t>(g_prepared + 4));
+        if (!plays && last && StreamOf(g_prepared)) fn::StopScene(Get<uint32_t>(g_prepared + 4));
         Release(g_prepared);
         g_prepared = 0;
     }
     if (!key) return;
     if (!g_prepared) {
-        g_prepared = Function<uintptr_t (__cdecl*)(uint32_t, uint32_t)>(0x190180)(key->unit, key->cine);
+        g_prepared = fn::SceneReference(key->unit, key->cine);
         g_preparedKey = *key;
     }
     if (g_prepared && !OtherWaits()) Read(g_prepared, true);
 }
 
-void ScriptAsks(coop::SceneKey key) {
-    if (g_forced.ScriptAsks(key)) EndForced(true);
+void HandToScript(coop::SceneKey key) {
+    if (g_forced.HandToScript(key)) EndForced(true);
     if (g_forced.owned()) scene_looks::GiveBack();
 }
 
@@ -170,14 +170,14 @@ void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::
     f.wanted = (watching || acting) && !(next && !(*next == g_key));
     f.listed = SceneIsRead(handler);
     f.ready = waits && CanPlay(handler, in.now);
-    f.running = handler && Get<uint8_t>(handler + 0x10d) && Get<int>(handler + 0x2c) != -1;
-    f.begun = f.running && !Get<uint8_t>(handler + 0x38);
+    f.running = handler && ScenePlays(handler) && SceneFrame(handler) != -1;
+    f.begun = f.running && !SceneIsOver(handler);
     switch (g_forced.Update(f)) {
     case coop::ForcedStart::Do::nothing: break;
     case coop::ForcedStart::Do::load: LoadActors(handler); break;
     case coop::ForcedStart::Do::play:
         AddSavedActors(handler);
-        Function<bool (__thiscall*)(void*, bool)>(0x195a90)(reinterpret_cast<void*>(g_forcedScene), true);
+        fn::PlayScene(g_forcedScene, true);
         break;
     case coop::ForcedStart::Do::checkActors:
         Log("scenes: the forced scene has begun");
@@ -196,14 +196,14 @@ void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::
             if (scene_models::Playing(handler, i) || g_gone >> i & 1) return;
             g_gone |= 1u << i;
             ++g_forcedMissing;
-            Log("scenes: actor %d is gone at frame %d", id, Get<int>(handler + 0x2c));
+            Log("scenes: actor %d is gone at frame %d", id, SceneFrame(handler));
         });
 #endif
 }
 
 bool active() { return g_forced.active(); }
 uintptr_t Current(coop::SceneKey key) {
-    const uintptr_t scene = Function<uintptr_t (__cdecl*)(uint32_t, uint32_t)>(0x190180)(key.unit, key.cine);
+    const uintptr_t scene = fn::SceneReference(key.unit, key.cine);
     if (!scene) return 0;
     const uintptr_t handler = HandlerOf(scene);
     Release(scene);

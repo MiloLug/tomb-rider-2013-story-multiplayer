@@ -9,7 +9,7 @@ namespace attachments {
 bool Matches(const uint8_t* base);
 bool Own(coop::GearEvent& out);  // what is seen on the local Lara; false outside play
 // Every frame while the slot has a model.
-void Hang(int slot, void* model, const coop::GearEvent& told, int streamId, uint32_t now);
+void Hang(int slot, uintptr_t model, const coop::GearEvent& told, int streamId, uint32_t now);
 // Draw groups of every Lara, which the engine hides on the player only, by the graphics setting of that game: plain hair,
 // and what lies under the simulated one.
 constexpr uint64_t kPlainHair = 0xc, kStrandsScalp = uint64_t(0x180) << 32;

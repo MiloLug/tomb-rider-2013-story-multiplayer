@@ -11,10 +11,7 @@ namespace game {
 namespace {
 
 constexpr DWORD kTimeDateStamp = 0x632CE0FA;
-constexpr DWORD kSizeOfImage = 0x24C2000;
-constexpr uint32_t kShotIncrementRva = 0x43AE2F;
 constexpr uint8_t kShotIncrement[] = {0xff, 0x80, 0x08, 0x05, 0x00, 0x00};  // inc [eax+0x508]
-constexpr uint32_t kRendererRva = 0x1712664;
 
 }  // namespace
 
@@ -26,20 +23,20 @@ bool Matches(const uint8_t* base) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
-    if (nt->FileHeader.TimeDateStamp != kTimeDateStamp || nt->OptionalHeader.SizeOfImage != kSizeOfImage)
+    if (nt->FileHeader.TimeDateStamp != kTimeDateStamp || nt->OptionalHeader.SizeOfImage != engine::at::kImageSize)
         return false;
     // Independent check in the game's level-name writer: add edi, imm32.
     // A wrong capture offset now fails against the EXE, not only a matching fake-memory fixture.
     const uint8_t addEdi[] = {0x81, 0xc7};
     uint32_t areaOffset;
-    memcpy(&areaOffset, base + 0x33fab2, sizeof areaOffset);
-    return memcmp(base + kShotIncrementRva, kShotIncrement, sizeof kShotIncrement) == 0 &&
-           memcmp(base + 0x33fab0, addEdi, sizeof addEdi) == 0 && areaOffset == kBaseAreaOffset;
+    memcpy(&areaOffset, base + engine::code::kWritesAreaName + 2, sizeof areaOffset);
+    return memcmp(base + engine::code::kCountsShot, kShotIncrement, sizeof kShotIncrement) == 0 &&
+           memcmp(base + engine::code::kWritesAreaName, addEdi, sizeof addEdi) == 0 && areaOffset == kBaseAreaOffset;
 }
 
 int Renderer() {
     uint32_t value = 0;
-    return engine::Read(engine::Base() + kRendererRva, value) && value <= 1 ? int(value) : -1;
+    return engine::Read(engine::Base() + engine::at::kRenderer, value) && value <= 1 ? int(value) : -1;
 }
 
 bool ReadShots(uint32_t* owner, uint32_t* count) {

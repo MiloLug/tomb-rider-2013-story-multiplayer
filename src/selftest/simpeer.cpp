@@ -238,7 +238,7 @@ bool Take(int channel, void* out, size_t capacity, uint32_t* size, uint64_t* fro
     return false;
 }
 // The first is called only once it decides on its own, since a newcomer follows whoever decides already, whatever its id.
-uint64_t WantsCall() {
+uint64_t TakeCall() {
     int others = 0;
     for (const Friend* f : g_friends) others += f && f->called;
     for (Friend* f : g_friends) if (f && !f->called && (others || f->world.claim().deciding())) { f->called = true; return f->id; }
@@ -340,6 +340,12 @@ void Place(const float position[3]) {
     g_friend->placed = true;
 }
 void Tell(coop::EventMessage message) { if (g_friend) g_friend->world.SendToAll(g_friend->peers, message); }
+void TellReloaded(uint32_t area) {
+    coop::EventMessage m{};
+    m.type = coop::EventType::reloaded;
+    m.reloaded = {area, 0, 0};
+    Tell(m);
+}
 void Share(coop::ItemEvent item) { if (g_friend) g_friend->world.ShareItem(g_friend->peers, item); }
 void PutNpc(uint32_t id, uint32_t object, const float position[3], int hp) { if (g_friend) PutNpcOf(*g_friend, id, object, position, hp); }
 void DropNpc(uint32_t id) { if (g_friend) DropNpcOf(*g_friend, id); }
