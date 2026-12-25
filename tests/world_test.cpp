@@ -201,7 +201,7 @@ static void EventWire() {
       CHECK(DecodeEvent(&b, n, out)); CHECK(!DecodeEvent(nullptr, n, out)); }
 #define BAD(change) do { EventMessage b = m; change; CHECK(!Valid(b)); } while (0)
     BAD(b.type = EventType(0));
-    BAD(b.type = EventType(12));
+    BAD(b.type = EventType(13));
     BAD(b.damage.id = 0);
     BAD(b.damage.id = 0x80000000u);
     BAD(b.damage.amount = -1);
@@ -264,6 +264,23 @@ static void EventWire() {
     BAD(b.costume.object = 0);
     BAD(b.costume.object = 0x10000);
     BAD(b.costume.state = kCostumeStates);
+    m = {}; m.type = EventType::gear;
+    CHECK(Valid(m) && EventSize(m) == 16);
+    m.gear.count = kGearMax;
+    for (GearEntry& e : m.gear.entries) e.object = 247;
+    m.gear.entries[1].on = 1;
+    CHECK(Valid(m) && EventSize(m) == 16 + 24 * kGearMax && !Valid(m, -1));
+    BAD(b.gear.count = kGearMax + 1);
+    BAD(b.gear.entries[kGearMax - 1].object = 0);
+    BAD(b.gear.entries[0].on = 1);  // on itself
+    BAD(b.gear.entries[1].on = 3);  // on a later one
+    BAD(b.gear.entries[2].atKind = LinkKind(3));
+    BAD(b.gear.entries[2].byKind = LinkKind(3));
+    BAD(b.gear.entries[2].at = 0x8000);
+    BAD(b.gear.entries[2].by = 0x8000);
+    BAD(b.gear.entries[2].model = 128);
+    BAD(b.gear.entries[2].reserved[5] = 1);
+    BAD(b.gear.reserved = 1);
     m = {}; m.type = EventType::struggle; m.struggle = {.5f, 3};
     CHECK(Valid(m));
     BAD(b.struggle.meter = NAN);
@@ -746,6 +763,43 @@ static void CostumesAreTold() {
     while (Link* link = n.machines[0].peers.Ringing()) link->Accept(n.now);
     n.Run(400);
     CHECK(WornAs(n.machines[0], 2) == 1862 && WornAs(n.machines[1], 1) == 1864);
+}
+
+static uint32_t Holds(Machine& m, uint64_t friendId, size_t n) {
+    for (int i = 0; i < kMaxPeers; ++i) if (m.peers.at(i).peer() == friendId) return m.world.gear(i).count > n ? m.world.gear(i).entries[n].object : 0;
+    return 0;
+}
+static void GearIsTold() {
+    Net& n = Fresh(3);
+    auto take = [&](uint32_t count, uint16_t object) {
+        GearEvent g{};
+        g.count = count;
+        for (uint32_t i = 0; i < count; ++i) g.entries[i].object = uint16_t(object + i);
+        n.machines[0].world.ShareGear(n.machines[0].peers, g, n.now);
+    };
+    n.Run(500);
+    take(2, 247);
+    n.Run(50);
+    CHECK(Holds(n.machines[1], 1, 0) == 247 && Holds(n.machines[2], 1, 1) == 248 && Holds(n.machines[1], 1, 2) == 0);
+    take(1, 66);  // too soon after the last one: told once it is asked for again
+    n.Run(50);
+    CHECK(Holds(n.machines[1], 1, 0) == 247);
+    n.Run(kGearEveryMs);
+    take(1, 66);
+    n.Run(60);
+    CHECK(Holds(n.machines[1], 1, 0) == 66 && Holds(n.machines[1], 1, 1) == 0);
+    n.machines[0].peers.HangUp(n.now);
+    n.Run(300);
+    for (int i = 0; i < kMaxPeers; ++i) CHECK(n.machines[1].world.gear(i).count == 0);  // the slot may go to another
+    n.machines[0].peers.Call(2, n.now);
+    n.Run(100);
+    while (Link* link = n.machines[1].peers.Ringing()) link->Accept(n.now);
+    n.Run(400);
+    CHECK(Holds(n.machines[1], 1, 0) == 66);
+    n.Run(kGearEveryMs);
+    take(0, 0);
+    n.Run(60);
+    CHECK(Holds(n.machines[1], 1, 0) == 0);
 }
 
 static void LateJoiner() {
@@ -1910,7 +1964,7 @@ int main() {
     ALongFrameIsNoGap(); AToldDeathIsSpent(); FriendElsewhereForgetsToo(); DropsWhatItReopened(); KilledBeforeTheyMetDiesAgain(); OldDeathsStayDeadElsewhere(); ThirdOneHearsOfTheDrop(); OfferedAnotherWithTheSameId(); DeathsOfAGapAreTold(); TwoOffersOfOneEnemy();
     APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff(); KillsEarlyInAPauseCount(); AKillDuringAPauseTakesOne(); ADeathToldByTwoTakesOne(); TwoDeathsStayTwo(); DeciderChangesDuringAPause();
     TheLivingNeighbourOfADeadOneLives(); TwoReloadsDoNotUndoTheThirdOnesKill(); WhatLivedWithTheLastDeciderLives(); HitsAtAHandoverCountOnce(); AHitJustBeforeAFriendTakesOverCounts(); HitsOfALostConnectionCountOnce();
-    CostumesAreTold(); EveryHitCountsOnce(); ASecondSaveAtOneCampCounts(); AHitThatComesLateCountsOnce(); APausedGameOfASilentFriendDecidesForGood(); KilledTwiceApartTakesOne(); EachKillsAnotherApart(); AKillerMakesNoCopyOfTheDead(); ACopyGoesWithTheDecidersReload(); ADeathStillToComeIsNoOtherEnemys(); AWaitingHitOutlastsAFire(); AReloadedDeciderHearsOfOldHits(); HitsOutliveTheDecidersReload(); MarksOfThoseWhoLeftGoFirst();
+    CostumesAreTold(); GearIsTold(); EveryHitCountsOnce(); ASecondSaveAtOneCampCounts(); AHitThatComesLateCountsOnce(); APausedGameOfASilentFriendDecidesForGood(); KilledTwiceApartTakesOne(); EachKillsAnotherApart(); AKillerMakesNoCopyOfTheDead(); ACopyGoesWithTheDecidersReload(); ADeathStillToComeIsNoOtherEnemys(); AWaitingHitOutlastsAFire(); AReloadedDeciderHearsOfOldHits(); HitsOutliveTheDecidersReload(); MarksOfThoseWhoLeftGoFirst();
     KillsAfterTheOwnReloadStay(); AReloadElsewhereUndoesNothingHere(); AReloadToldAgainAfterACall(); AReloadIsHeardOnce(); ACopyBornDeadKillsNobody();
     ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); SceneActorsAreNotCopied(); KilledBeforeItsCopyWasListed();
     KilledBeforePairing(); AnOldKillIsNotTold(); OldOriginsAreForgotten(); OriginNeedsTypeAndPlace(); ItemsBelongToSomeone();

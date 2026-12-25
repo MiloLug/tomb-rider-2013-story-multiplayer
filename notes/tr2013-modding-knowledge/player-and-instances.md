@@ -349,6 +349,25 @@ Internally these call virtual slots +0x3c `(size, tag)` and +0x40 `(ptr)` of the
 | `0x3C9D50` | `bool __thiscall (*(base + 0x1E96F60), pack, licence)`: owned; both strings are at `+0x80` and `+0x84` of the ability (`0x330140`, `+4` = 9) whose `+0x8C` is the outfit. The strings are numbers such as `0x00000002`, `0x00200000`; an unknown licence gives false |
 | `0x1CFAE0`, `0x1D55E0` | counted load and release of an object by number |
 
+## 10. Things linked to an instance, and hair
+
+**analysis**, and used by the mod in the running game (**local**, 2026-12-25).
+
+- Hierarchy component (`0x2F49F0`, thiscall on the instance): `+0x94` parent, `+0x98` first child, `+0x9C` next sibling, `+0xA6`/`+0xA8` s16 place on the parent and on the thing, `+0xAA`/`+0xAB` their kind: 0 bone, 1 marker by number, 2 marker by place in the model's list.
+- Drawable `+0xEE`: `0x1` in view, `0x2` rendered, `0x4` not drawn, `0x8` no mesh, `0x20` skeleton prepared by a job.
+- Drawable `+0x34` is the matrix state; `*(+0x10)` of it holds what was drawn: a count, and matrices from `+0x50`.
+- Render mesh: `+0x1C` u16 number of simulated hair parts, `+0x20` their data (`0x230` each), `+0x24` u16 and `+0x28` primitive groups (`0x50` each; flag `0x200` at `+0x1C`: hair strands), `+0x2C` u16 and `+0x30` batches (`0x30` each).
+- Hair data: `+0x80` head position last simulated, `+0xC0` eleven capsules, `+0x220` their number.
+- Draw groups of every Lara: `0xC` plain hair, `0x180` in the upper half what belongs to simulated hair. Only the instance flagged as player gets the wrong ones hidden (`0x2EFC40`).
+
+| RVA | Does |
+|---|---|
+| `0x2F9140`, `0x2FEE00` | link to a parent `(parent, kind, s16 place, own kind, s16 own place)`, unlink; thiscall on the component |
+| `0x2F99F0` | cdecl `(component, instance, matrices, count)`: moves the matrices to where the parent is now |
+| `0x23B040`, `0x23B380`, `0x22AFC0` | hair data: constructor, destructor, cdecl fill `(batch, data, group, mesh header)`. The destructor also destroys the buffers all hair shares; the Direct3D objects of one set are the pointers at `+0x00` to `+0x64`, without `+0x48` and `+0x4C` |
+| `0x1711400` | int: hair parts still to be reset |
+| `0x1712270` | graphics device; `+0x44+0x58` is the hair setting, 1 for simulated |
+
 ## Open
 
 | Question | Runtime test that settles it |

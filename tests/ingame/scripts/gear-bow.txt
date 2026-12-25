@@ -1,0 +1,24 @@
+# The bow on the back and in the hand, and the arrow on it. Needs a save with the bow (slot 1); saves nothing.
+wait 1000
+expect has-bow = 1
+friend-joins
+friend-at 110 0
+look 0
+until friend-gear > 4 8000
+wait 1500
+until gear-off < 5 3000
+look 60
+wait 1500
+press bow 150
+mark
+hold aim
+wait 1000
+hold bow-pull
+wait 2500
+expect +gear > 0
+until gear-off < 5 3000
+press bow-release 200
+release bow-pull
+release aim
+wait 3000
+until gear-off < 5 3000

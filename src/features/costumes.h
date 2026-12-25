@@ -14,6 +14,7 @@ struct Worn { uint32_t object, mesh; };
 // Call it every frame while there is such a friend: a costume nobody asks for is unloaded after a while.
 bool For(int slot, uint64_t peer, const coop::CostumeEvent& told, uint32_t now, Worn& out);
 void Keep(uint32_t object, uint32_t now);  // a model still stands in it
+bool HasRoom(uint32_t now);               // of address space, for the smaller things friends have
 void Tick(uint32_t now);
 void SetThread();                          // call from the Steam tick
 

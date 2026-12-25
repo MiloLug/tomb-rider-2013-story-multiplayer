@@ -97,6 +97,8 @@ static void BuildCheck(const char* exe) {
     Check(costumes::Matches(base), "installed exe costume entry points not recognised");
     const uint32_t costumeEntries[] = {0x3485b0, 0x348620, 0x3485a0, 0x330140, 0x32e9e5, 0x3c9e90, 0x3c9d50, 0x1c8f80, 0x1cfae0, 0x1d55e0};
     for (uint32_t rva : costumeEntries) Rejects(costumes::Matches, base, rva);
+    const uint32_t gearEntries[] = {0x2f49f0, 0x2f9140, 0x2fee00, 0x2f99f0, 0x22afc0, 0x23b040, 0x23b046, 0x1223c0, 0x118f10, 0x241af0};
+    for (uint32_t rva : gearEntries) Rejects(models::Matches, base, rva);
     Rejects(models::Matches, base, 0x3485b0);
     Rejects(models::Matches, base, 0x2fe2a0);
     DWORD old;

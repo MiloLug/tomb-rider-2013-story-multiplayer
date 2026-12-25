@@ -63,17 +63,16 @@ public:
     bool Holds(uint32_t object) const { return const_cast<Wardrobe*>(this)->Find(object); }
     bool Ready(uint32_t object) const { const Entry* e = const_cast<Wardrobe*>(this)->Find(object); return e && e->ready; }
     bool Failed(uint32_t object) const { const Entry* e = const_cast<Wardrobe*>(this)->Find(object); return e && e->failed; }
-    // What the loads still running may take of the free space.
-    uint32_t PendingMb() const {
-        uint32_t mb = 0;
-        for (size_t i = 0; i < count_; ++i) mb += entries_[i].ready || entries_[i].failed ? 0 : kLargestMb;
-        return mb;
+    uint32_t Pending() const {  // loads still running
+        uint32_t count = 0;
+        for (size_t i = 0; i < count_; ++i) count += !entries_[i].ready && !entries_[i].failed;
+        return count;
     }
     size_t size() const { return count_; }
     const Entry& at(size_t i) const { return entries_[i]; }
 
 private:
-    static constexpr size_t kMax = 16;  // more than Lara has costumes
+    static constexpr size_t kMax = 48;  // more than Lara has costumes, and all that can hang on three friends
     Entry* Find(uint32_t object) {
         for (size_t i = 0; i < count_; ++i) if (entries_[i].object == object) return &entries_[i];
         return nullptr;

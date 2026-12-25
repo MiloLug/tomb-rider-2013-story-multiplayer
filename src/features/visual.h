@@ -1,0 +1,31 @@
+#pragma once
+#include <stdint.h>
+#include "engine/engine.h"
+
+// Instances that are only seen: a friend's Lara and what hangs on her. For the game thread, after models::Matches.
+namespace visual {
+
+constexpr int kFamily = 0x54524350; // private TRCP family; no Player callbacks
+
+void __cdecl Init(void* instance, void*);  // the family's own; again after birth, which can reset flags
+void* Spawn(void* object, int model, engine::Vector position, float yaw, int streamId);  // model -1: the object's first; null: failed
+void Retire(void* instance);
+void SetSolid(void* instance, bool solid);
+uint64_t Handle(void* instance);
+void* Resolve(uint64_t handle);  // null once it is gone
+bool Owns(void* instance);
+
+// Only the drawable instances given to Install get this vtable; the game's global table stays untouched.
+class DrawTable {
+public:
+    using BeforeFn = bool (__thiscall*)(void* drawable, void* matrix, void* info);
+    using DrawFn = void (__thiscall*)(void* drawable, void* matrix, void* info);
+    bool Install(void* instance, BeforeFn before, DrawFn draw);
+private:
+    void* storage_[22]{}; // RTTI locator plus 21 primary virtual methods
+};
+// What the engine does in the place of the two.
+bool EngineBefore(void* drawable, void* matrix, void* info);
+void EngineDraw(void* drawable, void* matrix, void* info);
+
+}  // namespace visual

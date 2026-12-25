@@ -1,6 +1,6 @@
 # Co-op prototype: how it works
 
-Latest extension: [shared enemies, scenes and story items](../progress/shared-world.md) (`kProtocol` 11). Before it: [remote models and animation](../progress/remote-models-animation.md). Control and state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Shared saves are not implemented.
+Latest extension: [shared enemies, scenes and story items](../progress/shared-world.md) (`kProtocol` 12). Before it: [remote models and animation](../progress/remote-models-animation.md). Control and state packets are **184 bytes** (24-byte link header plus 160-byte snapshot); separate pose chunks are **1140 bytes**. Player telemetry runs at 10 Hz and skeletal capture at up to 20 Hz. Shared saves are not implemented.
 
 Current transport extension: `peers.cpp` owns three independent links per local player. It routes packets by Steam ID, refuses additional peers at capacity and retains invitation rejection history across slot reuse. The UI lists each link and accepts/dismisses the first displayed invitation; F8 without an invitation disconnects all links. `steam.cpp` queues up to 16 distinct friend requests per callback burst. There is no host, common roster or forwarding: a four-player transport test requires six pairwise connections. See [multi-peer progress](../progress/multi-peer.md) for checks and the remaining story-co-op work. The link wire format below remains unchanged.
 
@@ -87,6 +87,18 @@ Each game keeps simulating its own world; the mod aligns the parts the players m
 - **Loading.** Each costume is a counted load of its own, also when Lara wears the same, so her changing cannot take the mesh away from a friend's model. `Wardrobe` releases one 10 s after the last model that needed it. One that is not there after 10 s is not tried again in the session, and used if it still arrives. Until a new one is there the model keeps the old one.
 - **Putting it on.** The mesh of Lara's own object is a placeholder. The mod replaces it with a new instance of the costume's mesh; a change of costume makes a new model. The game marks which passes draw skin and hair at birth, so `0x2FE2A0` is called again for the new instance. Dirt, blood and water are the X and Y of the bone constants.
 - **Cutscenes** need nothing: every game plays its own copy with its own Lara, and friends' models are hidden.
+
+## Weapons, tools and hair
+
+`features/attachments.cpp` lists, makes and places them, `features/hair.cpp` gives each friend's hair a simulation, `features/loads.cpp` loads the objects, `features/visual.cpp` makes instances of the private family.
+
+- **What is sent.** `GearEvent` on channel 9: up to 16 things that hang on the sender's Lara and are visible, each with object, model, hidden draw groups and link. A thing can hang on an earlier one, as an arrow on the bow. Sent on a change, at most every 100 ms, and to every new link. Weapon upgrades are draw groups, so they come along.
+- **Links** are copied as the engine has them: a bone, a marker by number, or a marker by its place in the model's list (`LinkKind`), on both sides. Holstering moves a weapon to another marker. The engine takes the number of a bone unchecked, so the receiver checks it against both skeletons.
+- **What is refused** (`Harmless`): players, enemies, vehicles, objects that wear costumes and objects switched off at run time. The game does more at their birth and removal than for a thing, and an object that is switched off crashes it.
+- **Drawing.** Between draws the engine hangs a thing on the friend model's rest pose. The draw hook therefore puts the shown pose on the friend, runs the engine's own link step (`0x2F99F0`) on the thing, then draws. Meshes without a skin ignore the bone matrices and take the matrix given to the draw call, so the hook passes the new one. The pose is smoothed once per update, or a thing would be drawn at another pose than the hand that holds it.
+- **Hair** is one more thing on her, made of simulated strands. Its simulation belongs to the mesh, so two instances share it: the second is not simulated and is drawn at the first one's place. `hair.cpp` makes a second set of that data with the engine's own function and puts it into the mesh only while a friend's hair is drawn. The reset counter is a global one, swapped in the same way: hair starts anew after a jump of 100 units or half a second unseen. A simulation is made in the update, takes 43 ms, and is freed 10 s after the friend was last there, because models go and come with every scene. The engine's own destructor is not used: it also destroys buffers that all hair shares, and the render thread uses them. The engine makes the hair collide with the local Lara's body; the mod writes the same shapes on the friend's bones.
+- **Plain hair.** Every Lara has draw groups for both kinds, and the engine hides the wrong ones on the player only. `HiddenBy` does it for friends, by this player's setting, and the sender leaves these groups out of its costume, or its own setting would come along.
+- **Loading** as for costumes, down to 200 MB of free address space. Loads of both count against the same space.
 
 ## Solid friends
 

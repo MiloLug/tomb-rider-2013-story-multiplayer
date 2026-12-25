@@ -8,7 +8,9 @@
 #include "engine/engine.h"
 #include "engine/game.h"
 #include "engine/input.h"
+#include "features/attachments.h"
 #include "features/costumes.h"
+#include "features/hair.h"
 #include "features/forced_scene.h"
 #include "features/items.h"
 #include "features/models.h"
@@ -109,6 +111,13 @@ const SeenValue kSeen[] = {
     {"costume-drawn", [] { return g_there && costumes::Drawn() ? 1. : 0; }},
     {"friend-costume", [] { return double(models::Costume(simpeer::Id())); }},
     {"friend-seen-costume", [] { return simpeer::LaraWears() ? double(simpeer::LaraWears()->object) : 0; }},
+    {"gear", [] { coop::GearEvent own; return g_there && attachments::Own(own) ? double(own.count) : double(NAN); }},
+    {"friend-gear", [] { const int slot = models::SlotOf(simpeer::Id()); return slot < 0 ? 0. : double(attachments::Drawn(slot)); }},
+    {"gear-off", [] { const int slot = models::SlotOf(simpeer::Id()); return slot < 0 || !g_there ? double(NAN) : double(attachments::Off(slot)); }},
+    {"friend-plain-hair", [] { return (models::Hidden(simpeer::Id()) & attachments::kPlainHair) ? 0. : 1; }},
+    {"friend-scalp", [] { return (models::Hidden(simpeer::Id()) & attachments::kStrandsScalp) ? 0. : 1; }},
+    {"hairs", [] { return double(hair::Held()); }},
+    {"hair-off", [] { const int slot = models::SlotOf(simpeer::Id()); return slot < 0 ? double(NAN) : double(hair::Off(slot)); }},
     {"costumes", [] { return double(costumes::Loaded()); }},
     {"free-mb", [] { return double(costumes::Free()); }},
     {"friend-nearest", [] { return double(g_nearest); }},
@@ -316,6 +325,7 @@ private:
             return true;
         }
         case Do::denyCostume: costumes::Deny(int(a)); return true;
+        case Do::simulatedHair: hair::Simulate(a != 0); return true;
         case Do::room: costumes::Room(uint32_t(a)); return true;
         case Do::lockWalking: LockWalking(int(a)); return true;
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;

@@ -1,0 +1,55 @@
+# What hangs on friends' Laras, holstered, drawn and with either kind of hair. Slot 2 has the pistol; saves nothing.
+wait 1000
+friend-joins
+friend-at 90 -20
+look 0
+until friend-gear > 3 8000
+wait 1500
+expect gear = friend-gear
+until gear-off < 5 3000
+expect hair-off < 5
+expect friend-plain-hair = 0
+expect friend-scalp = 1
+hold aim
+wait 1500
+until gear-off < 5 3000
+release aim
+wait 1000
+look 200
+wait 1500
+expect gear = friend-gear
+note from here on the friend's costume is told as it was with simulated hair
+friend-dirt 0
+wait 1000
+simulated-hair 0
+wait 2500
+expect friend-gear = 3
+expect friend-plain-hair = 1
+expect friend-scalp = 0
+simulated-hair 1
+wait 2500
+expect friend-gear = 4
+expect friend-plain-hair = 0
+expect friend-scalp = 1
+expect hair-off < 5
+friend-at -120 -60
+friend 2
+friend-joins
+friend-at -80 -110
+friend 3
+friend-joins
+friend-at -200 -60
+until friend-gear = 4 10000
+wait 1500
+expect hair-off < 5
+expect hairs = 3
+friend 2
+expect friend-gear = 4
+expect hair-off < 5
+friend-leaves
+until friend-gear = 0 3000
+until hairs = 2 16000
+wait 1000
+friend 1
+expect friend-gear = 4
+expect hair-off < 5

@@ -291,6 +291,7 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
     f.world.Tick(now, f.peers, own, 0);
     const coop::CostumeEvent* costume = f.wears.object ? &f.wears : Heard(f);
     if (costume) f.world.ShareCostume(f.peers, *costume, now);
+    for (int i = 0; i < coop::kMaxPeers; ++i) if (f.peers.at(i).peer() == g_self) f.world.ShareGear(f.peers, f.world.gear(i), now);
     if (own.flags & coop::Playing) Step(f, now, own.position);
     if (f.asks) StepScenes(f, now);
 }

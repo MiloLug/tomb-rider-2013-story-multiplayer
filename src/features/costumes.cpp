@@ -6,21 +6,24 @@
 #include "core/costume.h"
 #include "engine/engine.h"
 #include "engine/game.h"
+#include "features/attachments.h"
+#include "features/loads.h"
 #include "platform/log.h"
 
 namespace costumes {
 namespace {
 
 using namespace engine;
+using loads::MeshOf;
 
-constexpr uint32_t kManager = 0x1ddca40, kDlc = 0x1e96f60, kRenderMesh = 0x96f804;
+constexpr uint32_t kManager = 0x1ddca40, kDlc = 0x1e96f60;
 constexpr int kOutfitTrait = 9;  // category of the abilities that stand for costumes
 constexpr uint32_t kCheckEveryMs = 2000, kFreeEveryMs = 10000;
 constexpr uint32_t kOutfitMax = 64;
 
-costume::Wardrobe g_wardrobe;
+loads::Book g_wardrobe("costumes", true, costume::kLargestMb);
 DWORD g_thread;
-uint32_t g_free, g_freeAt;  // MB; 0: to be measured
+uint32_t g_free, g_freeAt, g_freeLoads;  // MB, 0: to be measured; when, and after how many loads
 struct Slot {
     uint64_t peer;
     uint32_t object, state, since, checkedAt, chosen, worn;
@@ -103,26 +106,14 @@ uint32_t FreeMb() {
 
 // Walking all of the address space takes about 10 ms.
 uint32_t RoomMb(uint32_t now) {
-    if (!g_free || now - g_freeAt >= kFreeEveryMs) {
+    if (!g_free || g_freeLoads != loads::Changes() || now - g_freeAt >= kFreeEveryMs) {
         g_free = FreeMb();
         g_freeAt = now;
+        g_freeLoads = loads::Changes();
         Log("costumes: %u MB of address space free", g_free);
     }
-    const uint32_t pending = g_wardrobe.PendingMb();
+    const uint32_t pending = loads::PendingMb();
     return g_free > pending ? g_free - pending : 0;
-}
-
-uint32_t MeshOf(uint32_t id) {
-    const uintptr_t object = Function<uintptr_t (__cdecl*)(int)>(0x1c8f80)(int(id));
-    if (!object || Get<int16_t>(object + 0x2e) < 1) return 0;
-    const uint32_t mesh = Get<uint32_t>(Get<uint32_t>(Get<uint32_t>(object + 0x34)) + 0x68);
-    return mesh && Get<uint32_t>(mesh) == Base() + kRenderMesh ? mesh : 0;
-}
-
-void Want(uint32_t object, uint32_t now) {
-    if (!object || !g_wardrobe.Want(object, now)) return;
-    Log("costumes: loading object %u", object);
-    Function<bool (__cdecl*)(int)>(0x1cfae0)(int(object));  // counted, also when Lara wears it herself
 }
 
 uint32_t Choose(const Slot& slot, uint32_t now) {
@@ -193,7 +184,7 @@ bool Own(coop::CostumeEvent& out) {
     if (!known) return false;
     out.object = object;
     out.state = outfit.state >= 0 && uint32_t(outfit.state) < coop::kCostumeStates ? uint32_t(outfit.state) : 0;
-    out.hidden = shown;
+    out.hidden = shown & ~(attachments::kPlainHair | attachments::kStrandsScalp);  // as this game draws hair, not as the friend's does
     memset(out.skin, 0, sizeof out.skin);
     for (uint32_t i = 0; i < bones; ++i)
         for (int k = 0; k < 2; ++k) out.skin[i][k] = uint8_t(fminf(fmaxf(constants[i][k], 0.f), 1.f) * 255.f + .5f);
@@ -211,7 +202,7 @@ bool For(int index, uint64_t peer, const coop::CostumeEvent& told, uint32_t now,
         slot.checkedAt = now;
         slot.chosen = Choose(slot, now);
     }
-    Want(slot.chosen, now);
+    g_wardrobe.Ask(slot.chosen, now);
     if (g_wardrobe.Ready(slot.chosen)) slot.worn = slot.chosen;
     else if (g_wardrobe.Ready(slot.worn)) g_wardrobe.Want(slot.worn, now);  // until the new one is there
     else slot.worn = 0;
@@ -221,6 +212,8 @@ bool For(int index, uint64_t peer, const coop::CostumeEvent& told, uint32_t now,
 }
 
 void Keep(uint32_t object, uint32_t now) { if (g_wardrobe.Holds(object)) g_wardrobe.Want(object, now); }
+
+bool HasRoom(uint32_t now) { return RoomMb(now) >= costume::kStandardRoomMb; }
 
 void SetThread() { g_thread = GetCurrentThreadId(); }
 
@@ -244,17 +237,7 @@ void Tick(uint32_t now) {
         Log("costumes: a licence that does not exist is %s", Owned(made, made) ? "owned" : "not owned");
     }
 #endif
-    for (size_t i = 0; i < g_wardrobe.size(); ++i) {
-        const auto entry = g_wardrobe.at(i);
-        const bool loaded = MeshOf(entry.object) != 0;
-        if (loaded != entry.ready) Log("costumes: object %u %s", entry.object, loaded ? "is there" : "is gone");
-        if (loaded != entry.ready) g_free = 0;
-        g_wardrobe.Loaded(entry.object, loaded, now);
-    }
-    while (const uint32_t object = g_wardrobe.TakeUnwanted(now)) {
-        Log("costumes: object %u is not worn any more", object);
-        Function<void (__cdecl*)(int)>(0x1d55e0)(int(object));
-    }
+    g_wardrobe.Follow(now);
 }
 
 #ifdef TRCOOP_AUTOTEST

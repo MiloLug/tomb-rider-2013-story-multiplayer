@@ -342,7 +342,7 @@ void Tick() {
     npcs::Publish(g_world, g_peers, g_local);
     scenes::Publish(g_world, g_peers, steam::Self(), g_local);
     items::Tick(g_world, g_peers, g_local, now);
-    models::ShareCostume(g_world, g_peers, g_local, now);
+    models::ShareLook(g_world, g_peers, g_local, now);
     models::Publish(g_peers, g_world, g_local, now, g_models && !scenes::TakesPlayer());
     if (ready) SendPose(now);
     LogChanges(ready);

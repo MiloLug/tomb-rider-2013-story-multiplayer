@@ -1,6 +1,6 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-24: written, tested on one computer with a simulated friend. Protocol 11. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-25: written, tested on one computer with a simulated friend. Protocol 12. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
@@ -164,7 +164,26 @@ How it works: [architecture](../dev-context/architecture.md#costumes). One compu
 Six costumes need a DLC licence (outfits 2 to 7). This PC owns all of them, so "not owned" was forced; the game's check does refuse a made-up licence (`20261225-001012`). Over 2100 MB of address space were free in every run, so the limit was only forced too.
 
 - A costume whose file is broken leaves a new friend without a model for 10 s, then the standard one is used. Not tried.
-- Friends' models have no ponytail: it is an object of its own that the mod does not create.
+
+### Weapons, tools and hair, protocol 12
+
+How it works: [architecture](../dev-context/architecture.md#weapons-tools-and-hair). Scripts `gear.txt` (slot 2) and `gear-bow.txt` (slot 1, which has the bow); the simulated friend holds what Lara holds.
+
+| Question | Result | Run |
+|---|---|---|
+| What hangs on Lara? | Pistol, axe, radio, hair; later bow, quiver (the same object twice) and, while the bow is drawn, an arrow on the bow. The unlit torch and helpers hang there too but are not drawn | `20261225-003924`, `20261225-010217` |
+| Does a thing sit on the friend as on Lara? | Yes: its distances to all bones differ by 0.5 to 5 units while she stands or aims, once 8 for a moment, because the pose arrives a little later. Measured on the matrices the engine drew with | `20261225-010949`, `20261225-011229` |
+| Two instances of the hair object | Share one simulation: the friend had no hair | `20261225-004608` |
+| A simulation of its own | Works, 43 ms once per friend; Lara's hair looks as before | `20261225-005712`, `20261225-005946` |
+| Hair setting off and on again while playing | Plain hair with ponytail on the friend, then simulated again | `20261225-010454` |
+| Friend tells a costume as it was with the other hair setting | The model shows the hair of this game's setting | `20261225-020945` |
+| Three friends at once, one leaves | Three simulations, the one not needed is freed after 12 s, the others go on | `20261225-020945` |
+| Another level, four players, costumes, solid friends | pass | `20261225-025230`, `20261225-022203`, `20261225-021820`, `20261225-024916` |
+| `gear.txt` and `gear-bow.txt` with one thing broken | fails as it must: drawn at the old matrix; not moved to the shown pose (caught narrowly, 5.2 against 5); the hair data shared; nothing hung on; the hair setting of the sender sent along; both kinds of hair shown; data never freed; the arrow on the bow left out | `20261225-023958`, `20261225-024201`, `20261225-022713`, `20261225-022909`, `20261225-023118`, `20261225-023324`, `20261225-023525`, `20261225-023756` |
+
+- A bow does not bend and slides do not move on friends' models: a thing is drawn in its rest pose.
+- The wind in a friend's hair is the one at the local Lara.
+- A lit torch and other weapons than pistol and bow were not tried.
 
 ## What a scene costs
 
@@ -172,6 +191,7 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 
 ## Limits
 
+- The game sometimes crashes or hangs when a level is changed, seen only with the self-test's `level` command. Older than the weapons and hair: revision `478699b` crashed in 2 of 16 changes (`20261225-020158` in the mission objectives, `20261225-020737` in the memory allocator); with weapons and hair one hang (`20261225-012821`) and one crash (`20261225-015548`), both in the allocator. The cause is not known, nor whether it needs the mod: no run was made without a friend.
 - A hit is lost when the player who made it leaves or reloads before the next deciding game heard of it, when Steam drops it in a gap of the connection without a change of the deciding game, and when it is made in the moment before the first list with a copy of an enemy this game had offered. A hit in the same frame in which the mod raises that enemy's health counts only as far as it goes below the old value.
 - An enemy that was hit in two games before they met keeps the health of the game that decides.
 - After the deciding game reloads and repeats an earlier kill, an enemy of that type which only its script creates near that place shows up in the friend's game after 10 s instead of 5 s, until the next reconnect.

@@ -17,5 +17,6 @@ until friend-costume = 1868 20000
 look 270
 wait 4500
 expect model = 1
+until friend-gear = gear 3000
 friend-leaves
 until costumes = 0 15000

@@ -27,10 +27,10 @@ static void Room() {
     CHECK(NeedsRoom({{0, false}, {1, false}, 2, 0}) && !NeedsRoom({{0, false}, {0, false}, 2, 0}));
     Wardrobe w;
     w.Want(5, 0); w.Want(6, 0); w.Want(7, 0);
-    CHECK(w.PendingMb() == 3 * kLargestMb);
+    CHECK(w.Pending() == 3);
     w.Loaded(5, true, 10);
     w.Loaded(6, false, kLoadMs);
-    CHECK(w.PendingMb() == kLargestMb);
+    CHECK(w.Pending() == 1);
 }
 
 static void Loads() {
@@ -55,8 +55,8 @@ static void Loads() {
     CHECK(u.Want(6, 12000));
 
     Wardrobe full;
-    for (uint32_t i = 1; i <= 16; ++i) CHECK(full.Want(i, 0));
-    CHECK(!full.Want(17, 0) && !full.Holds(17) && full.size() == 16);
+    for (uint32_t i = 1; i <= 48; ++i) CHECK(full.Want(i, 0));
+    CHECK(!full.Want(49, 0) && !full.Holds(49) && full.size() == 48);
 }
 
 int main() {

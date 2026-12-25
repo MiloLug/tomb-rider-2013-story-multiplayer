@@ -3,7 +3,9 @@
 #include "core/animation_capture.h"
 #include "engine/engine.h"
 #include "engine/game.h"
+#include "features/attachments.h"
 #include "features/costumes.h"
+#include "features/visual.h"
 #include "platform/log.h"
 #include <windows.h>
 #include <atomic>
@@ -12,7 +14,6 @@
 
 namespace models {
 namespace {
-constexpr int kFamily = 0x54524350; // private TRCP family; no Player callbacks
 const uint8_t* g_base;
 SRWLOCK g_lock = SRWLOCK_INIT;
 struct Mailbox {
@@ -20,6 +21,7 @@ struct Mailbox {
     animation::Frame poses[coop::kMaxPeers];
     uint64_t peers[coop::kMaxPeers]{};
     coop::CostumeEvent costumes[coop::kMaxPeers]{};
+    coop::GearEvent gears[coop::kMaxPeers]{};
     uint32_t at = 0, localFlags = 0;
     bool enabled = true, preview = false;  // preview: Dev and Autotest builds only
 } g_mail;
@@ -45,73 +47,16 @@ uint32_t g_localPoseAt;
 bool g_haveLocalPose;
 
 using namespace engine;
+using visual::kFamily, visual::Owns, visual::Resolve, visual::SetSolid;
 using ThisVoid = void (__thiscall*)(void*);
 using GetComponent = void* (__thiscall*)(void*);
 using FamilyFn = void (__cdecl*)(void*, void*);
 using QueryFn = uint32_t (__cdecl*)(void*, uint32_t);
 using MessageFn = void (__cdecl*)(void*, uint32_t, uint32_t);
 
-void* ObjectComponent(void* instance) { return Function<GetComponent>(0x2f50c0)(instance); }
-void __cdecl InitVisual(void* instance, void*) {
-    KeepFromSave(reinterpret_cast<uintptr_t>(instance));
-    // The animation graph belongs to Lara's gameplay controller; freeze it for this visual-only family.
-    void* animation = Function<GetComponent>(0x2f44a0)(instance);
-    if (animation) Function<ThisVoid>(0xd4470)(animation);
-    // Physics creation tracks Lara's asset as a trigger participant even with a custom family.
-    // TriggerManager then assumes UserData->Player exists (crash RVA 0x3100fd). A visual copy
-    // must not enter triggers; use the engine's idempotent removal, not a fake Player pointer.
-    Function<void (__cdecl*)(void*)>(0x313d30)(instance);
-}
-void SetSolid(void* instance, bool solid) {
-    constexpr uint32_t kNoLines = 1, kNoCollide = 8;
-    constexpr uint8_t kCapsule = 1, kBlocks = 0x06;
-    constexpr uint16_t kGear = 0x200;  // else she takes a friend for a wall and will not walk that way until she turns
-    void* collide = Function<GetComponent>(0x2f4810)(instance);
-    if (!collide) return;
-    uint32_t& flags = *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(collide) + 0x98);
-    flags |= kNoLines;  // bullets, crosshair and sight
-    if (solid == !(flags & kNoCollide)) return;
-    // What blocks a walker is a body made by the families of players and enemies. This one has only the limbs, which take
-    // hits but block nobody unless told to.
-    const uintptr_t shapes = Get<uint32_t>(reinterpret_cast<uintptr_t>(collide) + 0x54);
-    for (int i = 0, count = shapes ? Get<int>(shapes + 0x1f4) : 0; solid && i < count; ++i) {
-        const uintptr_t shape = Get<uint32_t>(Get<uint32_t>(shapes + uint32_t(i) * 4));
-        *reinterpret_cast<uint16_t*>(shape + 0x54) |= kGear;
-        if (Get<uint8_t>(shape + 0x70) == kCapsule) *reinterpret_cast<uint8_t*>(shape + 0x71) = kBlocks;
-    }
-    Function<ThisVoid>(solid ? 0x12eb40 : 0x12ebc0)(collide);
-}
 void __cdecl Noop(void*, void*) {}
 uint32_t __cdecl Query(void*, uint32_t) { return 0; }
 void __cdecl Message(void*, uint32_t, uint32_t) {}
-
-// InstanceBirthParams layout verified at BirthObjectInstance and InstanceBirth_SetComponents.
-struct Birth {
-    void* parent = nullptr;
-    void* object = nullptr;
-    void* intro = nullptr;
-    void* introData = nullptr;
-    void* net = nullptr;
-    int16_t effects = 0;
-    uint16_t pad = 0;
-    const char* section = nullptr;
-    Vector* position = nullptr;
-    Vector* rotation = nullptr;
-    int16_t model = -1;
-    uint16_t pad2 = 0;
-    int unique = 0;
-    uint32_t* components = nullptr;
-    int family = kFamily;
-    void* stream = nullptr;
-    int streamId = 0, birthStream = 0;
-    void* saved = nullptr;
-    void* savedIntro = nullptr;
-    void* script = nullptr;
-    uint8_t flags = 2; // noActionGraph, no createScript, no forced introduction
-    uint8_t tail[3]{};
-};
-static_assert(sizeof(Birth) == 0x50 && offsetof(Birth, family) == 0x30 && offsetof(Birth, flags) == 0x4c,
-              "x86 InstanceBirthParams ABI");
 
 struct Slot {
     uint64_t handle = 0, peer = 0;
@@ -189,7 +134,8 @@ bool ConfigureVisual(void* actor, const costumes::Worn& worn, const coop::Costum
     for (int i = 0; i < target.rig.count; ++i) for (int k = 0; k < 2; ++k) constants[i][k] = float(look.skin[i][k]) / 255.f;
     Function<void (__thiscall*)(void*, void*, uint32_t, uint32_t)>(0x2fd910)(drawable, constants, 15, target.rig.count);
     auto* mesh = const_cast<uint8_t*>(g_base) + 0xdd6490 + target.rig.index*0x40;
-    memcpy(mesh + 0x20, &look.hidden, sizeof look.hidden);
+    const uint64_t hidden = look.hidden | attachments::HiddenBy(int(&slot - g_slots));
+    memcpy(mesh + 0x20, &hidden, sizeof hidden);
     *reinterpret_cast<uint32_t*>(mesh + 0x28) = 0;
     return true;
 }
@@ -214,9 +160,7 @@ bool InstallRemovalFilter() {
     return true;
 }
 
-// Only our drawable instances get this vtable; the game's global table stays untouched.
-void* g_drawStorage[22]{}; // RTTI locator plus 21 primary virtual methods
-void** const g_drawTable = g_drawStorage + 1;
+visual::DrawTable g_drawTable;
 SRWLOCK g_renderLock = SRWLOCK_INIT;
 struct RenderPose {
     uint64_t handle = 0;
@@ -227,7 +171,7 @@ struct RenderPose {
     int parents[animation::kMaxBones]{};
     uint32_t parentsOf = 0;  // the model
     uint32_t at = 0, appliedAt = 0;
-    bool initialized = false;
+    bool initialized = false, due = false;  // due: not stepped since the last update
 } g_render[coop::kMaxPeers];
 
 void ReadParents(RenderPose& pose, uint32_t model) {
@@ -251,6 +195,7 @@ void CheckBones(const RenderPose& pose, const float* wanted) {
 }
 #endif
 
+}  // namespace
 bool ApplyBones(void* drawable) {
     const uint32_t now = GetTickCount();
     const uintptr_t instance = Get<uint32_t>(reinterpret_cast<uintptr_t>(drawable) + 0x18);
@@ -272,7 +217,8 @@ bool ApplyBones(void* drawable) {
         ReadParents(pose, rig.model);
         static float wanted[animation::kMaxBones][16];  // under the render lock
         for (int bone = 0; bone < rig.count; ++bone) animation::Unpack(pose.frame.bones[bone], zero, wanted[bone]);
-        pose.smoother.Step(wanted[0], pose.parents, rig.count, blend, pose.shown[0]);
+        // Once per update: what hangs on her is drawn by itself and has to find her where she was drawn.
+        if (pose.due) { pose.smoother.Step(wanted[0], pose.parents, rig.count, blend, pose.shown[0]); pose.appliedAt = now; pose.due = false; }
         for (int bone = 0; bone < rig.count; ++bone) {
             float world[16];
             memcpy(world, pose.shown[bone], sizeof world);
@@ -285,46 +231,21 @@ bool ApplyBones(void* drawable) {
 #ifdef TRCOOP_AUTOTEST
         CheckBones(pose, wanted[0]);
 #endif
-        pose.initialized = true; pose.appliedAt = now;
+        pose.initialized = true;
         applied = true;
-        Count(kDrawn);
         break;
     }
     ReleaseSRWLockExclusive(&g_renderLock);
     return applied;
 }
-bool __thiscall BeforeDraw(void* drawable, void* matrix, void* info) {
-    if (!ApplyBones(drawable)) return false;
-    // Use synchronous skeleton preparation for puppets. Otherwise the engine queues
-    // a job reading these matrices while a later Draw callback may replace them.
-    static_cast<uint8_t*>(drawable)[0xee] &= ~0x20;
-    return Function<bool (__thiscall*)(void*, void*, void*)>(0x2ecce0)(drawable, matrix, info);
-}
+namespace {
+bool __thiscall BeforeDraw(void* drawable, void* matrix, void* info) { return ApplyBones(drawable) && visual::EngineBefore(drawable, matrix, info); }
 void __thiscall Draw(void* drawable, void* matrix, void* info) {
     if (!ApplyBones(drawable)) return;
-    Function<void (__thiscall*)(void*, void*, void*)>(0x2efc40)(drawable, matrix, info);
-}
-bool InstallDraw(void* instance) {
-    void* drawable = Function<GetComponent>(0x2f48d0)(instance);
-    if (!drawable) return false;
-    void** original = *static_cast<void***>(drawable);
-    if (original != reinterpret_cast<void**>(const_cast<uint8_t*>(g_base) + 0x97b1b8)) return false;
-    if (!g_drawTable[0]) {
-        memcpy(g_drawStorage, original - 1, sizeof g_drawStorage);
-        g_drawTable[10] = reinterpret_cast<void*>(&BeforeDraw);
-        g_drawTable[13] = reinterpret_cast<void*>(&Draw);
-    }
-    *static_cast<void***>(drawable) = g_drawTable;
-    return true;
+    Count(kDrawn);
+    visual::EngineDraw(drawable, matrix, info);
 }
 
-void* Resolve(uint64_t handle) {
-    return handle ? Function<void* (__cdecl*)(uint64_t)>(0xdd930)(handle) : nullptr;
-}
-bool Owns(void* instance) {
-    void* c = ObjectComponent(instance);
-    return c && Get<int>(reinterpret_cast<uintptr_t>(c) + 0x34) == kFamily;
-}
 // Arrows and other missiles are bodies: the engine asks by collision category whether one may touch a thing.
 constexpr uint32_t kMissile = 10, kThing = 1, kMissileMeets = 0x4619f0;
 using MeetFn = bool (__cdecl*)(void*, uint8_t*, uint8_t*);
@@ -349,10 +270,11 @@ bool LetMissilesThrough() {
 bool g_mayBeSolid;
 
 void Remove(Slot& slot) {
+    attachments::Clear(int(&slot - g_slots));  // also when the engine took the model itself
     if (void* instance = Resolve(slot.handle)) {
         if (!Owns(instance)) { Count(kRemoved); slot = {}; return; }
         if (!slot.removing) {
-            Function<ThisVoid>(0x2f10d0)(instance); // normal deferred engine cleanup; never free a raw instance
+            visual::Retire(instance);
             slot.removing = true;
             Log("models: remove peer %llu", static_cast<unsigned long long>(slot.peer));
         }
@@ -419,6 +341,7 @@ void __thiscall Update(Callback*) {
         coop::Snapshot remote = desired.remote[i];
         uint64_t peer = desired.peers[i];
         coop::CostumeEvent costume = desired.costumes[i];
+        coop::GearEvent gear = desired.gears[i];
         animation::Frame frame = desired.poses[i];
         // Only the snapshot has all flags; the state in a pose lacks those the mod adds.
         const bool passable = !g_mayBeSolid || (desired.localFlags & coop::Busy) || (remote.flags & (coop::Busy | coop::InScene | coop::Dead));
@@ -427,6 +350,7 @@ void __thiscall Update(Callback*) {
             remote = local; remote.position[0] += 200.f; peer = ~uint64_t(0);
             LocalPose(now, frame);
             costumes::Own(costume);
+            attachments::Own(gear);
         }
         void* actor = Resolve(slot.handle);
         if (slot.handle && !actor) { Count(kRemoved); slot = {}; }
@@ -445,19 +369,11 @@ void __thiscall Update(Callback*) {
         }
         if (!slot.handle) {
             if (!g_retry[i].Due(now)) continue;
-            // Omit optional modern components. The engine still initializes common model/transform
-            // and legacy asset components; the custom family replaces all Player callbacks.
-            uint32_t components[50]{};
-            Vector pos{slot.pose.position[0], slot.pose.position[1], slot.pose.position[2], 0};
-            Vector rot{0, 0, slot.pose.yaw, 0};
-            Birth birth;
-            birth.object = reinterpret_cast<void*>(object);
-            birth.position = &pos; birth.rotation = &rot;
-            birth.streamId = streamId; birth.components = components;
             Log("models: spawning slot %d object %u stream %d", i, Get<uint32_t>(object + 12), streamId);
-            actor = Function<void* (__cdecl*)(Birth*)>(0x3203c0)(&birth);
+            actor = visual::Spawn(reinterpret_cast<void*>(object), -1,
+                                  {slot.pose.position[0], slot.pose.position[1], slot.pose.position[2], 0}, slot.pose.yaw, streamId);
             if (!actor) { g_retry[i].Failed(now); Log("models: spawn returned null"); continue; }
-            slot.handle = Get<uint64_t>(reinterpret_cast<uintptr_t>(actor) + 0x50);
+            slot.handle = visual::Handle(actor);
             slot.peer = peer; slot.sourceInstance = local.instance;
             slot.object = reinterpret_cast<void*>(object);
             if (!Owns(actor) || (Get<uint16_t>(reinterpret_cast<uintptr_t>(actor) + 0x5e) & 0x400)) {
@@ -468,15 +384,15 @@ void __thiscall Update(Callback*) {
                 return;
             }
             // Object initialization can reset flags after the family init callback.
-            InitVisual(actor, nullptr);
+            visual::Init(actor, nullptr);
             SetSolid(actor, false);
             slot.solid.Reset();
-            slot.drawHook = InstallDraw(actor);
+            slot.drawHook = g_drawTable.Install(actor, &BeforeDraw, &Draw);
             if (!slot.drawHook) Log("models: drawable hook unavailable; static model only");
             AcquireSRWLockExclusive(&g_renderLock); g_render[i].initialized = false; ReleaseSRWLockExclusive(&g_renderLock);
             if (!slot.handle || Resolve(slot.handle) != actor) {
                 g_status = "invalid model handle"; g_faulted = true;
-                Function<ThisVoid>(0x2f10d0)(actor);
+                visual::Retire(actor);
                 Log("models: invalid handle; disabling");
                 InterlockedExchange(&g_visible, 0);
                 return;
@@ -511,17 +427,19 @@ void __thiscall Update(Callback*) {
             if (!target.initialized || target.frame.state.instance != frame.state.instance ||
                 target.frame.object != frame.object || target.frame.model != frame.model || target.frame.count != frame.count)
                 target.initialized = false;
-            target.handle = slot.handle; target.frame = frame; target.at = now;
+            target.handle = slot.handle; target.frame = frame; target.at = now; target.due = true;
             memcpy(target.origin, slot.pose.position, sizeof target.origin);
             ReleaseSRWLockExclusive(&g_renderLock);
             ++animated;
         } else {
             AcquireSRWLockExclusive(&g_renderLock); g_render[i].handle = 0; ReleaseSRWLockExclusive(&g_renderLock);
         }
+        attachments::Hang(i, actor, gear, streamId, now);
         ++visible;
     }
     // After the friends have asked for theirs, or a pause would unload all.
     if (captured) costumes::Tick(now);
+    if (captured) attachments::Tick(now);
 #ifdef TRCOOP_AUTOTEST
     InterlockedExchange(&g_solid, solid);
 #endif
@@ -558,7 +476,7 @@ bool Matches(const uint8_t* base) {
         {0x91c310, "\x8b\x41\x1c\xc3", 4},
         {0x22dc00, "\x8b\x41\x18\x85\xc0", 5},
     };
-    if (!costumes::Matches(base) || !SameBytes(base, signatures)) return false;
+    if (!costumes::Matches(base) || !attachments::Matches(base) || !SameBytes(base, signatures)) return false;
     const auto* table = reinterpret_cast<const uintptr_t*>(base + 0x97b1b8);
     if (table[10] != reinterpret_cast<uintptr_t>(base + 0x2ecce0) ||
         table[13] != reinterpret_cast<uintptr_t>(base + 0x2efc40) ||
@@ -583,7 +501,7 @@ void Publish(const coop::Peers& peers, const coop::World& world, const coop::Sna
         if (!shell || !FamilyAvailable()) { g_status = "engine not ready/family busy"; return; }
         if (!InstallRemovalFilter()) { g_status = "removal hook unavailable"; g_faulted = true; return; }
         Function<void (__cdecl*)(int, FamilyFn, FamilyFn, FamilyFn, FamilyFn, FamilyFn, QueryFn, MessageFn, FamilyFn)>
-            (0x1d5510)(kFamily, InitVisual, Noop, Noop, Noop, Noop, Query, Message, Noop);
+            (0x1d5510)(kFamily, visual::Init, Noop, Noop, Noop, Noop, Query, Message, Noop);
         g_mayBeSolid = LetMissilesThrough();
         if (!g_mayBeSolid) Log("models: arrows cannot be let through; friend models stay passable");
         CallEveryUpdate(g_callback);
@@ -602,7 +520,7 @@ void Publish(const coop::Peers& peers, const coop::World& world, const coop::Sna
             g_incoming[i].Reset(); g_incomingPeers[i] = peers.at(i).peer();
         }
         if (snapshot) {
-            next.remote[i] = *snapshot; next.peers[i] = peers.at(i).peer(); next.costumes[i] = world.costume(i);
+            next.remote[i] = *snapshot; next.peers[i] = peers.at(i).peer(); next.costumes[i] = world.costume(i); next.gears[i] = world.gear(i);
             if (const auto* pose = g_incoming[i].Current(now, *snapshot)) next.poses[i] = *pose;
         }
     }
@@ -622,10 +540,13 @@ void ReceivePose(const coop::Peers& peers, uint64_t from, const void* data, size
         return;
     }
 }
-void ShareCostume(coop::World& world, const coop::Peers& peers, const coop::Snapshot& local, uint32_t now) {
+void ShareLook(coop::World& world, const coop::Peers& peers, const coop::Snapshot& local, uint32_t now) {
     costumes::SetThread();
+    if (!g_registered || !(local.flags & coop::Playing)) return;
     static coop::CostumeEvent own{};
-    if (g_registered && (local.flags & coop::Playing) && costumes::Own(own)) world.ShareCostume(peers, own, now);
+    if (costumes::Own(own)) world.ShareCostume(peers, own, now);
+    coop::GearEvent gear;
+    if (attachments::Own(gear)) world.ShareGear(peers, gear, now);
 }
 bool LocalPose(uint32_t now, animation::Frame& out) {
     AcquireSRWLockShared(&g_lock);
@@ -635,6 +556,16 @@ bool LocalPose(uint32_t now, animation::Frame& out) {
     return ok;
 }
 #ifdef TRCOOP_AUTOTEST
+int SlotOf(uint64_t peer) {
+    for (int i = 0; i < coop::kMaxPeers; ++i) if (g_slots[i].handle && g_slots[i].peer == peer) return i;
+    return -1;
+}
+uint64_t Hidden(uint64_t peer) {
+    const int slot = SlotOf(peer);
+    VisualSource shown;
+    if (slot < 0 || !ReadVisualSource(uint32_t(reinterpret_cast<uintptr_t>(Resolve(g_slots[slot].handle))), shown)) return ~uint64_t(0);
+    return Get<uint64_t>(shown.drawable + 0xe0);
+}
 uint32_t Costume(uint64_t peer) {
     // From the mesh that is drawn, not from the slot, which holds what was asked for.
     for (const auto& slot : g_slots) {

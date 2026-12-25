@@ -88,6 +88,7 @@ size_t EventSize(const EventMessage& m) {
     case EventType::looks: return m.looks.count <= kLookMax ? kEventHeader + kLooksHeader + m.looks.count * sizeof(LookEntry) : 0;
     case EventType::alive: return kEventHeader + sizeof m.alive;
     case EventType::costume: return kEventHeader + sizeof m.costume;
+    case EventType::gear: return m.gear.count <= kGearMax ? kEventHeader + kGearHeader + m.gear.count * sizeof(GearEntry) : 0;
     }
     return 0;
 }
@@ -117,6 +118,14 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
                out.damage.killed <= 1 && (out.damage.amount || out.damage.killed);
     case EventType::alive: return out.alive.id && out.alive.id <= INT_MAX;
     case EventType::costume: return out.costume.object && out.costume.object <= 0xffff && out.costume.state < kCostumeStates;
+    case EventType::gear:
+        for (size_t i = 0; i < out.gear.count; ++i) {
+            const GearEntry& e = out.gear.entries[i];
+            if (!e.object || e.model > INT8_MAX || e.at > INT16_MAX || e.by > INT16_MAX || e.atKind > LinkKind::markerPlace ||
+                e.byKind > LinkKind::markerPlace || e.on > i) return false;
+            for (const uint8_t r : e.reserved) if (r) return false;
+        }
+        return !out.gear.reserved;
     case EventType::death:
         return out.death.id && out.death.id <= INT_MAX && out.death.object && out.death.object <= 0xffff && out.death.area &&
                out.death.again <= 1 && out.death.open <= 1 && Finite(out.death.position, 3, kFar);
@@ -988,6 +997,16 @@ void World::ShareCostume(const Peers& peers, const CostumeEvent& costume, uint32
     SendToAll(peers, m);
 }
 
+void World::ShareGear(const Peers& peers, const GearEvent& gear, uint32_t now) {
+    if (!memcmp(&gear, &gear_, sizeof gear) || now - gearAt_ < kGearEveryMs) return;
+    gear_ = gear;
+    gearAt_ = now;
+    EventMessage m{};
+    m.type = EventType::gear;
+    m.gear = gear;
+    SendToAll(peers, m);
+}
+
 // Players who died together reload one after the other. What died before the first of these reloads is undone for all of
 // them; what died after it is dead in that game. Dropping twice does no harm, so every reload heard of may ask again.
 void World::DropIfAllReloaded(uint32_t now, const Peers& peers) {
@@ -1057,6 +1076,7 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64
             peerArea_[i] = 0;
             items_.ForgetPeer(i);
             costumes_[i] = {};
+            gears_[i] = {};
         }
         if (link.state() != State::connected) { greeted_[i] = 0; continue; }  // events of a gap are lost: tell all again after it
         if (listPeer_[i] != link.peer()) metAt_[i] = now;
@@ -1073,6 +1093,7 @@ void World::Tick(uint32_t now, const Peers& peers, const Snapshot& local, uint64
         for (size_t n = 0; n < items_.items(); ++n) if (items_.ownItem(n)) { m.type = EventType::item; m.item = items_.item(n); Send(link.peer(), m); }
         for (size_t n = 0; n < items_.traits(); ++n) if (items_.ownTrait(n)) { m.type = EventType::trait; m.trait = {items_.trait(n)}; Send(link.peer(), m); }
         if (costume_.object) { m.type = EventType::costume; m.costume = costume_; Send(link.peer(), m); }
+        if (gearAt_) { m.type = EventType::gear; m.gear = gear_; Send(link.peer(), m); }
     }
     uint32_t friends[kMaxPeers];
     for (int i = 0; i < kMaxPeers; ++i) friends[i] = Account(listPeer_[i]);
@@ -1165,6 +1186,9 @@ bool World::ReceiveEvent(const Peers& peers, uint64_t from, const void* data, si
         return false;
     case EventType::costume:
         for (int i = 0; i < kMaxPeers; ++i) if (peers.at(i).peer() == from) costumes_[i] = m.costume;
+        return false;
+    case EventType::gear:
+        for (int i = 0; i < kMaxPeers; ++i) if (peers.at(i).peer() == from) gears_[i] = m.gear;
         return false;
     default: return true;
     }
