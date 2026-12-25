@@ -191,7 +191,6 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 
 ## Limits
 
-- The game sometimes crashes or hangs when a level is changed, seen only with the self-test's `level` command. Older than the weapons and hair: revision `478699b` crashed in 2 of 16 changes (`20261225-020158` in the mission objectives, `20261225-020737` in the memory allocator); with weapons and hair one hang (`20261225-012821`) and one crash (`20261225-015548`), both in the allocator. The cause is not known, nor whether it needs the mod: no run was made without a friend.
 - A hit is lost when the player who made it leaves or reloads before the next deciding game heard of it, when Steam drops it in a gap of the connection without a change of the deciding game, and when it is made in the moment before the first list with a copy of an enemy this game had offered. A hit in the same frame in which the mod raises that enemy's health counts only as far as it goes below the old value.
 - An enemy that was hit in two games before they met keeps the health of the game that decides.
 - After the deciding game reloads and repeats an earlier kill, an enemy of that type which only its script creates near that place shows up in the friend's game after 10 s instead of 5 s, until the next reconnect.

@@ -7,6 +7,7 @@
 #include "engine/game.h"
 #include "features/costumes.h"
 #include "features/items.h"
+#include "features/mesh_repair.h"
 #include "features/models.h"
 #include "features/npcs.h"
 #include "features/scenes.h"
@@ -94,6 +95,13 @@ static void BuildCheck(const char* exe) {
     Check(items::Matches(base), "installed exe item entry points not recognised");
     const uint32_t itemEntries[] = {0x43fcf0, 0x4474a0, 0x44d600, 0x56df00, 0x574730, 0x56fba0, 0x4aeb30, 0x987afc};
     for (uint32_t rva : itemEntries) Rejects(items::Matches, base, rva);
+    Check(mesh_repair::Matches(base), "installed exe collision mesh entry points not recognised");
+    const uint32_t meshEntries[] = {0x28fcf0, 0x28f500, 0x28c300, 0x9762f4, 0x976304, 0x976314};
+    for (uint32_t rva : meshEntries) Rejects(mesh_repair::Matches, base, rva);
+    // Another type of data has a table of the same functions. A table's run-time type stands in front of its first slot.
+    const uintptr_t locator = *reinterpret_cast<const uintptr_t*>(base + 0x9762f4 - 0x10);
+    const uintptr_t type = *reinterpret_cast<const uintptr_t*>(locator + 12);
+    Check(strstr(reinterpret_cast<const char*>(type + 8), "CollisionMesh") != nullptr, "the slots belong to another type");
     Check(costumes::Matches(base), "installed exe costume entry points not recognised");
     const uint32_t costumeEntries[] = {0x3485b0, 0x348620, 0x3485a0, 0x330140, 0x32e9e5, 0x3c9e90, 0x3c9d50, 0x1c8f80, 0x1cfae0, 0x1d55e0};
     for (uint32_t rva : costumeEntries) Rejects(costumes::Matches, base, rva);

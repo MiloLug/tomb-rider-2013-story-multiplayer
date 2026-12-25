@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include "features/items.h"
+#include "features/mesh_repair.h"
 #include "platform/log.h"
 #include "app/mod.h"
 #include "features/scenes.h"
@@ -100,6 +101,7 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(module);
         LoadReal();
         LogOpen(module);
+        mesh_repair::Install();
         scenes::Install();
         items::Install();
 #ifdef TRCOOP_AUTOTEST
