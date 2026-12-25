@@ -228,7 +228,7 @@ Sources: 0 input, 1 AI, **2 network**, 3 script. A write is refused if the actio
 
 `PlayerControl`: `m_bEnabled` `+0x0`, `m_controllerID` `+0x4`, instance `+0x8`.
 
-Action IDs (of 532): up, down, left, right 1 to 4; climb over 110, crouch 111, drop off 114, jump 116, roll 118, sprint 120, interact 123; camera aim 142 to 145; melee swing 153; weapon draw 167, fire 175, reload 179, alt fire 188; move direction ground 208, wall 210, markup 211, in air 215. Exploration camera: 34 turns it left and right, 33 up and down, as analog actions on the camera component's controller (`+0xA00`), which is Lara's own in the campaign (local: a full turn each way in the self-test).
+Action IDs (of 532): up, down, left, right 1 to 4; climb over 110, crouch 111, drop off 114, jump 116, roll 118, sprint 120, interact 123; camera aim 142 to 145; melee swing 153; weapon draw 167, fire 175, reload 179, alt fire 188; move rate 205, in air 206; move direction ground 208, wall 210, markup 211, in air 215. All directions are in the world. With 205 and 208 alone a hanging Lara pulls herself up whatever the direction, and a running jump goes almost straight up (local, runs `20261225-120526` and `20261225-120206`); with 206, 211 and 215 set too she moves along the ledge and jumps forward (`20261225-120856`). Exploration camera: 34 turns it left and right, 33 up and down, as analog actions on the camera component's controller (`+0xA00`), which is Lara's own in the campaign (local: a full turn each way in the self-test).
 
 **Local** (2026-12-24, scripts of the self-test, source 2 on Lara's own controller):
 

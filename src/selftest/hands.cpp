@@ -10,7 +10,9 @@ namespace {
 
 using namespace engine;
 
-constexpr int kMoveRate = 205, kMoveDirection = 208, kCameraSide = 34, kCameraUp = 33;
+constexpr int kMoveRates[] = {205, 206};             // on foot, in the air
+constexpr int kMoveDirections[] = {208, 211, 215};  // on foot, on a ledge, in the air
+constexpr int kCameraSide = 34, kCameraUp = 33;
 constexpr int kHeldMax = 8;
 constexpr float kAimStep = 6;  // degrees a tick
 
@@ -47,9 +49,11 @@ void Walk(float x, float y) {
     if (!on && !g_walking) return;
     const uintptr_t c = Controller();
     if (on) { g_walking = true; TakeOrGive(); }
-    SetAnalog(c, kMoveRate, on ? 1.f : 0.f);
-    SetAnalog(c, kMoveDirection, on ? 1.f : 0.f);
-    SetDirection(c, kMoveDirection, {x, y, 0, 0});
+    for (const int rate : kMoveRates) SetAnalog(c, rate, on ? 1.f : 0.f);
+    for (const int direction : kMoveDirections) {
+        SetAnalog(c, direction, on ? 1.f : 0.f);
+        SetDirection(c, direction, {x, y, 0, 0});
+    }
     if (!on) { g_walking = false; TakeOrGive(); }
 }
 

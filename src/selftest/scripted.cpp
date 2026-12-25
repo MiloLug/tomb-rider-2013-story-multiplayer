@@ -20,6 +20,7 @@
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/hands.h"
+#include "selftest/ledges.h"
 #include "selftest/sceneprobe.h"
 #include "selftest/scenery.h"
 #include "selftest/script.h"
@@ -75,7 +76,7 @@ double Ammo() {
     engine::Function<uint32_t* (__thiscall*)(void*, uint32_t*)>(0x442620)(inventory, &kind);
     return engine::Function<uint16_t (__thiscall*)(void*, const uint32_t*)>(0x43d2f0)(inventory, &kind);
 }
-// A ledge, pole or rope she hangs on.
+// The climbing markup she is on: a ledge, pole or rope, but also a beam or cover.
 double Attached() { return g_there && engine::Function<void* (__thiscall*)(void*)>(0x569df0)(reinterpret_cast<void*>(engine::LaraPlayer())); }
 double Shots() { uint32_t owner, count; return game::ReadShots(&owner, &count) ? count : 0; }
 // What is gone is no number, so no comparison holds: gone must not pass for dead or near.
@@ -327,6 +328,7 @@ private:
         case Do::denyCostume: costumes::Deny(int(a)); return true;
         case Do::simulatedHair: hair::Simulate(a != 0); return true;
         case Do::room: costumes::Room(uint32_t(a)); return true;
+        case Do::ledges: ledges::Log(a); return true;
         case Do::lockWalking: LockWalking(int(a)); return true;
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
         case Do::save: engine::Function<void (__cdecl*)()>(0x297610)(); return true;

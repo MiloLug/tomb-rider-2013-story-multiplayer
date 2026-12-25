@@ -20,7 +20,7 @@ constexpr Command kCommands[] = {
     {"friend-asks", "n", Do::friendAsks}, {"friend-looks", "nnnn", Do::friendLooks}, {"friend-dies", "", Do::friendDies}, {"friend-reloads", "", Do::friendReloads}, {"friend-quiet", "m", Do::friendQuiet}, {"friend-climbs", "n", Do::friendClimbs}, {"friend-walks", "nn", Do::friendWalks}, {"friend-locks", "n", Do::friendLocks}, {"friend-follows", "", Do::friendFollows},
     {"enemy", "?n", Do::enemy}, {"enemy-at", "nn", Do::enemyAt}, {"same-enemy", "", Do::sameEnemy}, {"hurt", "n", Do::hurt},
     {"ask-scene", "n", Do::askScene}, {"ask-scene-now", "n", Do::askSceneNow}, {"drop-scene", "", Do::dropScene}, {"lock-walking", "n", Do::lockWalking}, {"wear", "nn", Do::wear}, {"friend-wears", "nn", Do::friendWears}, {"friend-wears-object", "n", Do::friendWearsObject}, {"friend-dirt", "n", Do::friendDirt}, {"deny-costume", "n", Do::denyCostume}, {"simulated-hair", "n", Do::simulatedHair}, {"room", "m", Do::room}, {"die", "", Do::die}, {"save", "", Do::save}, {"save-part", "", Do::savePart},
-    {"level", "l", Do::level}, {"may-leave", "", Do::mayLeave},
+    {"level", "l", Do::level}, {"may-leave", "", Do::mayLeave}, {"ledges", "n", Do::ledges},
 };
 // Any other action goes by its number.
 constexpr ActionName kActions[] = {

@@ -1,0 +1,91 @@
+# Lara jumps to a ledge, hangs, pulls herself up, moves sideways along a ledge and drops; while she hangs she counts as busy, so no friend is solid to her.
+# The ledges are the lower eaves of the pagoda near the save in slot 2 (mountain_climb); `ledges 3000` writes them all to the log.
+wait 1000
+friend-joins
+friend-at 380 700
+note a running jump from the slope west of the pagoda; she catches the eave
+look 0 -5
+place 380 990 -100
+wait 1000
+until solid = 1 5000
+expect attached = 0
+expect busy = 0
+walk 0 500
+hold jump
+walk 0 250
+release jump
+until attached = 1 1500
+expect z < -50
+until busy = 1 500
+until solid = 0 500
+note up onto the roof; when she still pushed forward at the catch she is on her way already
+wait 1000
+press jump 200
+until attached = 0 4000
+until busy = 0 1500
+wait 700
+expect z > 0
+expect attached = 0
+until solid = 1 2000
+note she falls past the south eave and catches it
+look 90 -5
+face 90
+place 940 800 -100
+wait 1000
+face 90
+place 1000 865 60
+until attached = 1 2500
+wait 1000
+expect attached = 1
+expect busy = 1
+expect solid = 0
+note sideways, to the right and back to the left
+mark
+walk 0 1000
+wait 400
+show +x
+show +z
+expect +x > 50
+expect +z > -15
+expect +z < 15
+expect attached = 1
+expect busy = 1
+mark
+walk 180 1500
+wait 400
+show +x
+expect +x < -80
+expect +z > -15
+expect +z < 15
+expect attached = 1
+expect busy = 1
+note up onto the roof
+press jump 200
+until attached = 0 4000
+until busy = 0 1500
+wait 700
+expect z > 0
+expect attached = 0
+until solid = 1 2000
+note she catches the eave once more, lets go and lands below
+place 940 800 -100
+wait 1000
+face 90
+place 1000 865 60
+until attached = 1 2500
+wait 1000
+expect attached = 1
+expect busy = 1
+expect solid = 0
+mark
+press drop 200
+until attached = 0 1000
+until busy = 0 1000
+wait 1500
+show +z
+expect +z < -100
+expect attached = 0
+expect busy = 0
+until solid = 1 2000
+expect alive = 1
+expect bone-faults = 0

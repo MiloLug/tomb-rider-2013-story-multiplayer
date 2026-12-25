@@ -1,0 +1,86 @@
+# Lara shoots an enemy with the bow; ammunition and hits are counted, and the friend's game has to hear of them and of the death.
+# Needs a save with the bow: run it with -CopySlot1 -Level vc_well_outsource.
+wait 1000
+expect has-bow = 1
+friend-joins
+friend-at -600 -300
+place 0 0
+press bow 200
+wait 1500
+hold aim
+wait 1000
+expect weapon = 14
+expect ammo > 3
+show ammo
+release aim
+wait 2000
+# The arrow is there from the moment she aims; that the string is drawn shows only in the pictures.
+note she aims with an arrow on the bow, draws and lowers it without shooting
+look 90
+mark
+hold aim
+wait 1000
+expect +gear > 0
+hold bow-pull
+wait 900
+release aim
+wait 300
+release bow-pull
+wait 1500
+until +gear = 0 1000
+expect +ammo = 0
+expect +shots = 0
+note one shot takes one arrow
+mark
+hold aim
+wait 1000
+hold bow-pull
+wait 900
+press bow-release 200
+release bow-pull
+wait 1500
+expect +ammo = -1
+expect +shots = 1
+release aim
+note she shoots until the enemy is dead
+enemy
+same-enemy
+until enemy-shared = 1 8000
+mark
+repeat 12
+  place 0 0
+  enemy-at 0 270
+  wait 60
+  aim enemy 100
+  hold bow-pull
+  wait 900
+  enemy-at 0 270
+  wait 60
+  press bow-release 200
+  release bow-pull
+  wait 700
+  leave-if +enemy-health < 0
+end
+expect +enemy-health < 0
+expect +friend-hits > 0
+until friend-enemy-health = enemy-health 3000
+repeat 12
+  leave-if enemy-health < 1
+  place 0 0
+  enemy-at 0 270
+  wait 60
+  aim enemy 100
+  hold bow-pull
+  wait 900
+  enemy-at 0 270
+  wait 60
+  press bow-release 200
+  release bow-pull
+  wait 700
+end
+expect enemy-health < 1
+until friend-enemy-health < 1 3000
+release aim
+show +ammo
+show +shots
+expect bone-faults = 0

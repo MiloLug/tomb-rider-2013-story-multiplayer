@@ -26,3 +26,10 @@ function Test-RunWrote($save, $unfinished) {
     $written = (Get-Item $save).LastWriteTime
     $written -ge (Get-Item $unfinished).LastWriteTime -and $written -le [datetime](Get-Content $unfinished)
 }
+
+# Puts the player's kept save1.dat into slot 2 for one run; Restore-Saves $testKept puts slot 2 back.
+# A free slot will not do: the game sees only the saves on Steam's list.
+function Set-SaveCopy($playersKept, $testKept, $live) {
+    if (-not (Test-Path (Join-Path $testKept 'save2.dat'))) { throw "no copy of slot 2 in $testKept to put back afterwards" }
+    [IO.File]::WriteAllBytes((Join-Path $live 'save2.dat'), [IO.File]::ReadAllBytes((Join-Path $playersKept 'save1.dat')))
+}

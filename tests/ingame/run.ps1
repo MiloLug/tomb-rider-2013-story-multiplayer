@@ -6,6 +6,7 @@ param(
     [string]$GameDir = 'D:\Games\Steam\steamapps\common\Tomb Raider',
     [int]$TimeoutSec = 420,
     [int]$Slot = 0,   # save slot to continue from; 0 picks the least complete save
+    [switch]$CopySlot1, # continue from a copy of the player's save, which is in slot 2 only for this run
     [int]$Scene = -1, # scene of the level to play in the scene steps; -1 leaves the choice to the test
     [string]$Level = 'mountain_climb', # the save's level, to know which level pieces its scenes were made for
     [int]$Seed = 0,   # of the random choices; 0 takes a new one
@@ -36,6 +37,7 @@ $game = $null
 $played = $Set
 if ($Script) { $Script = (Resolve-Path $Script).Path; $played = 'script' }
 $autotestInstalled = $false
+if ($CopySlot1) { $Slot = 2 }
 $mayWrite = '^\s*(save|level|may-leave)\b'
 
 function Say($text) { Write-Host ("{0:HH:mm:ss} {1}" -f (Get-Date), $text) }
@@ -55,6 +57,8 @@ function Restore-PlayersSave {
     if ($saveDir) { foreach ($name in Restore-Saves $playersSave $saveDir.FullName) { Say "PUT BACK the player's $name, a run had changed it" } }
 }
 
+function Restore-Slot2 { if ($CopySlot1) { Restore-Saves $testSave $saveDir.FullName | Out-Null } }
+
 function Read-Result {
     if (-not (Test-Path $resultFile)) { return $null }
     try { Get-Content $resultFile -Raw -ErrorAction Stop } catch { $null }
@@ -62,6 +66,7 @@ function Read-Result {
 
 $saveDir = Get-SaveDir
 try {
+    if ($CopySlot1 -and -not $saveDir) { throw 'no save folder of the game found' }
     if ($Script -and $Slot -lt 2 -and (Select-String -Path $Script -Pattern $mayWrite -Quiet)) { throw 'this script can save, and slot 1 is the player''s own: name another with -Slot' }
     $old = @(Get-Process TombRaider -ErrorAction SilentlyContinue)
     if ($old) {
@@ -116,6 +121,7 @@ try {
             Restore-PlayersSave
         }
         foreach ($name in Restore-Saves $testSave $saveDir.FullName) { Say "$name is as at the start of the tests" }
+        if ($CopySlot1) { Set-SaveCopy $playersSave $testSave $saveDir.FullName }
     }
 
     Set-Content $unfinished (Get-Date).AddSeconds($TimeoutSec + 120).ToString('o')
@@ -202,9 +208,9 @@ finally {
         Stop-Process -Id $game.Id -ErrorAction SilentlyContinue
         $game.WaitForExit(15000) | Out-Null
     }
-    if ($game -and $game.HasExited) { try { Restore-PlayersSave; Remove-Item -LiteralPath $unfinished } catch { Say $_.Exception.Message; $code = 2 } }
+    if ($game -and $game.HasExited) { try { Restore-PlayersSave; Restore-Slot2; Remove-Item -LiteralPath $unfinished } catch { Say $_.Exception.Message; $code = 2 } }
     # A game that comes up only now is the player's: it gets the old DLL.
-    if ($started -and -not $game) { Remove-Item -LiteralPath $unfinished -ErrorAction SilentlyContinue }
+    if ($started -and -not $game) { try { Restore-Slot2; Remove-Item -LiteralPath $unfinished } catch { Say $_.Exception.Message; $code = 2 } }
     # The Autotest DLL replays kills and presses Continue on every game start: never leave it installed.
     if ($autotestInstalled) {
         Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), (Join-Path $GameDir 'trcoop-selftest-script.txt'), (Join-Path $GameDir 'trcoop-selftest-pieces.txt'), $bonesFile -ErrorAction SilentlyContinue
