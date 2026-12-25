@@ -103,8 +103,31 @@ bool NearHome(const float stood[3], const float now[3]) {
     const float dx = now[0] - stood[0], dy = now[1] - stood[1];
     return dx * dx + dy * dy < 200.f * 200.f && now[2] < stood[2] + 50.f;
 }
+void SkinLoan::Lend(float (*now)[4], int bones, const uint8_t (*theirs)[2]) {
+    if (bones > int(kSkinBones)) bones = int(kSkinBones);
+    // Another number of bones clears the values of all: what is there then is nobody's.
+    const bool cleared = bones_ && bones != bones_;
+    for (int i = 0; i < bones; ++i)
+        for (int k = 0; k < 2; ++k) {
+            if (i >= bones_ || (!cleared && now[i][k] != lent_[i][k])) own_[i][k] = now[i][k];
+            now[i][k] = lent_[i][k] = float(theirs[i][k]) / 255.f;
+        }
+    bones_ = bones;
+}
+void SkinLoan::Return(float (*now)[4], int bones) {
+    for (int i = 0; i < bones && i < bones_; ++i)
+        for (int k = 0; k < 2; ++k) if (now[i][k] == lent_[i][k] || bones != bones_) now[i][k] = own_[i][k];
+    bones_ = 0;
+}
+bool LayerLoan::Ordered() const {
+    for (int k = -1; k < count_; ++k) if (goal_.Has(k) != asked_.Has(k)) return false;
+    return true;
+}
+void LayerLoan::Repeat(const LayerSet& shown) {
+    for (int k = -1; k < count_; ++k) if (touched_.Has(k)) asked_.Set(k, shown.Has(k));
+}
 bool LayerLoan::InPlace(const LayerSet& shown) const {
-    for (int k = 0; k < count_; ++k) if (touched_.Has(k) && shown.Has(k) != asked_.Has(k)) return false;
+    for (int k = -1; k < count_; ++k) if (touched_.Has(k) && shown.Has(k) != asked_.Has(k)) return false;
     return true;
 }
 // Where the save keeps the three sets of a unit (shown, ready, loaded); 0 when it has none.
@@ -122,6 +145,56 @@ static size_t SavedSets(const uint8_t* save, size_t size, uint32_t unit) {
     }
     return 0;
 }
+void OutfitLoan::See(const Outfit& now) {
+    if (now.number != asked_.number) own_.number = now.number;
+    if (now.state != asked_.state) own_.state = now.state;
+    if (now.scene != asked_.scene) own_.scene = now.scene;
+    asked_ = now;
+}
+void OutfitLoan::Asked(const Outfit& outfit) {
+    asked_ = outfit;
+    if (outfit.state >= 0 && outfit.state < int(kCostumeStates)) lentStates_ |= 1u << outfit.state;
+}
+// Where the players' part of the save begins; size when there is none.
+static size_t SavedPlayers(const uint8_t* save, size_t size) {
+    constexpr size_t kTracker = 0x7cd8;
+    constexpr uint8_t kPlayerBlock = 7;
+    for (size_t at = 0; at + 4 <= size;) {
+        uint32_t head;
+        memcpy(&head, save + at, sizeof head);
+        const size_t length = size_t(head >> 8) * 4;
+        if (!length || length > size - at) return size;
+        if ((head & 0xff) == kPlayerBlock) return length >= kTracker ? at : size;
+        at += length;
+    }
+    return size;
+}
+constexpr size_t kSavedTime = 0x9c, kSavedPlayer = 0x374, kSavedPlayerSize = 0xf2c, kSavedOutfit = 0x424;
+void OutfitLoan::Remember(const uint8_t* save, size_t size) {
+    const size_t at = SavedPlayers(save, size);
+    if (at == size) return;
+    memcpy(&saved_.time, save + at + kSavedTime, sizeof saved_.time);
+    for (size_t i = 0; i < kPlayers; ++i) memcpy(&saved_.worn[i], save + at + kSavedPlayer + i * kSavedPlayerSize + kSavedOutfit, sizeof saved_.worn[i]);
+}
+bool OutfitLoan::Correct(uint8_t* save, size_t size) {
+    const Saved before = saved_;
+    const size_t at = active_ ? SavedPlayers(save, size) : size;
+    if (at == size) return false;
+    Remember(save, size);
+    if (!memcmp(&before, &saved_, sizeof before)) return false;
+    bool changed = false;
+    for (size_t i = 0; i < kPlayers; ++i) {
+        uint8_t* player = save + at + kSavedPlayer + i * kSavedPlayerSize;
+        uint32_t valid;
+        memcpy(&valid, player, sizeof valid);
+        const int32_t state = saved_.worn[i].state;
+        if (!valid || saved_.worn[i].number != own_.number || state == own_.state || state < 0 || state >= int(kCostumeStates) || !(lentStates_ >> state & 1)) continue;
+        saved_.worn[i].state = own_.state;
+        memcpy(player + kSavedOutfit, &saved_.worn[i], sizeof saved_.worn[i]);
+        changed = true;
+    }
+    return changed;
+}
 void LayerLoan::Remember(const uint8_t* save, size_t size) {
     const size_t at = SavedSets(save, size, unit_);
     if (at) memcpy(saved_, save + at, sizeof saved_);
@@ -131,7 +204,7 @@ bool LayerLoan::Correct(uint8_t* save, size_t size) {
     if (!at || !memcmp(save + at, saved_, sizeof saved_)) return false;
     LayerSet state[3];
     memcpy(state, save + at, sizeof state);
-    for (int k = 0; k < count_; ++k) {
+    for (int k = -1; k < count_; ++k) {
         if (!touched_.Has(k)) continue;
         state[0].Set(k, own_.Has(k));
         state[1].Set(k, loaded_.Has(k));
@@ -143,12 +216,12 @@ bool LayerLoan::Correct(uint8_t* save, size_t size) {
     return changed;
 }
 bool LayerLoan::Arrived(const LayerSet& shown, const LayerSet& ready) const {
-    for (int k = 0; k < count_; ++k)
+    for (int k = -1; k < count_; ++k)
         if (goal_.Has(k) && (!asked_.Has(k) || (touched_.Has(k) && !(shown.Has(k) && ready.Has(k))))) return false;
     return true;
 }
 bool LayerLoan::Settled(const LayerSet& shown, const LayerSet& ready) const {
-    for (int k = 0; k < count_; ++k) {
+    for (int k = -1; k < count_; ++k) {
         if (goal_.Has(k) != asked_.Has(k)) return false;
         if (touched_.Has(k) && (shown.Has(k) != asked_.Has(k) || (asked_.Has(k) && !ready.Has(k)))) return false;
     }
@@ -178,7 +251,7 @@ void SceneGate::Queue(SceneOrders& out, ScenePhase phase, SceneKey key, const fl
     EventMessage& m = out.send[out.sendCount++];
     m = {};
     m.type = EventType::scene;
-    m.scene = {key.unit, key.cine, phase, {position[0], position[1], position[2]}, {}, last_.locked};
+    m.scene = {key.unit, key.cine, phase, {position[0], position[1], position[2]}, last_.locked};
 }
 
 // The game forgets a scene's actors at its end, before this gate is done with it: the answer is kept.

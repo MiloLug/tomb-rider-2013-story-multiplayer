@@ -89,6 +89,8 @@ size_t EventSize(const EventMessage& m) {
     case EventType::alive: return kEventHeader + sizeof m.alive;
     case EventType::costume: return kEventHeader + sizeof m.costume;
     case EventType::gear: return m.gear.count <= kGearMax ? kEventHeader + kGearHeader + m.gear.count * sizeof(GearEntry) : 0;
+    case EventType::swaps: return m.swaps.count <= kSwapMax ? kEventHeader + kSwapsHeader + m.swaps.count * sizeof(SwapEntry) : 0;
+    case EventType::pieces: return m.pieces.count <= kUnitMax ? kEventHeader + kPiecesHeader + m.pieces.count * sizeof(UnitPieces) : 0;
     }
     return 0;
 }
@@ -144,8 +146,26 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
     case EventType::struggle: return Finite(&out.struggle.meter, 1, 1000000.f) && out.struggle.state < kStruggleStates;
     case EventType::reloaded: return out.reloaded.area != 0 && out.reloaded.age <= kTogetherMs;
     case EventType::looks:
-        for (size_t i = 0; i < out.looks.count; ++i) if (out.looks.entries[i].id > INT_MAX || !out.looks.entries[i].object) return false;
-        return out.looks.count && out.looks.unit <= 0xffff && out.looks.cine <= 0xffff && !out.looks.reserved;
+        for (size_t i = 0; i < out.looks.count; ++i) {
+            const LookEntry& e = out.looks.entries[i];
+            if (e.id > INT_MAX || !e.object || e.evenSkin > 1) return false;
+            for (const uint8_t r : e.reserved) if (r) return false;
+        }
+        return out.looks.count && out.looks.unit <= 0xffff && out.looks.cine <= 0xffff && out.looks.sceneVersion <= 1;
+    case EventType::swaps:
+        for (size_t i = 0; i < out.swaps.count; ++i) {
+            const SwapEntry& e = out.swaps.entries[i];
+            if (e.id > INT_MAX || !e.from || !e.to || e.from == e.to) return false;
+            for (size_t k = 0; k < i; ++k) if (out.swaps.entries[k].id == e.id && out.swaps.entries[k].from == e.from) return false;
+        }
+        return out.swaps.unit <= 0xffff && out.swaps.cine <= 0xffff && !out.swaps.reserved;
+    case EventType::pieces:
+        for (size_t i = 0; i < out.pieces.count; ++i) {
+            const UnitPieces& u = out.pieces.units[i];
+            if (u.unit > 0xffff) return false;
+            for (size_t k = 0; k < i; ++k) if (out.pieces.units[k].unit == u.unit) return false;
+        }
+        return true;
     }
     return false;
 }

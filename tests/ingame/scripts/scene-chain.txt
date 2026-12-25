@@ -1,0 +1,47 @@
+# Two scenes of the friend without a break, then a level change in the middle of a third: what was lent goes back each time.
+wait 1000
+show outfit-state
+friend-joins
+friend-at 0 0
+wait 3000
+mark
+friend-scene 2
+friend-looks 10831 271 0x01481001 0x310e
+friend-looks -1 0 0xf7f7c003 0
+until scene = 1 20000
+note a material is lent before the clothes are: it must not be taken for hers
+friend-swap -1 2 1
+until +swapped = 1 5000
+friend-wears 0 2
+until outfit-state = 2 5000
+until scene-frame > 60 15000
+friend-scene 3
+until scene-frame < 30 20000
+until scene = 1 20000
+wait 1500
+expect alive = 1
+friend-scene-ends
+friend-leaves
+until scene = 0 300000
+until outfit-state = 0 10000
+until own-pieces = 1 20000
+expect +swapped = 0
+until own-input = 1 10000
+expect +given-up = 0
+friend-joins
+friend-at 0 0
+wait 1500
+friend-wears 0 2
+wait 3000
+friend-scene 0
+friend-looks -1 0 0xf7f7c003 0
+until scene = 1 20000
+until outfit-state = 2 5000
+level sh_scavenger_hub_2
+wait 15000
+expect alive = 1
+expect units > 1
+expect outfit-state = 0
+expect outfit-scene-version = 0
+until costume-drawn = 1 3000
+show pieces-sum

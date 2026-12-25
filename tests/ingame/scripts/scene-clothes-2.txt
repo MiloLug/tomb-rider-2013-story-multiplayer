@@ -1,0 +1,40 @@
+# Lara's clothes in a scene of the friend: without room for another mesh, with a friend in another costume, and when she dies in it.
+wait 1000
+mark
+own-swap 22 24
+expect +swapped = 1
+friend-joins
+friend-at 0 0
+wait 2000
+friend-wears 0 2
+friend-dirt 20
+wait 1500
+room 399
+note without room she keeps her own clothes, and the rest is carried all the same
+friend-scene 2
+friend-looks 10831 271 0x01481001 0x310e
+until scene = 1 20000
+until scene-frame > 5 15000
+until lara-dirt < 21 2000
+wait 1000
+expect +outfit-state = 0
+room 0
+until +outfit-state = 2 5000
+until costume-drawn = 1 1000
+note the friend's costume is another one: hers stays, as torn as the friend's
+friend-wears 4 0
+until +outfit-state = 0 5000
+note a material her own script swapped before the scene is on her own clothes again
+until +swapped = 1 1000
+expect costume-drawn = 1
+friend-wears 0 2
+until +outfit-state = 2 5000
+die
+until alive = 0 5000
+until alive = 1 40000
+wait 3000
+expect +outfit-state = 0
+expect outfit-scene-version = 0
+until costume-drawn = 1 3000
+expect +swapped = 0
+expect alive = 1

@@ -166,7 +166,7 @@ static void AnotherStartDoesNotTakeTheWatcher() {
     const int moved = n.m[2].moved;
     n.m[0].linked = true;
     n.Run(100);
-    n.m[2].gate.Receive(1, {kWolves.unit, kWolves.cine, ScenePhase::start, {900, 0, 0}, {}, 0}, n.now);
+    n.m[2].gate.Receive(1, {kWolves.unit, kWolves.cine, ScenePhase::start, {900, 0, 0}, 0}, n.now);
     n.Run(1000);
     CHECK(n.m[2].gate.watching() == 2 && n.m[2].moved == moved);
 }
@@ -207,7 +207,7 @@ static void GivingUpAGatheringIsTold() {
     CHECK(n.Ask(1, kBow));
     n.Run(300);
     CHECK(n.m[2].gate.watching() == 2);
-    n.m[1].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {500, 0, 0}, {}, 0}, n.now);
+    n.m[1].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {500, 0, 0}, 0}, n.now);
     bool released = false;
     for (int k = 0; k < 8; ++k) { n.Run(50); released |= !n.m[2].gate.watching(); }
     CHECK(released);
@@ -698,7 +698,7 @@ static void OldRequestDoesNotNameTheActor() {
     Net n(2);
     n.Run(100);
     n.m[1].position[0] = 100;
-    n.m[0].gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::request, {0, 0, 0}, {}, 0}, n.now);
+    n.m[0].gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::request, {0, 0, 0}, 0}, n.now);
     CHECK(n.Ask(0, kBow));
     n.Run(12000);
     CHECK(n.m[0].started == 1 && n.m[1].started == 1);
@@ -1087,7 +1087,91 @@ void BorrowedPieces() {
     loan.Orders(note);
     CHECK(orders == 4);
 }
+void FewAtATime() {
+    const auto own = Pieces({0}), theirs = Pieces({0, 5, 6, 7});
+    coop::LayerLoan loan;
+    int orders = 0;
+    auto note = [&](int, coop::LayerLoan::Do) { ++orders; };
+    loan.Begin(49, 60, own, own, theirs);
+    CHECK(loan.Orders(note, true, 0) == 0 && loan.Orders(note, true, -3) == 0 && orders == 0);
+    CHECK(loan.Orders(note, true, 2) == 2 && !loan.Ordered() && !loan.Arrived(theirs, theirs));
+    CHECK(loan.Orders(note, true, 2) == 1 && loan.Ordered() && loan.Arrived(theirs, theirs));
+    coop::LayerSet base = own;
+    base.Set(-1, false);
+    coop::LayerLoan neighbour;  // the own story has switched all of that unit off
+    neighbour.Begin(74, 60, base, base, theirs);
+    CHECK(neighbour.Orders(note) == 4 && neighbour.Added(-1) && orders == 7);
+    orders = 3;
+    loan.Return();
+    CHECK(loan.Orders(note) == 3 && !loan.Settled(Pieces({0, 6}), own));
+    loan.Repeat(Pieces({0, 6, 12}));  // the game lost one of them; 12 is the own story's
+    CHECK(loan.Orders(note) == 1 && loan.Settled(Pieces({0, 12}), own));
+}
 
+static void Skin() {
+    static SkinLoan loan;
+    float now[3][4] = {{.1f, .2f, 3, 4}, {.5f, 0, 5, 6}, {0, 0, 7, 8}};
+    const uint8_t theirs[3][2] = {{255, 0}, {51, 0}, {0, 102}}, later[3][2] = {{0, 0}, {51, 0}, {0, 255}};
+    CHECK(!loan.active());
+    loan.Lend(now, 3, theirs);
+    CHECK(loan.active() && now[0][0] == 1 && now[0][1] == 0 && now[1][0] == .2f && now[2][1] == .4f && now[0][2] == 3 && now[2][3] == 8);
+    now[1][0] = .9f;  // she falls into the mud herself
+    loan.Lend(now, 3, later);
+    CHECK(now[1][0] == .2f && now[0][0] == 0 && now[2][1] == 1);
+    loan.Return(now, 3);
+    CHECK(!loan.active() && now[0][0] == .1f && now[0][1] == .2f && now[1][0] == .9f && now[2][1] == 0 && now[1][2] == 5);
+    loan.Lend(now, 3, theirs);
+    memset(now, 0, sizeof now);  // another mesh
+    loan.Lend(now, 2, theirs);
+    CHECK(now[0][0] == 1);
+    loan.Return(now, 2);
+    CHECK(now[0][0] == .1f && now[1][0] == .9f);
+}
+static void Clothes() {
+    OutfitLoan loan;
+    const Outfit own{0, 1, false}, theirs{0, 3, true};
+    static uint32_t save[2 + 0x7cd8 / 4];
+    save[0] = 2 << 8 | 4;
+    save[2] = uint32_t(0x7cd8 / 4) << 8 | 7;
+    uint32_t* const block = save + 2;
+    uint32_t& time = block[0x9c / 4];
+    int32_t* const worn = reinterpret_cast<int32_t*>(block + (0x374 + 0x424) / 4);
+    int32_t* const second = worn + 0xf2c / 4;
+    auto* bytes = reinterpret_cast<uint8_t*>(save);
+    time = 5; block[0x374 / 4] = 1; worn[0] = 0; worn[1] = 3;  // saved long ago, in the very state the friend is in
+    CHECK(!loan.active() && !loan.Correct(bytes, sizeof save));
+    loan.Begin(own);
+    loan.Remember(bytes, sizeof save);
+    CHECK(loan.active() && loan.own() == own);
+    loan.See(own);
+    loan.Asked(theirs);
+    CHECK(!loan.Correct(bytes, sizeof save) && worn[1] == 3);
+    time = 6;
+    CHECK(!loan.Correct(bytes, sizeof save - 4) && worn[1] == 3);  // cut short
+    second[0] = 0; second[1] = 3;  // of nobody
+    CHECK(loan.Correct(bytes, sizeof save) && worn[1] == 1 && second[1] == 3 && !loan.Correct(bytes, sizeof save));
+    time = 7; worn[0] = 4; worn[1] = 3;  // another outfit
+    CHECK(!loan.Correct(bytes, sizeof save) && worn[1] == 3);
+    worn[0] = 0; worn[1] = 2;  // the own script's change: not a lent state
+    time = 8;
+    CHECK(!loan.Correct(bytes, sizeof save) && worn[1] == 2);
+    save[0] = 0;
+    time = 9; worn[1] = 3;
+    CHECK(!loan.Correct(bytes, sizeof save) && worn[1] == 3);
+    loan.See(theirs);
+    CHECK(loan.own() == own);
+    loan.See({0, 3, false});  // the script takes off the version for scenes and keeps the state it finds
+    CHECK(loan.own() == own);
+    loan.Asked({0, 3, false});
+    loan.See({0, 3, true});  // it puts the version for scenes on itself
+    CHECK(loan.own() == (Outfit{0, 1, true}));
+    loan.See({0, 3, false});
+    loan.Asked(theirs);
+    loan.See({0, 2, true});  // it sets a state itself
+    CHECK(loan.own() == (Outfit{0, 2, false}));
+    loan.See({5, 0, false});  // another outfit altogether
+    CHECK(loan.own() == (Outfit{5, 0, false}));
+}
 static void Looks() {
     LookLoan loan;
     CHECK(loan.Lend(0xf2, 0xf1) == 0xf1 && loan.lent() && loan.Own(0xf1) == 0xf2);
@@ -1101,6 +1185,9 @@ static void Looks() {
 int main(int argc, char** argv) {
     if (argc > 1) { NothingStaysHeldTogether(atoi(argv[1])); printf(failures ? "scene_test: FAILED\n" : "scene_test: ok\n"); return failures != 0; }  // more random rounds
     BorrowedPieces();
+    FewAtATime();
+    Skin();
+    Clothes();
     Looks();
     Home();
     SavedMeanwhile();

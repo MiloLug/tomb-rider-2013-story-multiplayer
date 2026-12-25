@@ -1,0 +1,8 @@
+# After scene-cut-off.txt, with run.ps1 -GoOn. The first pieces-sum of both runs has to be the same.
+wait 3000
+expect alive = 1
+expect units > 1
+expect outfit-state = 0
+expect outfit-scene-version = 0
+expect costume-drawn = 1
+show pieces-sum

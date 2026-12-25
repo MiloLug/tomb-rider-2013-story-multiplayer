@@ -8,10 +8,12 @@
 #include "engine/input.h"
 #include "platform/log.h"
 #include "features/forced_scene.h"
+#include "features/lara_clothes.h"
 #include "features/level_pieces.h"
 #include "features/npcs.h"
 #include "features/scene_input.h"
 #include "features/scene_looks.h"
+#include "features/scene_materials.h"
 #include "features/scene_models.h"
 #include "core/scene.h"
 
@@ -171,8 +173,8 @@ bool Carry(const coop::SceneOrders& o, uint32_t now) {
     for (size_t i = 0; i < o.sendCount; ++i) {
         EventMessage m = o.send[i];
         const bool playing = m.type == EventType::scene && m.scene.phase == coop::ScenePhase::playing;
-        if (playing) told = true;
-        if (playing && !pieces::ReadLayers(m.scene.unit, pieces::Kind::shown, m.scene.layers)) m.scene.layers = {};
+        told |= playing;
+        if (playing || (m.type == EventType::scene && m.scene.phase == coop::ScenePhase::start)) pieces::Send(*g_world, *g_peers, true);
         g_world->SendToAll(*g_peers, m);
     }
     return told;
@@ -184,11 +186,14 @@ void __fastcall Update(Callback*, void*) {
     const coop::SceneInput in = Input(now);
     if (g_gap.Left(in.playing, now)) { DropHeld(); pieces::PlayStopped(); }
     if (in.playing) pieces::PlayGoesOn(now);
-    if (!g_gate.follows()) { pieces::ForgetFriends(); scene_looks::ForgetFriends(); }
+    if (!g_gate.follows()) scene_looks::ForgetFriends();
     static coop::SceneOrders orders;
     g_gate.Update(in, orders);
     const bool told = Carry(orders, now);
+    if (in.playing && g_gate.acting() && !told) pieces::Send(*g_world, *g_peers, false);
+    pieces::Follow(g_gate.follows());
     pieces::CorrectSave(in.playing);
+    clothes::CorrectSave(in.playing);
     const SceneKey scene = g_gate.scene();
     const SceneKey* next = in.playing && g_gate.follows() && !g_gate.started() ? &scene : nullptr;
     forced::Prepare(next || (in.playing && g_gate.turned()) ? &scene : nullptr, g_gate.started());
@@ -197,7 +202,7 @@ void __fastcall Update(Callback*, void*) {
     // The script can ask for the next scene before this one is gone.
     static SceneKey acted;
     if (g_gate.acting() && (forced::Current(scene) || !forced::Current(acted))) acted = scene;
-    scene_looks::Update(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
+    scene_looks::Update(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told, g_gate.follows());
     if (in.dead && !g_droppedDead) DropHeld();
     g_droppedDead = in.dead;
 
@@ -272,7 +277,7 @@ bool Matches(const uint8_t* base) {
         {0x4b5530, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {0x4b8870, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
-    if (!npcs::Matches(base) || !SameBytes(base, signatures)) return false;
+    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
         if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
     return true;
@@ -299,12 +304,15 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     switch (e.type) {
     case EventType::scene:
         g_gate.Receive(from, e.scene, now);
-        if (!g_gate.follows()) pieces::ForgetFriends();
-        if (from == g_gate.follows() && e.scene.phase == coop::ScenePhase::playing && e.scene.layers.bits[0]) pieces::SetFriends(e.scene.unit, e.scene.layers);
         break;
     case EventType::reloaded: g_gate.PeerReloaded(from); break;
+    // Of any friend: for a scene missed here, the message that makes this game follow comes after them.
+    case EventType::pieces: pieces::Receive(from, e.pieces); break;
     case EventType::looks:
         if (from == g_gate.follows()) scene_looks::Receive(e.looks);
+        break;
+    case EventType::swaps:
+        if (from == g_gate.follows()) scene_looks::Receive(e.swaps);
         break;
     case EventType::struggle:
     case EventType::input:

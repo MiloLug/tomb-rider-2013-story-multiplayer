@@ -8,6 +8,11 @@ namespace scenery {
 
 bool Known(coop::SceneKey key);            // run.ps1 read its pieces from the game's files
 coop::LayerSet LayersOf(coop::SceneKey key);  // what a friend at the scene's place in the story has; none when unknown
+// What such a friend tells of its level, with the changes of Neighbour().
+coop::EventMessage PiecesFor(coop::SceneKey key);
+// The friends show this piece of a unit beside the scene's, or do not. False: the unit is not loaded.
+bool Neighbour(uint32_t unit, int layer, bool on);
+int NeighbourShows();  // the unit of Neighbour(): 0 its own pieces, 1 the friends', -1 anything else
 // What the level showed before the mod or the test played a scene.
 bool OwnShown();
 

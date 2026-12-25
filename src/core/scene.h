@@ -116,6 +116,48 @@ private:
     uint64_t own_ = 0, changed_ = 0;
 };
 
+// Dirt and blood per bone, two values each, lent for a scene. A value the game writes meanwhile becomes the own one.
+class SkinLoan {
+public:
+    // now: the bone constants of the drawable, changed in place; the third and fourth value of a bone stay.
+    void Lend(float (*now)[4], int bones, const uint8_t (*theirs)[2]);
+    void Return(float (*now)[4], int bones);
+    bool active() const { return bones_ != 0; }
+
+private:
+    int bones_ = 0;
+    float own_[kSkinBones][2]{}, lent_[kSkinBones][2]{};
+};
+
+struct Outfit {
+    int number = -1, state = 0;  // state: how worn it is
+    bool scene = false;          // the version for scenes
+    bool operator==(const Outfit& o) const { return number == o.number && state == o.state && scene == o.scene; }
+};
+// The state and version of the own outfit while it is worn as in the acting player's game.
+class OutfitLoan {
+public:
+    void Begin(const Outfit& own) { *this = OutfitLoan(); active_ = true; own_ = asked_ = own; }
+    // now: what is worn. What differs from the last order is the own script's change; it may set the version alone and keep
+    // a lent state. A change to exactly what is lent cannot be told apart.
+    void See(const Outfit& now);
+    void Asked(const Outfit& outfit);  // the game has put it on
+    const Outfit& own() const { return own_; }
+    bool active() const { return active_; }
+    // The save as it was at the start. save: the engine's list of blocks.
+    void Remember(const uint8_t* save, size_t size);
+    // Puts the own state into a save made since; an older one is right as it is. True if that changed it.
+    bool Correct(uint8_t* save, size_t size);
+
+private:
+    static constexpr size_t kPlayers = 8;
+    struct Saved { uint32_t time; struct { int32_t number, state; } worn[kPlayers]; };
+    bool active_ = false;
+    Outfit own_, asked_;
+    uint32_t lentStates_ = 0;  // a bit per state that a save may have met
+    Saved saved_{};
+};
+
 // The friend's level pieces during a scene this game would not play by itself, and the own ones back afterwards.
 class LayerLoan {
 public:
@@ -132,16 +174,23 @@ public:
     void Drop() { *this = LayerLoan(); }
     // Calls visit(layer, Do) once for each change still to be ordered; without `off` only for pieces to add, so that a
     // floor never goes before the other one is there.
-    template<class Visit> void Orders(Visit visit, bool off = true) {
-        for (int k = 0; active_ && k < count_; ++k) {
+    // most: how many it may order now; the others stay due. Returns how many it ordered.
+    template<class Visit> int Orders(Visit visit, bool off = true, int most = kLayerMax) {
+        int ordered = 0;
+        for (int k = -1; active_ && k < count_ && ordered < most; ++k) {
             if (goal_.Has(k) == asked_.Has(k)) continue;
             const bool on = goal_.Has(k);
             if (!on && !off) continue;
             asked_.Set(k, on);
             touched_.Set(k, true);
             visit(k, on ? Do::on : loaded_.Has(k) ? Do::hide : Do::off);
+            ++ordered;
         }
+        return ordered;
     }
+    bool Ordered() const;  // nothing is due
+    // Orders again what the level does not show as asked.
+    void Repeat(const LayerSet& shown);
     // Every piece to add is there.
     bool Arrived(const LayerSet& shown, const LayerSet& ready) const;
     // Every change has happened. ready: pieces that finished loading.

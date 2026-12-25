@@ -7,7 +7,9 @@
 #include "engine/engine.h"
 #include "engine/game.h"
 #include "features/attachments.h"
+#include "features/lara_clothes.h"
 #include "features/loads.h"
+#include "features/scene_looks.h"
 #include "platform/log.h"
 
 namespace costumes {
@@ -15,6 +17,7 @@ namespace {
 
 using namespace engine;
 using loads::MeshOf;
+using coop::Outfit;
 
 constexpr uint32_t kManager = 0x1ddca40, kDlc = 0x1e96f60;
 constexpr int kOutfitTrait = 9;  // category of the abilities that stand for costumes
@@ -37,17 +40,19 @@ uint32_t g_room;
 uintptr_t Manager() { return Get<uint32_t>(Base() + kManager); }
 uint32_t LaraObject() { return Get<uint32_t>(Get<uint32_t>(LaraInstance() + 0x40) + 0xc); }
 
-struct Outfit { int number = -1, state = 0; bool scene = false; };
-bool Current(Outfit& out) {
-    const uintptr_t manager = Manager(), lara = LaraInstance();
-    return manager && lara && Get<uint32_t>(manager + 0x44) &&
-           Function<bool (__thiscall*)(uintptr_t, uintptr_t, int*, int*, bool*)>(0x3485b0)(manager, lara, &out.number, &out.state, &out.scene) && out.number >= 0;
-}
 // The entry {object, name, object of the scene version, name}; a state the outfit does not have gives its first one.
 uintptr_t Entry(int number, int state) {
     const uintptr_t manager = Manager();
     if (!manager || !Get<uint32_t>(manager + 0x44) || !LaraInstance()) return 0;
     return Function<uintptr_t (__thiscall*)(uintptr_t, int, int, int, const char*)>(0x348620)(manager, int(LaraObject()), number, state, nullptr);
+}
+// What the game's manager of costumes keeps for Lara.
+uintptr_t Record() {
+    const uintptr_t manager = Manager(), lara = LaraInstance();
+    const uint32_t size = manager ? Get<uint32_t>(manager + 0xc) : 0;
+    uintptr_t node = size && lara ? Get<uint32_t>(Get<uint32_t>(manager) + lara % size * 4) : 0;
+    for (int i = 0; node && i < 64; ++i, node = Get<uint32_t>(node)) if (Get<uint32_t>(node + 4) == lara) return Get<uint32_t>(node + 8);
+    return 0;
 }
 uint32_t ObjectOfEntry(uintptr_t entry) { return entry ? Get<uint16_t>(entry) : 0; }
 
@@ -140,6 +145,27 @@ uint32_t Choose(const Slot& slot, uint32_t now) {
 
 }  // namespace
 
+bool Current(Outfit& out) {
+    const uintptr_t manager = Manager(), lara = LaraInstance();
+    return manager && lara && Get<uint32_t>(manager + 0x44) &&
+           Function<bool (__thiscall*)(uintptr_t, uintptr_t, int*, int*, bool*)>(0x3485b0)(manager, lara, &out.number, &out.state, &out.scene) && out.number >= 0;
+}
+uint32_t ObjectFor(const Outfit& outfit) {
+    if (!Manager() || !AnyCostume([&](int number, int state, uint32_t) { return number == outfit.number && state == outfit.state; })) return 0;
+    const uintptr_t entry = Entry(outfit.number, outfit.state);
+    const uint32_t object = entry ? Get<uint16_t>(entry + (outfit.scene ? 8 : 0)) : 0;
+    return object && KnownObject(object) ? object : 0;
+}
+bool PutOn(const Outfit& outfit) {
+    const uintptr_t record = Record();
+    if (!record || Get<uint8_t>(record + 0x16)) return false;
+    constexpr bool kReleasePreloaded = false, kOldOneGoesFirst = false;
+    Function<uint32_t (__thiscall*)(uintptr_t, uintptr_t, int, int, bool, bool, bool)>(0x348b20)
+        (Manager(), LaraInstance(), outfit.number, outfit.state, outfit.scene, kReleasePreloaded, kOldOneGoesFirst);
+    Outfit now;
+    return Current(now) && now == outfit;
+}
+
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {
         {0x3485b0, "\x55\x8b\xec\x56\x8b\x75\x08\x85\xf6\x75\x07", 11},
@@ -150,9 +176,7 @@ bool Matches(const uint8_t* base) {
         {0x1c8f80, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1", 10},
         {0x1cfae0, "\x55\x8b\xec\x6a\x00\x6a\x03\x6a\x00\x6a\x00\x68", 12},
         {0x1d55e0, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1", 10},
-#ifdef TRCOOP_AUTOTEST
         {0x348b20, "\x55\x8b\xec\x51\x56\x8b\x75\x08\x57\x8b\xf9", 11},
-#endif
     };
     if (!game::Matches(base)) return false;
     // The two functions that return these globals: mov eax, [address]; ret.
@@ -165,9 +189,20 @@ bool Matches(const uint8_t* base) {
     return SameBytes(base, signatures);
 }
 
+uintptr_t Thing() {
+    const uintptr_t record = Record();
+    return record ? Get<uint32_t>(record + 8) : 0;
+}
+uint32_t WornObject(bool* sceneVersion) {
+    Outfit outfit;
+    const uintptr_t record = Record(), entry = record && !Get<uint8_t>(record + 0x16) && Current(outfit) ? Entry(outfit.number, outfit.state) : 0;
+    *sceneVersion = entry && outfit.scene;
+    return entry ? Get<uint16_t>(entry + (outfit.scene ? 8 : 0)) : 0;
+}
+
 bool Own(coop::CostumeEvent& out) {
     Outfit outfit;
-    if (GetCurrentThreadId() != g_thread || !Current(outfit)) return false;
+    if (GetCurrentThreadId() != g_thread || clothes::Lent() || scene_looks::LaraLends() || !Current(outfit)) return false;
     const uint32_t object = ObjectOfEntry(Entry(outfit.number, outfit.state));
     if (!object) return false;
     const uintptr_t drawable = Base() + 0xc825d0 + Get<uint32_t>(LaraInstance() + 0x50) * 0x110;
@@ -213,7 +248,7 @@ bool For(int index, uint64_t peer, const coop::CostumeEvent& told, uint32_t now,
 
 void Keep(uint32_t object, uint32_t now) { if (g_wardrobe.Holds(object)) g_wardrobe.Want(object, now); }
 
-bool HasRoom(uint32_t now) { return RoomMb(now) >= costume::kStandardRoomMb; }
+bool HasRoom(uint32_t now, uint32_t mb) { return RoomMb(now) >= mb; }
 
 void SetThread() { g_thread = GetCurrentThreadId(); }
 
@@ -254,7 +289,7 @@ bool Drawn() {
     const uintptr_t entry = Current(outfit) ? Entry(outfit.number, outfit.state) : 0;
     const uint32_t model = Get<uint32_t>(Base() + 0xc825d0 + Get<uint32_t>(LaraInstance() + 0x50) * 0x110 + 0x48);
     const uint32_t mesh = model ? Get<uint32_t>(model + 0x1c) : 0;
-    return entry && mesh && (mesh == MeshOf(Get<uint16_t>(entry)) || mesh == MeshOf(Get<uint16_t>(entry + 8)));
+    return entry && mesh && mesh == MeshOf(Get<uint16_t>(entry + (outfit.scene ? 8 : 0)));
 }
 uint32_t ObjectWith(uint32_t mesh) {
     for (size_t i = 0; mesh && i < g_wardrobe.size(); ++i) if (MeshOf(g_wardrobe.at(i).object) == mesh) return g_wardrobe.at(i).object;

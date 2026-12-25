@@ -1,0 +1,49 @@
+# In a scene of the friend Lara's own outfit is as torn as there, and in its version for scenes when the friend's is. A save
+# made meanwhile holds her own state.
+wait 1000
+show outfit-state
+show free-mb
+mark
+friend-joins
+friend-at 0 0
+wait 2000
+friend-wears 0 2
+friend-dirt 20
+wait 1500
+expect +outfit-state = 0
+friend-scene 2
+friend-looks 10831 271 0x01481001 0x310e
+until scene = 1 20000
+until +outfit-state = 2 3000
+expect outfit-scene-version = 0
+until costume-drawn = 1 1000
+note the friend's script puts on the version for scenes, as at 49:1
+friend-scene-version 1
+until outfit-scene-version = 1 5000
+until costume-drawn = 1 1000
+expect lara-dirt < 21
+save
+until +checkpoints = 1 5000
+friend-scene-version 0
+until outfit-scene-version = 0 5000
+expect +outfit-state = 2
+until costume-drawn = 1 1000
+note her own script asks for its first state meanwhile: it stays hers, and the friend's comes back
+wear 0 3
+until +outfit-state = 2 5000
+friend-leaves
+until scene = 0 300000
+until outfit-state = 3 10000
+until costume-drawn = 1 1000
+expect outfit-scene-version = 0
+until +lara-dirt > -1 2000
+expect +lara-dirt < 1
+wait 3000
+note the reload goes back to the save made in the scene: her state of then
+die
+until alive = 0 5000
+until alive = 1 40000
+wait 3000
+until costume-drawn = 1 3000
+expect +outfit-state = 0
+expect alive = 1

@@ -1,6 +1,6 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-25: written, tested on one computer with a simulated friend. Protocol 12. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-25: written, tested on one computer with a simulated friend. Protocol 13. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
@@ -11,7 +11,7 @@ Status 2026-12-25: written, tested on one computer with a simulated friend. Prot
 - Players must be within about 1.7 m of each other, 170 game units: four solid players do not fit into less.
 - Friends are solid while walking, always. They are passable only while they overlap, in cutscenes, after a respawn, and in climbs and struggles. Shots pass through friends.
 - Shared: story weapons, tools and abilities. Everything else is separate.
-- Each Lara has her own costume, picked at a camp and as worn as in that player's game. A costume this player does not own is shown as the standard one. In cutscenes everyone sees their own.
+- Each Lara has her own costume, picked at a camp and as worn as in that player's game. A costume this player does not own is shown as the standard one. In cutscenes everyone sees their own; in one the mod starts itself, as torn, dirty and bloody as the acting player's.
 - With three or four players the first acts and the rest watch; the lowest Steam ID wins a tie; every pair must be connected.
 
 ## Experiments (one computer, save slot 2 unless stated)
@@ -46,7 +46,7 @@ The scene now runs with all actors and with the friend's pieces, and the own pie
 
 The collapsed face in 49:3 came from a scene file animated for another man's face. The mod now lets the man keep his own joint places ([how](../tr2013-modding-knowledge/scene-format.md#worked-example-the-deformed-man-in-scene-493)). No script of `mountain_climb` starts that scene, so the story does not seem to play it.
 
-The dead man of 49:2 stands where the file puts him, but his face was whole although Lara had shot him: the level's script shows the wounded head at the shot, and the watcher's game had none. Since protocol 7 the acting player's game sends which parts of each actor are hidden ([details](../tr2013-modding-knowledge/scene-format.md#what-a-script-changes-on-an-actor-local)). Swapped materials are not shared.
+The dead man of 49:2 stands where the file puts him, but his face was whole although Lara had shot him: the level's script shows the wounded head at the shot, and the watcher's game had none. Since protocol 7 the acting player's game sends which parts of each actor are hidden ([details](../tr2013-modding-knowledge/scene-format.md#what-a-script-changes-on-an-actor-local)). Swapped materials, blood and clothes: protocol 13 below.
 
 ## Self-test
 
@@ -185,6 +185,34 @@ How it works: [architecture](../dev-context/architecture.md#weapons-tools-and-ha
 - The wind in a friend's hair is the one at the local Lara.
 - A lit torch and other weapons than pistol and bow were not tried.
 
+### Blood, clothes and neighbouring pieces, protocol 13
+
+How it works: [architecture](../dev-context/architecture.md#shared-world), "Looks" and "Lara's clothes". Slot 2; scripts in `tests/ingame/scripts/`.
+
+| Question | Result | Run |
+|---|---|---|
+| Do pieces of a neighbouring unit show, change with the friend's story, and go back? | Yes (`scene-neighbours.txt`, scene 0 of `sh_scavenger_hub_2`, unit 74). The part of a unit that belongs to no piece is switched by scripts too, so it is carried | `20261225-170816` |
+| Dirt, blood, hidden parts and swapped materials on Lara and an actor | Shown and returned; a material her own script had swapped before stays hers (`scene-lara.txt`). A second friend who follows late gets the swaps too | `20261225-173620` |
+| Clothes: torn as the friend's, version for scenes, own script changes them meanwhile, save, reload | pass (`scene-clothes.txt`). A change takes one frame; loading a mesh took 16 to 650 ms | `20261225-170045` |
+| Too little address space, friend in another costume, death in the scene | pass (`scene-clothes-2.txt`) | `20261225-170452` |
+| Two scenes without a break, a level change in the middle of a scene | Nothing lent stays (`scene-chain.txt`) | `20261225-174022` |
+| Costumes, looks of actors, weapons, climbing, the scene set, on the final build | pass | `20261225-171843`, `20261225-172229`, `20261225-172612`, `20261225-172932`, `20261225-173255` |
+| Save during the scene, game ended before the scene, start from that save | Own clothes and the same own pieces as before (`scene-cut-off.txt`, then `scene-cut-off-2.txt` with `-GoOn`) | `20261225-171212`, `20261225-171543` |
+| The same scripts with one thing broken | fails as it must: no dirt on Lara; hidden parts not lent; no dirt on an actor; swaps not read; clothes for scenes left out; save not corrected for clothes; pieces of neighbours skipped; only one unit told; swaps not returned; a lent material taken for hers; swaps not told again; own swap not put back; a refused swap left on; save not corrected for pieces (the next start shows other pieces) | `20261225-151052`, `20261225-151406`, `20261225-151802`, `20261225-152500`, `20261225-152750`, `20261225-153052`, `20261225-153453`, `20261225-153811`, `20261225-161911`, `20261225-165703`, `20261225-162659`, `20261225-163059`, `20261225-174418`, `20261225-163732` |
+| 49:2 asked for by a script after it had played as the friend's scene | Given up after 10 s, in the build before this work as well. The cause is not known | `20261225-142926`, `20261225-164030` |
+
+### Not carried into a scene the mod starts
+
+Counted over the script nodes of all 57 levels. None of it is built.
+
+| What | Why not | What it would take |
+|---|---|---|
+| Colour and blur of the picture (2024 nodes, 54 levels) | An override is a block of level data that a script puts on the screen, by kind and priority, with a time to fade. The scene sees the ones the watcher's own story has on | Can be carried: read the ids of the blocks in force from the screen, send them, apply those that are loaded here by the engine's own call, and release them afterwards without taking an own one of the same kind and priority along. A block of another part of the level may not be loaded |
+| Look of the simulated hair, for example wet (481 nodes, 42 levels) | A script copies or fades one of Lara's hair profiles into one block of the engine that all simulated hair is drawn with. Which profile it was is not kept | Can be carried: compare the block with the profiles in Lara's data to find the number, send it, copy that profile and later the own one. Friends' hair would change with it, as in the game now |
+| Effects placed on someone (415 nodes, 36 levels) | The effect, its place and its timer live in the script node that plays it. The character only knows that some effect is active | Only by watching these nodes in the acting game and sending which node played, then playing the same one here. That needs the node's data loaded, which another point of the story may not have |
+| Other model on an actor (3 nodes, one level, a boss) | The script node makes the new mesh itself and hangs it on the actor. Without that node running, there is none to show | Can be carried: send the mesh's id, make an instance of it as for friends' models, and take it off before it is freed |
+| Blood on single bones of an actor (part of 30 nodes, 13 levels) | Only an even value for the whole body is sent for actors; uneven skin is left as it is here. Lara's own is carried for each bone | Can be carried: send the values of every bone in a message per actor, 512 bytes, as `CostumeEvent` does for Lara |
+
 ## What a scene costs
 
 No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
@@ -202,7 +230,12 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - A friend who is connected and in the area but never comes keeps the scene waiting. Hanging up (F8) ends it.
 - Scripted sequences of the "hosted" kind are not held, only the acting player's inputs are copied. No such sequence was tested.
 - Struggles with animals in open space stay with the attacked player.
-- A scene started directly gets the friend's actors and level pieces of its own unit, not of neighbouring units, and no blood, wounds or clothes a level script would have set before it.
+- What a level script sets for a scene and the watcher still does not see: [list with reasons](#not-carried-into-a-scene-the-mod-starts).
+- Hidden parts and swapped materials of Lara are shown only when both wear the same mesh, since they name parts of that mesh; otherwise the watcher keeps their own, and the log says so.
+- Lara's clothes get torn as in the friend's game only when her own costume has that state. With less than 400 MB of free address space they stay as they are, and everything else is still carried.
+- Loading another save by hand while a look is lent was not tried.
+- A save during a scene is corrected on the next frame. A game that ends between its own write and that one keeps a save with the friend's pieces and the friend's state of the clothes.
+- When the watcher's own script changes the clothes during the scene to exactly what is lent, the change is taken for the lent state and lost.
 - A level piece the watcher's own story switches on during such a scene is off again afterwards, if the friend showed it too. The two cannot be told apart.
 - In scenes without Lara, such as 49:4, the watcher sees their own level pieces, not the friend's.
 - A friend who walks freely during an event is not shown a cutscene the acting player gets into without waiting: in a struggle, or when a friend has seen it.

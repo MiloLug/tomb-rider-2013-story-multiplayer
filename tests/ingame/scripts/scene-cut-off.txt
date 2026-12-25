@@ -1,0 +1,30 @@
+# The game saves while a scene of the friend has lent it looks and pieces, and ends before the scene does. scene-cut-off-2.txt
+# then has to be played with run.ps1 -GoOn: Lara's own state and the own pieces must be there.
+wait 1000
+level sh_scavenger_hub_2
+wait 15000
+expect alive = 1
+expect outfit-state = 0
+show pieces-sum
+friend-joins
+friend-at 0 0
+wait 1000
+friend-wears 0 2
+friend-piece 74 9 1
+friend-piece 74 12 1
+friend-piece 74 38 0
+friend-piece 74 5 0
+wait 1500
+mark
+friend-scene 0
+friend-looks -1 0 0 0
+until scene = 1 30000
+until neighbour-pieces = 1 1000
+until outfit-state = 2 5000
+show pieces-sum
+save
+until +checkpoints = 1 5000
+wait 2000
+expect scene = 1
+expect neighbour-pieces = 1
+expect outfit-state = 2

@@ -13,9 +13,11 @@
 #include "features/hair.h"
 #include "features/forced_scene.h"
 #include "features/items.h"
+#include "features/level_pieces.h"
 #include "features/models.h"
 #include "features/npcs.h"
 #include "features/scene_looks.h"
+#include "features/scene_materials.h"
 #include "features/scene_models.h"
 #include "features/scenes.h"
 #include "platform/log.h"
@@ -52,6 +54,38 @@ int g_sceneFriend;                     // and which friend
 uint32_t g_friendToldAt;
 float g_nearest = 1e9f;                // between Lara and the chosen friend since it was last placed, seen from above
 
+// One number for what shows of all units, to compare two starts of the game.
+double PiecesSum() {
+    static coop::PiecesEvent all;
+    pieces::ReadAll(all);
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < all.count; ++i) {
+        const coop::UnitPieces& u = all.units[i];
+        Log("scripted: unit %u shows %08x %08x %08x %08x", u.unit, u.layers.bits[0], u.layers.bits[1], u.layers.bits[2], u.layers.bits[3]);
+        uint32_t one = u.unit;
+        for (uint32_t bits : u.layers.bits) one = (one ^ bits) * 16777619u;
+        sum += one;
+    }
+    return sum;
+}
+// How many units the friend was told of just as they are here now.
+double FriendSeenUnits() {
+    static coop::PiecesEvent own;
+    pieces::ReadAll(own);
+    const coop::PiecesEvent* told = simpeer::Pieces();
+    int same = 0;
+    for (uint32_t i = 0; told && i < told->count; ++i)
+        for (uint32_t k = 0; k < own.count; ++k) same += !memcmp(&told->units[i], &own.units[k], sizeof own.units[k]);
+    return same;
+}
+uint32_t g_dirtyActor;  // the last one of friend-looks but Lara
+// Materials that stand in place of a mesh's own, on everybody.
+double Swapped() {
+    static coop::SwapsEvent all;
+    all = {};
+    engine::EachInstance([](uintptr_t instance, uint16_t) { if (instance != costumes::Thing()) scene_materials::Collect(instance, engine::Get<uint32_t>(instance + 0x50), all); });
+    return all.count;
+}
 struct SeenValue { const char* name; double (*read)(); };
 double Yaw() { return hands::Wrap(mod::Local().yaw * hands::kDegrees - 90); }  // she faces -y at yaw 0
 bool Chain(int index, uint32_t* state) {
@@ -140,6 +174,17 @@ const SeenValue kSeen[] = {
     {"deformed-actors", [] { return double(sceneprobe::Deformed()); }},
     {"own-places", [] { return double(scene_models::OwnPlaces()); }},
     {"lent-looks", [] { return double(scene_looks::Lent()); }},
+    {"neighbour-pieces", [] { return double(scenery::NeighbourShows()); }},
+    {"units", [] { static coop::PiecesEvent own; pieces::ReadAll(own); return double(own.count); }},
+    {"pieces-sum", PiecesSum},
+    {"friend-seen-units", FriendSeenUnits},
+    {"outfit-state", [] { coop::Outfit o; return g_there && costumes::Current(o) ? double(o.state) : double(NAN); }},
+    {"outfit-scene-version", [] { coop::Outfit o; return g_there && costumes::Current(o) ? double(o.scene) : double(NAN); }},
+    {"lara-dirt", [] { return scene_looks::Dirt(engine::LaraInstance()); }},
+    {"lara-hidden", [] { return double(uint32_t(scene_looks::Hidden(engine::LaraInstance()))); }},
+    {"actor-dirt", [] { return scene_looks::Dirt(scene_looks::Actor(g_dirtyActor)); }},
+    {"swapped", Swapped},
+    {"friend-seen-swaps", [] { return double(simpeer::Swaps()); }},
     {"friend-seen-looks", [] { return double(simpeer::Looks()); }},
     {"given-up", [] { return double(forced::Counted().stopped); }},
 };
@@ -303,13 +348,40 @@ private:
             return true;
         case Do::friendSceneRaw: if (Friend(problem)) Announce({uint32_t(a), uint32_t(b)}); return true;
         case Do::friendAsks: if (Known(a, problem) && Friend(problem)) simpeer::AskScene({stage::unit, uint32_t(a)}); return true;
-        case Do::friendLooks: {
+        case Do::friendActorDirt: actorDirt_ = fminf(fmaxf(a, 0), 100); return true;
+        case Do::ownSwap: scene_materials::Put(engine::LaraInstance(), int(a), int(b)); return true;
+        case Do::friendLooks: case Do::friendSwap: case Do::friendSceneVersion: {
             if (!Friend(problem)) return true;
             if (!g_friendActs || g_sceneFriend != simpeer::Chosen()) { *problem = "the friend acts in no scene"; return true; }
+            if (!SceneSame()) { friendLooks_ = {g_friendScene.unit, g_friendScene.cine, 0, 0, {}}; friendSwaps_ = {g_friendScene.unit, g_friendScene.cine, 0, 0, {}}; }
             coop::EventMessage m{};
-            m.type = coop::EventType::looks;
-            m.looks = {g_friendScene.unit, g_friendScene.cine, 1, 0, {}};
-            m.looks.entries[0] = {uint32_t(line.value[0]), uint16_t(line.value[1]), 0, uint64_t(line.value[2]) | uint64_t(line.value[3]) << 32};
+            if (what == Do::friendSwap) {
+                const uintptr_t actor = ActorOf(line.value[0]);
+                const uint32_t from = actor ? scene_materials::First(actor, int(b)) : 0, to = actor ? line.value[2] < 0 ? 0xfffe : scene_materials::First(actor, int(line.value[2])) : 0;
+                if (!from || !to) { *problem = "no such actor or material"; return true; }
+                friendSwaps_.count = from != to;
+                friendSwaps_.entries[0] = {LookId(line.value[0]), from, to};
+                m.type = coop::EventType::swaps;
+                m.swaps = friendSwaps_;
+            } else if (what == Do::friendSceneVersion) {
+                if (!friendLooks_.count) { *problem = "friend-looks comes first"; return true; }
+                friendLooks_.sceneVersion = a != 0;
+                m.type = coop::EventType::looks;
+                m.looks = friendLooks_;
+            } else {
+                const uint32_t id = LookId(line.value[0]);
+                uint32_t k = 0;
+                while (k < friendLooks_.count && friendLooks_.entries[k].id != id) ++k;
+                if (k == coop::kLookMax) { *problem = "too many actors"; return true; }
+                if (k == friendLooks_.count) ++friendLooks_.count;
+                bool sceneVersion;
+                const uint32_t object = line.value[1] ? uint32_t(line.value[1]) : costumes::WornObject(&sceneVersion);
+                const uint8_t dirt = uint8_t(actorDirt_ * 2.55f);
+                friendLooks_.entries[k] = {id, uint16_t(object), 0, uint64_t(line.value[2]) | uint64_t(line.value[3]) << 32, {dirt, 0}, 1, {}};
+                if (id != coop::kLaraLook) g_dirtyActor = id;
+                m.type = coop::EventType::looks;
+                m.looks = friendLooks_;
+            }
             simpeer::Tell(m);
             return true;
         }
@@ -325,6 +397,9 @@ private:
             if (!worn.object) *problem = "no such costume"; else simpeer::Wear(worn);
             return true;
         }
+        case Do::friendPiece:
+            if (!scenery::Neighbour(uint32_t(a), int(b), line.value[2] != 0)) *problem = "the unit is not loaded, or has no such piece";
+            return true;
         case Do::denyCostume: costumes::Deny(int(a)); return true;
         case Do::simulatedHair: hair::Simulate(a != 0); return true;
         case Do::room: costumes::Room(uint32_t(a)); return true;
@@ -341,6 +416,12 @@ private:
         default: *problem = "not a command for the game"; return true;
         }
     }
+    bool SceneSame() const { return friendLooks_.unit == g_friendScene.unit && friendLooks_.cine == g_friendScene.cine; }
+    static uint32_t LookId(double number) { return number < 0 ? coop::kLaraLook : uint32_t(number); }
+    static uintptr_t ActorOf(double number) { return number < 0 ? engine::LaraInstance() : scene_looks::Actor(uint32_t(number)); }
+    coop::LooksEvent friendLooks_{};
+    coop::SwapsEvent friendSwaps_{};
+    float actorDirt_ = 0;
     bool FriendPlace() {
         const auto* seen = simpeer::Connected() ? simpeer::Own() : nullptr;
         if (seen) memcpy(target_, seen->position, sizeof target_);

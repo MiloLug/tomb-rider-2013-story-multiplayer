@@ -26,6 +26,15 @@ void KeepFromSave(uintptr_t instance) {
     if (component) *reinterpret_cast<uint32_t*>(component + 0x38) |= 0x400;
 }
 
+uint8_t* KeptSave(size_t& size) {
+    const uintptr_t save = Get<uint32_t>(Base() + 0x1cdec40);
+    size = save ? Get<uint32_t>(save + 0x2148) : 0;
+    if (size > 1294000) size = 0;
+    return reinterpret_cast<uint8_t*>(save + 0x214c);
+}
+void WriteSaveAgain() {
+    if (const uintptr_t manager = Get<uint32_t>(Base() + 0x1ddbc2c)) Function<void (__thiscall*)(uintptr_t, bool)>(0x33fd30)(manager, true);
+}
 bool SceneRuns() { return Function<bool (__cdecl*)()>(0x1137d0)(); }
 uintptr_t SceneHandler() { return Get<uint32_t>(Base() + 0x1ddbf7c); }
 bool SceneIsRead(uintptr_t handler) { return handler && Get<uint8_t>(handler + 0xf8); }

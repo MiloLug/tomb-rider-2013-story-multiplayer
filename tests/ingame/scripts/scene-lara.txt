@@ -1,0 +1,78 @@
+# In a scene of the friend Lara is as dirty as there, hides the same parts and shows the same materials, and so do the actors.
+wait 1000
+show lara-dirt
+show lara-hidden
+mark
+note a material her own script swapped before the scene stays hers
+own-swap 22 24
+expect +swapped = 1
+friend-joins
+friend-at 0 0
+wait 1500
+friend-dirt 20
+wait 1500
+expect lara-dirt > 60
+friend-scene 2
+friend-actor-dirt 40
+friend-looks 10831 271 0x01481001 0x310e
+friend-looks -1 0 0xf7f7c013 0
+until scene = 1 20000
+until scene-frame > 5 15000
+until lara-dirt < 21 2000
+expect lara-dirt > 19
+expect lara-hidden = 4160208915
+until actor-dirt > 39 1000
+expect +swapped = 1
+friend-swap 10831 0 1
+until +swapped = 2 2000
+friend-swap 10831 0 0
+until +swapped = 1 2000
+friend-swap -1 2 1
+until +swapped = 2 2000
+note the friend's part 22 shows another one than her own script put there
+friend-swap -1 22 51
+wait 300
+expect +swapped = 1
+note another one that is not loaded here: her own shows meanwhile
+friend-swap -1 2 1
+until +swapped = 2 2000
+friend-swap -1 2 -1
+until +swapped = 1 2000
+note her clothes change while a material is lent: it must not be taken for hers
+friend-swap -1 2 1
+until +swapped = 2 2000
+friend-scene-version 1
+until outfit-scene-version = 1 5000
+friend-scene-version 0
+until outfit-scene-version = 0 5000
+until +swapped = 2 2000
+wait 2000
+note the friend falls silent: the looks stay to the end of the scene
+friend-leaves
+wait 1000
+expect lara-dirt < 21
+expect scene = 1
+until scene = 0 300000
+wait 1000
+expect +lara-dirt < 1
+expect +lara-dirt > -1
+expect +lara-hidden = 0
+until outfit-scene-version = 0 5000
+expect +swapped = 1
+until own-input = 1 10000
+note this game acts: the friend hears of her swap, and of the actors and her
+friend-joins
+friend-at 0 0
+friend-follows
+ask-scene 0
+until scene = 1 30000
+until friend-seen-swaps > 0 5000
+expect friend-seen-looks > 1
+note a second friend follows only now
+friend 2
+friend-joins
+friend-at 0 0
+friend-follows
+until friend-seen-swaps > 0 5000
+drop-scene
+expect alive = 1

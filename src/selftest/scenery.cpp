@@ -29,6 +29,8 @@ LayerSet g_own;
 uint32_t g_ownUnit = ~0u;
 bool g_ownFixed;  // a scene has been played, so what is shown may be borrowed
 
+struct { uint32_t unit = ~0u; LayerSet own, theirs; } g_neighbour;
+
 LayerLoan g_loan;  // the pieces of the scene the test asks for
 SceneKey g_key, g_nextKey;
 bool g_next;      // a scene to ask for as soon as the one before is over
@@ -231,6 +233,32 @@ LayerSet LayersOf(SceneKey key) {
     // Its actors stand in no piece, so that it fits everywhere.
     return e->layers.bits[0] ? e->layers : g_own;
 }
+coop::EventMessage PiecesFor(SceneKey key) {
+    coop::EventMessage m{};
+    m.type = coop::EventType::pieces;
+    const LayerSet scene = LayersOf(key);
+    if (scene.bits[0]) m.pieces.units[m.pieces.count++] = {key.unit, scene};
+    if (g_neighbour.unit != ~0u && g_neighbour.unit != key.unit) m.pieces.units[m.pieces.count++] = {g_neighbour.unit, g_neighbour.theirs};
+    return m;
+}
+bool Neighbour(uint32_t unit, int layer, bool on) {
+    if (g_neighbour.unit != unit) {
+        LayerSet now{};
+        if (!pieces::ReadLayers(unit, Kind::shown, now)) return false;
+        g_neighbour.unit = unit;
+        g_neighbour.own = g_neighbour.theirs = now;
+    }
+    Log("scenery: piece %u:%d is %s here and %s in the friends' games", unit, layer, g_neighbour.own.Has(layer) ? "on" : "off", on ? "on" : "off");
+    g_neighbour.theirs.Set(layer, on);
+    return layer >= -1 && layer < pieces::Count(unit);
+}
+int NeighbourShows() {
+    LayerSet shown{}, ready{};
+    if (!pieces::ReadLayers(g_neighbour.unit, Kind::shown, shown) || !pieces::ReadLayers(g_neighbour.unit, Kind::ready, ready)) return -1;
+    if (Same(shown, g_neighbour.own)) return 0;
+    for (int k = -1; k < pieces::Count(g_neighbour.unit); ++k) if (shown.Has(k) && !g_neighbour.own.Has(k) && !ready.Has(k)) return -1;
+    return Same(shown, g_neighbour.theirs) ? 1 : -1;
+}
 bool OwnShown() {
     LayerSet shown{};
     return g_ownUnit != ~0u && pieces::ReadLayers(g_ownUnit, Kind::shown, shown) && Same(shown, g_own);
@@ -240,14 +268,29 @@ void Play(SceneKey key) { g_nextKey = key; g_next = true; g_again = g_early = fa
 bool Asked(uint32_t ms) { return (g_again || (!g_next && g_part != Part::loading)) && stage::now - g_askedAt >= ms; }
 
 void Tick() {
+    static LayerSet before;
+    LayerSet now{};
+    if (pieces::ReadLayers(g_neighbour.unit, Kind::shown, now)) {
+        LayerSet ready{};
+        pieces::ReadLayers(g_neighbour.unit, Kind::ready, ready);
+        static LayerSet readyBefore;
+        if (!Same(now, before) || !Same(ready, readyBefore)) {
+            const LayerSet* sets[] = {&now, &ready, &g_neighbour.own, &g_neighbour.theirs};
+            const char* names[] = {"shown", "ready", "own", "friends'"};
+            for (int i = 0; i < 4; ++i) Log("scenery: unit %u, %s pieces %08x %08x %08x %08x", g_neighbour.unit, names[i], sets[i]->bits[0], sets[i]->bits[1], sets[i]->bits[2], sets[i]->bits[3]);
+        }
+        before = now;
+        readyBefore = ready;
+    }
     const bool shown = scenes::Playing();
     g_ownFixed |= forced::active();
+    if (!g_ownFixed && !shown) pieces::ReadLayers(g_neighbour.unit, Kind::shown, g_neighbour.own);
     if (!g_ownFixed && !shown && g_part == Part::none && stage::unit != ~0u && pieces::ReadLayers(stage::unit, Kind::shown, g_own)) g_ownUnit = stage::unit;
     StepLoan(shown);
     Watch(shown);
 }
 void Died() { g_loan.Drop(); g_part = Part::none; g_next = g_again = g_early = g_shown.on = false; }
-void LevelLeft() { Died(); g_ownUnit = ~0u; g_ownFixed = false; }
+void LevelLeft() { Died(); g_neighbour = {}; g_ownUnit = ~0u; g_ownFixed = false; }
 const char* Problem() { return g_problem; }
 bool ShownRight() { return g_shown.compared && g_shown.right; }
 

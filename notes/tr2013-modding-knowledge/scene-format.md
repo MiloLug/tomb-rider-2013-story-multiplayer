@@ -142,7 +142,16 @@ A scene file moves bones only. Wounds, clothes and hidden parts are set by the l
 
 Example: the mesh of the man Lara shoots before 49:2 (actor 10831) has two heads, bit 0 whole and bit 1 with the bullet wound. Script nodes of `mountain_climb` hide the wounded one when he is born, and swap them at the shot. A watcher's game ran no shot, so his man had a whole face. The mod sends the mask of every actor from the acting player's game (`scene_looks.cpp`).
 
-Scripts can also swap materials, for blood and dirt. That is not shared.
+Scripts change more than that. Found in the script nodes of all levels, and carried by the mod unless noted:
+
+| What | Where |
+|---|---|
+| Swapped material | mesh instance (drawable `+0x48`, or the current of its list): per part `0x70` bytes from `+0xc`, the current material first. The mesh's own: `0x50` bytes per part from header `+0x74`, material at `+0x38`. The id field in a material's data is 0 at run time; ids stand only in the table of loaded materials (`0x1cdcde8`, size `0x1cdcdf4`: next, id, material) |
+| Dirt, blood, water | X and Y of the bone constants, drawable `+0x3c` |
+| Lara's clothes | outfit manager: request `0x348b20` with number, state and version for scenes. `mountain_climb` puts the version for scenes on at 49:1 and takes it off again |
+| Picture colour, hair look, placed effects, another model | not carried: [why](../progress/shared-world.md#not-carried-into-a-scene-the-mod-starts) |
+
+Around 49:0 to 49:3 the scripts set only the wounded head at 49:2 and the clothes at 49:1. Blood and dirt on Lara come from play there, not from a script.
 
 ## The level around a scene (local)
 
@@ -160,7 +169,9 @@ Meshes are stored in the unit's own coordinates, while the running game shifts t
 
 A checkpoint names a state, and the state's graph sets the layers for that point of the story. A state fits a scene when it has the layers of all the scene's actors on. That needs no knowledge about the single scene: it holds for 135 of 149 scenes. The other 14 have only part of their actors' layers on in the best state (`split` in `scene_check.py`). Three levels have no layers, and some have no states: there the pieces that are on by default count. 49:2 to 49:5 fit several states that differ in other layers, so the tool's first choice can be wrong there.
 
-The mod does not use the states. The player who starts a scene sends the layers that are on in their game, and the others show the same ones until the scene is over. The states stand in for that player in the self-test.
+Scripts also switch layers of neighbouring units, and bit 0 of them.
+
+The mod does not use the states. The player who starts a scene sends the layers that are on in their game, of all loaded units, and the others show the same ones until the scene is over. The states stand in for that player in the self-test.
 
 ### Actors that are placed nowhere (local)
 

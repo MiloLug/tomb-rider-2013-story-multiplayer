@@ -57,6 +57,8 @@ bool Connected();
 uint32_t Damages();                 // damage events received
 constexpr int kLargeHit = 100;
 uint32_t LargeHits();               // of these, as large as what the friend does itself; an enemy's own fire takes less
+const coop::PiecesEvent* Pieces();  // the latest it heard of the local player's level, nullptr when off
+int Swaps();  // swapped materials it was told of last
 int Looks();  // actors in the latest message about how the local player's scene looks
 coop::ScenePhase LastPhase();       // of the local player's scene messages
 

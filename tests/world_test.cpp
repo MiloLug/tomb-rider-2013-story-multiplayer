@@ -230,7 +230,7 @@ static void EventWire() {
     m = {}; m.type = EventType::trait; m.trait = {255};
     CHECK(Valid(m));
     BAD(b.trait.id = 256);
-    m = {}; m.type = EventType::scene; m.scene = {49, 2, ScenePhase::request, {1, 2, 3}, {{1, 2, 3, 4}}, 1};
+    m = {}; m.type = EventType::scene; m.scene = {49, 2, ScenePhase::request, {1, 2, 3}, 1};
     CHECK(Valid(m));
     BAD(b.scene.unit = 0x10000);
     BAD(b.scene.cine = 0x10000);
@@ -247,18 +247,40 @@ static void EventWire() {
     BAD(b.input.entries[1].direction[2] = 1e6f);
     m.input.count = 0;
     CHECK(Valid(m));
-    m = {}; m.type = EventType::looks; m.looks = {49, 2, 2, 0, {{10831, 271, 0, 0x310e01481001}, {10744, 5, 1, 0}}};
-    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 16 && !Valid(m, 16) && !Valid(m, -16));
+    m = {}; m.type = EventType::looks; m.looks = {49, 2, 2, 0, {{10831, 271, 0, 0x310e01481001, {9, 0}, 1, {}}, {kLaraLook, 5, 1, 0, {}, 0, {}}}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 24 && !Valid(m, 16) && !Valid(m, -16));
     BAD(b.looks.count = 0);
     BAD(b.looks.count = kLookMax + 1);
     BAD(b.looks.unit = 0x10000);
     BAD(b.looks.cine = 0x10000);
-    BAD(b.looks.reserved = 1);
+    BAD(b.looks.sceneVersion = 2);
+    BAD(b.looks.entries[1].reserved[4] = 1);
+    BAD(b.looks.entries[1].evenSkin = 2);
     BAD(b.looks.entries[1].id = 0x80000000);
     BAD(b.looks.entries[1].object = 0);
     m.looks.count = kLookMax;
-    for (auto& e : m.looks.entries) e = {1, 1, 0, ~0ull};
+    for (auto& e : m.looks.entries) e = {1, 1, 0, ~0ull, {}, 0, {}};
     CHECK(Valid(m));
+    m = {}; m.type = EventType::swaps; m.swaps = {49, 2, 0, 0, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16);
+    m.swaps.count = 2; m.swaps.entries[0] = {10831, 2376, 2383}; m.swaps.entries[1] = {kLaraLook, 7, 8};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 12 && !Valid(m, -12) && !Valid(m, 12));
+    BAD(b.swaps.count = kSwapMax + 1);
+    BAD(b.swaps.unit = 0x10000);
+    BAD(b.swaps.cine = 0x10000);
+    BAD(b.swaps.reserved = 1);
+    BAD(b.swaps.entries[1].id = 0x80000000);
+    BAD(b.swaps.entries[1].from = 0);
+    BAD(b.swaps.entries[1].to = 0);
+    BAD(b.swaps.entries[1].to = 7);  // no change
+    BAD((b.swaps.entries[1] = {10831, 2376, 9}));  // the same one twice
+    m = {}; m.type = EventType::pieces;
+    CHECK(Valid(m) && EventSize(m) == 8 + 4);
+    m.pieces.count = 2; m.pieces.units[0] = {49, {{1, 2, 3, 4}}}; m.pieces.units[1] = {113, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 4 + 2 * 20 && !Valid(m, -20));
+    BAD(b.pieces.count = kUnitMax + 1);
+    BAD(b.pieces.units[1].unit = 0x10000);
+    BAD(b.pieces.units[1].unit = 49);  // twice
     m = {}; m.type = EventType::costume; m.costume.object = 0xffff; m.costume.state = kCostumeStates - 1;
     CHECK(Valid(m) && EventSize(m) == 8 + 528 && !Valid(m, -1));
     BAD(b.costume.object = 0);
@@ -682,7 +704,7 @@ static void OnlyLinkedSenders() {
     n.Run(2000);
     EventMessage m{}, out;
     m.type = EventType::scene;
-    m.scene = {1, 1, ScenePhase::request, {}, {}, 0};
+    m.scene = {1, 1, ScenePhase::request, {}, 0};
     const size_t size = EncodeEvent(m);
     CHECK(n.machines[0].world.ReceiveEvent(n.machines[0].peers, 2, &m, size, n.now, out));
     CHECK(!n.machines[0].world.ReceiveEvent(n.machines[0].peers, 99, &m, size, n.now, out));

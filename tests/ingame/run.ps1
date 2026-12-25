@@ -7,6 +7,7 @@ param(
     [int]$TimeoutSec = 420,
     [int]$Slot = 0,   # save slot to continue from; 0 picks the least complete save
     [switch]$CopySlot1, # continue from a copy of the player's save, which is in slot 2 only for this run
+    [switch]$GoOn, # slot 2 as the last run left it, not as at the start of the tests
     [int]$Scene = -1, # scene of the level to play in the scene steps; -1 leaves the choice to the test
     [string]$Level = 'mountain_climb', # the save's level, to know which level pieces its scenes were made for
     [int]$Seed = 0,   # of the random choices; 0 takes a new one
@@ -37,7 +38,8 @@ $game = $null
 $played = $Set
 if ($Script) { $Script = (Resolve-Path $Script).Path; $played = 'script' }
 $autotestInstalled = $false
-if ($CopySlot1) { $Slot = 2 }
+if ($CopySlot1 -and $GoOn) { throw '-CopySlot1 and -GoOn both name what is in slot 2' }
+if ($CopySlot1 -or $GoOn) { $Slot = 2 }
 $mayWrite = '^\s*(save|level|may-leave)\b'
 
 function Say($text) { Write-Host ("{0:HH:mm:ss} {1}" -f (Get-Date), $text) }
@@ -120,7 +122,7 @@ try {
             }
             Restore-PlayersSave
         }
-        foreach ($name in Restore-Saves $testSave $saveDir.FullName) { Say "$name is as at the start of the tests" }
+        if (-not $GoOn) { foreach ($name in Restore-Saves $testSave $saveDir.FullName) { Say "$name is as at the start of the tests" } }
         if ($CopySlot1) { Set-SaveCopy $playersSave $testSave $saveDir.FullName }
     }
 

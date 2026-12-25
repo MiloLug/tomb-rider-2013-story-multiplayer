@@ -1,6 +1,7 @@
 #include "features/forced_scene.h"
 
 #include "engine/engine.h"
+#include "features/lara_clothes.h"
 #include "features/level_pieces.h"
 #include "features/scene_looks.h"
 #include "features/scene_models.h"
@@ -11,6 +12,7 @@ namespace {
 
 using namespace engine;
 
+uint32_t g_starts;  // so many scenes were started
 coop::ForcedStart g_forced;
 coop::SceneKey g_key;
 uintptr_t g_forcedScene;
@@ -46,7 +48,7 @@ bool OtherWaits() {
 // Read and buffered: played now, it takes its actors with the next update, and those have to be there.
 bool CanPlay(uintptr_t handler, uint32_t now) {
     return SceneIsRead(handler) && Get<int>(StreamOf(g_forcedScene) + 0x88) == kPrepared && Function<bool (__thiscall*)(uintptr_t)>(0x117550)(handler) &&
-           scene_models::Ready(handler, now) && pieces::Ready(now);
+           scene_models::Ready(handler, now) && pieces::Ready(now) && clothes::Ready(now);
 }
 // Except Lara and what she holds.
 template<class Visit> void EachActor(uintptr_t handler, Visit visit) {
@@ -62,7 +64,7 @@ template<class Visit> void EachMissingActor(uintptr_t handler, Visit visit) {
 void PreparePieces(uintptr_t handler, uint32_t now) {
     if (!SceneIsRead(handler) || !g_watching) return;
     const bool movesLara = Function<bool (__thiscall*)(uintptr_t)>(0x115be0)(handler);
-    pieces::Prepare(Get<uint32_t>(g_forcedScene + 8), movesLara, now);
+    pieces::Prepare(movesLara, g_starts, now);
 }
 // The first frame creates the actors itself, but only from objects that are loaded.
 void LoadActors(uintptr_t handler) {
@@ -123,6 +125,7 @@ void Begin(coop::SceneKey key, uintptr_t scene, uint32_t now) {
     if (g_forced.active()) EndForced(g_forced.pending());
     Log("scenes: scene %u:%u started without its own script", key.unit, key.cine);
     g_forcedScene = scene;
+    ++g_starts;
     Read(scene, false);
     g_forced.Begin(key, now);
     g_key = key;

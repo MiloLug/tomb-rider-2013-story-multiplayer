@@ -16,7 +16,7 @@ enum class Do : uint8_t {
     // the friend, enemies and scenes
     chooseFriend, friendJoins, friendLeaves, friendAt, friendLate, friendHurts, friendKills, friendScene, friendSceneRaw, friendSceneEnds,
     friendAsks, friendLooks, friendDies, friendReloads, friendQuiet, friendClimbs, friendWalks, friendLocks, friendFollows,
-    enemy, enemyAt, sameEnemy, hurt, askScene, askSceneNow, dropScene, lockWalking, wear, friendWears, friendWearsObject, friendDirt, denyCostume, simulatedHair, room, die, save, savePart, level, mayLeave, ledges
+    enemy, enemyAt, sameEnemy, hurt, askScene, askSceneNow, dropScene, lockWalking, wear, friendWears, friendWearsObject, friendDirt, friendPiece, friendSwap, friendActorDirt, ownSwap, friendSceneVersion, denyCostume, simulatedHair, room, die, save, savePart, level, mayLeave, ledges
 };
 enum class Target : uint8_t { enemy, friendly, home };
 
@@ -74,7 +74,7 @@ private:
     Line lines_[kLines];
     size_t count_ = 0, at_ = 0;
     int rounds_[kLines]{};
-    double marked_[64]{};
+    double marked_[96]{};
     bool entered_ = false, finished_ = false, failed_ = false;
     uint32_t enteredAt_ = 0;
     char report_[16384] = "", failure_[300] = "";

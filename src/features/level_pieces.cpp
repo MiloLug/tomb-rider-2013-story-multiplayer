@@ -12,64 +12,91 @@ namespace {
 using namespace engine;
 
 constexpr uint32_t kLayersMs = 5000;  // a piece that never loads must not keep the scene from starting
+constexpr int kReturns = 3;           // times the own pieces are ordered again
+constexpr int kBatch = 256;           // changes of pieces the game takes in one frame; it forgets the others
 
-coop::LayerLoan g_loan;
-uint32_t g_loanAt;                          // of its start, later of its return
-float g_loanStood[3];                       // where Lara stood on her own ground
-struct FriendLayers { uint32_t unit; coop::LayerSet layers; } g_friendLayers;
+struct Loan {
+    coop::LayerLoan layers;
+    uint32_t since;    // the return, or its latest repeat
+    int repeats;
+    bool inDoubt;      // play stopped: the level may have been loaded again
+} g_loans[coop::kUnitMax];
+uint32_t g_start, g_wantedAt;  // the scene start that waits for pieces, and since when
+float g_loanStood[3];     // where Lara stood on her own ground
+struct Told { uint64_t peer; coop::PiecesEvent pieces; } g_told[coop::kMaxPeers];
+uint64_t g_follows;
 uint32_t g_markedAt;
-bool g_arrived, g_ordered;
-uint32_t g_borrowed[2048];  // objects standing in the added pieces
+bool g_wanted, g_arrived, g_ordered;
+uint32_t g_borrowed[4096];  // objects standing in the added pieces
 size_t g_borrowedCount;
-bool g_loanInDoubt;  // play stopped: the level may have been loaded again
 
 uintptr_t UnitOf(uint32_t id) { return Function<uintptr_t (__cdecl*)(uint32_t)>(0x316ad0)(id); }
 void* Manager() { return Function<void* (__cdecl*)()>(0x322e90)(); }
-void OrderLayers(bool off) {
-    if (!Manager()) return;
-    g_loan.Orders([](int layer, coop::LayerLoan::Do what) {
+bool AnyLoan() {
+    for (const Loan& l : g_loans) if (l.layers.active()) return true;
+    return false;
+}
+const coop::PiecesEvent* Theirs() {
+    for (const Told& t : g_told) if (g_follows && t.peer == g_follows && t.pieces.count) return &t.pieces;
+    return nullptr;
+}
+const coop::UnitPieces* Of(const coop::PiecesEvent& pieces, uint32_t unit) {
+    for (uint32_t i = 0; i < pieces.count; ++i) if (pieces.units[i].unit == unit) return &pieces.units[i];
+    return nullptr;
+}
+bool Read(uint32_t unit, coop::LayerSet& shown, coop::LayerSet& ready) {
+    return pieces::ReadLayers(unit, Kind::shown, shown) && pieces::ReadLayers(unit, Kind::ready, ready);
+}
+// The game keeps the pieces of a unit that is not loaded any more, and saves them.
+bool ReadKept(uint32_t unit, coop::LayerSet& shown) {
+    const uintptr_t manager = reinterpret_cast<uintptr_t>(Manager());
+    const uint32_t count = manager ? Get<uint32_t>(manager + 0x1808) : 0;
+    for (uint32_t i = 0; i < count && i < 128; ++i) {
+        const uintptr_t kept = manager + 0x180c + i * 0x3c;
+        if (Get<uint32_t>(kept + 4) == unit) return Get<uint8_t>(kept) && engine::Read(kept + 0xc, shown);
+    }
+    return false;
+}
+void OrderLayers(Loan& loan, bool off) {
+    const uintptr_t manager = reinterpret_cast<uintptr_t>(Manager());
+    if (!manager || !loan.layers.active()) return;
+    const uint32_t unit = loan.layers.unit();
+    loan.layers.Orders([&](int layer, coop::LayerLoan::Do what) {
         g_ordered = true;
-        Switch(g_loan.unit(), layer, what);
-        Log("scenes: level piece %d %s", layer, what == coop::LayerLoan::Do::on ? "on" : "off");
-    }, off);
+        Switch(unit, layer, what);
+        Log("scenes: level piece %u:%d %s", unit, layer, what == coop::LayerLoan::Do::on ? "on" : "off");
+    }, off, kBatch - Get<int>(manager + 0x1804));
 }
-// Whether all pieces are there, or also gone; true as well when it takes too long.
-bool LayersDone(uint32_t now, bool (coop::LayerLoan::*done)(const coop::LayerSet&, const coop::LayerSet&) const) {
-    if (!g_loan.active() || now - g_loanAt > kLayersMs) return true;
+// A unit that is not loaded has nothing to wait for.
+bool Arrived(const Loan& loan) {
     coop::LayerSet shown{}, ready{};
-    return !pieces::ReadLayers(g_loan.unit(), Kind::shown, shown) || !pieces::ReadLayers(g_loan.unit(), Kind::ready, ready) || (g_loan.*done)(shown, ready);
+    return !loan.layers.active() || !Read(loan.layers.unit(), shown, ready) || loan.layers.Arrived(shown, ready);
 }
-// The copy of the last save the game keeps in memory: a list of blocks.
-uint8_t* KeptSave(size_t& size) {
-    const uintptr_t save = Get<uint32_t>(Base() + 0x1cdec40);
-    size = save ? Get<uint32_t>(save + 0x2148) : 0;
-    if (size > 1294000) size = 0;
-    return reinterpret_cast<uint8_t*>(save + 0x214c);
+void BorrowLayers() {
+    const coop::PiecesEvent* theirs = Theirs();
+    for (uint32_t i = 0; theirs && i < theirs->count; ++i) {
+        const uint32_t unit = theirs->units[i].unit;
+        Loan* use = nullptr;
+        for (Loan& l : g_loans) if (l.layers.active() && l.layers.unit() == unit) use = &l;
+        // Until the own pieces are back, what is shown is not what the player owns.
+        if (use) continue;
+        for (Loan& l : g_loans) if (!l.layers.active()) use = &l;
+        coop::LayerSet own{}, loaded{};
+        if (!use || !pieces::ReadLayers(unit, Kind::shown, own) || !pieces::ReadLayers(unit, Kind::loaded, loaded)) continue;
+        if (!AnyLoan()) g_borrowedCount = 0;  // a reload ends a loan without a return
+        *use = {};
+        use->layers.Begin(unit, Count(unit), own, loaded, theirs->units[i].layers);
+        g_ordered = true;
+        size_t size;
+        const uint8_t* save = KeptSave(size);
+        use->layers.Remember(save, size);
+        OrderLayers(*use, false);
+    }
 }
-void BorrowLayers(uint32_t id, uint32_t now) {
-    if (!g_friendLayers.layers.bits[0] || g_friendLayers.unit != id) return;
-    // Until the own pieces are back, what is shown is not what the player owns.
-    if (g_loan.active()) return;
-    coop::LayerSet own{}, loaded{};
-    const uintptr_t unit = UnitOf(id);
-    if (!unit || !pieces::ReadLayers(id, Kind::shown, own) || !pieces::ReadLayers(id, Kind::loaded, loaded)) return;
-    g_loan.Begin(id, Count(id), own, loaded, g_friendLayers.layers);
-    g_borrowedCount = 0;  // a reload ends a loan without a return
-    g_ordered = true;
-    g_loanAt = now;
-    coop::Snapshot local;
-    game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local);
-    memcpy(g_loanStood, local.position, sizeof g_loanStood);
-    size_t size;
-    const uint8_t* save = KeptSave(size);
-    g_loan.Remember(save, size);
-    OrderLayers(false);
-}
-void ListBorrowed() {
-    g_ordered = false;
-    g_borrowedCount = 0;
-    const uintptr_t unit = UnitOf(g_loan.unit()), placed = unit ? Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x30) : 0;
+void ListBorrowed(const coop::LayerLoan& loan) {
+    const uintptr_t unit = UnitOf(loan.unit()), placed = unit ? Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x30) : 0;
     const uint32_t count = placed ? Get<uint32_t>(placed + 0x14) : 0, list = placed ? Get<uint32_t>(placed + 0x18) : 0;
+    const size_t before = g_borrowedCount;
     struct Placed { uint32_t id; uint8_t unused[0xb8 - 0x5c]; int layer; };  // of an intro, from +0x58
     uint32_t block[256];
     for (uint32_t i = 0; i < count && i < 20000; ++i) {
@@ -78,34 +105,75 @@ void ListBorrowed() {
             if (!ReadBytes(nullptr, list + i * 4, block, (left < 256 ? left : 256) * 4)) return;
         }
         Placed intro;
-        if (!Read(block[i % 256] + 0x58, intro) || intro.layer < 0 || intro.layer >= coop::kLayerMax || !g_loan.Added(intro.layer)) continue;
+        if (!engine::Read(block[i % 256] + 0x58, intro) || intro.layer < -1 || intro.layer >= coop::kLayerMax || !loan.Added(intro.layer)) continue;
         if (g_borrowedCount == sizeof g_borrowed / sizeof *g_borrowed) { Log("scenes: too many objects in the borrowed pieces"); return; }
         g_borrowed[g_borrowedCount++] = intro.id;
     }
-    Log("scenes: %u of %u objects stand in the borrowed pieces", unsigned(g_borrowedCount), count);
+    Log("scenes: %u of %u objects of unit %u stand in the borrowed pieces", unsigned(g_borrowedCount - before), count, loan.unit());
 }
 // What stands in the friend's pieces belongs to another point of the story: its state must not reach the save.
 void MarkBorrowed(uint32_t now) {
     g_markedAt = now;
-    if (g_ordered) ListBorrowed();
+    if (g_ordered) {
+        g_ordered = false;
+        g_borrowedCount = 0;
+        for (const Loan& l : g_loans) if (l.layers.active()) ListBorrowed(l.layers);
+    }
     for (size_t i = 0; i < g_borrowedCount; ++i)
         if (const uintptr_t born = FindInstance(g_borrowed[i])) KeepFromSave(born);
 }
-void ReturnLayers(uint32_t now) {
-    if (!g_loan.active() || g_loan.returning()) return;
+void ReturnLayers(Loan& loan, uint32_t now) {
+    if (!loan.layers.active() || loan.layers.returning() || loan.inDoubt) return;
     MarkBorrowed(now);
-    g_loan.Return();
-    g_loanAt = now;
-    OrderLayers(false);
+    loan.layers.Return();
+    loan.since = now;
+    OrderLayers(loan, false);
+}
+void ReturnAll(uint32_t now) { for (Loan& l : g_loans) ReturnLayers(l, now); }
+// True when the friend shows other pieces than before.
+bool FollowFriend(uint32_t now) {
+    const coop::PiecesEvent* theirs = Theirs();
+    bool changed = false;
+    for (Loan& l : g_loans) {
+        if (!theirs || !l.layers.active() || l.layers.returning() || l.inDoubt) continue;
+        const coop::UnitPieces* unit = Of(*theirs, l.layers.unit());
+        if (!unit) ReturnLayers(l, now);
+        else changed |= l.layers.Follow(unit->layers);
+    }
+    BorrowLayers();
+    return changed;
+}
+void GoOnReturning(Loan& loan, uint32_t now) {
+    OrderLayers(loan, Arrived(loan) || now - loan.since > kLayersMs);
+    coop::LayerSet shown{}, ready{};
+    const uint32_t unit = loan.layers.unit();
+    if (!Read(unit, shown, ready)) {
+        if (!loan.layers.Ordered()) return;
+        Log("scenes: unit %u is gone, its own level pieces are set for the next time", unit);
+    } else if (loan.layers.Settled(shown, ready)) {
+        Log("scenes: own level pieces of unit %u are back", unit);
+    } else {
+        if (now - loan.since <= kLayersMs) return;
+        if (loan.repeats < kReturns) {
+            ++loan.repeats;
+            loan.since = now;
+            loan.layers.Repeat(shown);
+            Log("scenes: own level pieces of unit %u are ordered again", unit);
+            return;
+        }
+        Log("scenes: own level pieces of unit %u are still loading, no longer waiting", unit);
+    }
+    loan = {};
 }
 // The game may save at any time, a checkpoint within one frame. The copy it keeps gets the own pieces and is written again.
 void WriteOwnPieces() {
-    const uintptr_t manager = Get<uint32_t>(Base() + 0x1ddbc2c);
     size_t size;
     uint8_t* save = KeptSave(size);
-    if (!manager || !g_loan.Correct(save, size)) return;
+    bool changed = false;
+    for (Loan& l : g_loans) if (l.layers.active() && !l.inDoubt) changed |= l.layers.Correct(save, size);
+    if (!changed) return;
     Log("scenes: saved during the scene, own level pieces put into the save");
-    Function<void (__thiscall*)(uintptr_t, bool)>(0x33fd30)(manager, true);
+    WriteSaveAgain();
 }
 // Her ground may be one of the pieces that are off before the scene has begun and right after it.
 void KeepStanding(const coop::SceneInput& in) {
@@ -116,64 +184,108 @@ void KeepStanding(const coop::SceneInput& in) {
 
 }  // namespace
 
-void SetFriends(uint32_t unit, const coop::LayerSet& layers) { g_friendLayers = {unit, layers}; }
-void ForgetFriends() { g_friendLayers = {}; }
+void Send(coop::World& world, const coop::Peers& peers, bool again) {
+    static coop::PiecesEvent sent;
+    coop::EventMessage m{};
+    m.type = coop::EventType::pieces;
+    ReadAll(m.pieces);
+    if (!again && !memcmp(&sent, &m.pieces, sizeof sent)) return;
+    sent = m.pieces;
+    world.SendToAll(peers, m);
+}
+void Receive(uint64_t from, const coop::PiecesEvent& theirs) {
+    Told* use = nullptr;
+    for (Told& t : g_told) if (t.peer == from) use = &t;
+    for (Told& t : g_told) if (!use && !t.peer) use = &t;
+    if (!use) use = g_told[0].peer == g_follows ? &g_told[1] : &g_told[0];  // of friends who left
+    *use = {from, theirs};
+}
+void Follow(uint64_t peer) { g_follows = peer; }
+void ForgetFriends() { memset(g_told, 0, sizeof g_told); }
 
-void Prepare(uint32_t unit, bool wanted, uint32_t now) {
-    if (g_loan.active() && (!wanted || g_loan.unit() != unit)) ReturnLayers(now);  // left over from the scene before
-    else if (wanted) BorrowLayers(unit, now);
+void Prepare(bool wanted, uint32_t start, uint32_t now) {
+    g_wanted = wanted;
+    if (start != g_start) {
+        g_start = start;
+        g_wantedAt = now;
+        coop::Snapshot local;
+        game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local);
+        memcpy(g_loanStood, local.position, sizeof g_loanStood);
+    }
+    if (wanted) FollowFriend(now); else ReturnAll(now);
 }
 
 bool Ready(uint32_t now) {
-    if (g_loan.returning() || !LayersDone(now, &coop::LayerLoan::Arrived)) return false;
-    if (g_loan.active()) { MarkBorrowed(now); OrderLayers(true); }
+    for (const Loan& l : g_loans) {
+        if (!l.layers.active() || l.inDoubt) continue;
+        const bool waits = l.layers.returning() ? !l.repeats : now - g_wantedAt <= kLayersMs;
+        if (waits && (l.layers.returning() || !Arrived(l))) return false;
+    }
+    if (AnyLoan()) MarkBorrowed(now);
+    for (Loan& l : g_loans) if (!l.inDoubt && !l.layers.returning()) OrderLayers(l, true);
     return true;
 }
 
-void PlayStopped() { g_loanInDoubt = true; }
+void PlayStopped() { for (Loan& l : g_loans) l.inDoubt = l.layers.active(); }
 
 // Play goes on after a stop. After a reload the pieces come from the save, where they are the own ones.
 void PlayGoesOn(uint32_t now) {
-    if (!g_loanInDoubt) return;
-    g_loanInDoubt = false;
-    if (!g_loan.active()) return;
-    coop::LayerSet shown{};
-    if (pieces::ReadLayers(g_loan.unit(), Kind::shown, shown) && g_loan.InPlace(shown)) { ReturnLayers(now); return; }
-    Log("scenes: the level was loaded again, its pieces come from the save");
-    g_loan.Drop();
+    for (Loan& l : g_loans) {
+        coop::LayerSet shown{};
+        if (!l.inDoubt) continue;
+        l.inDoubt = false;
+        if (ReadKept(l.layers.unit(), shown) && l.layers.InPlace(shown)) { ReturnLayers(l, now); continue; }
+        Log("scenes: the level was loaded again, the pieces of unit %u come from the save", l.layers.unit());
+        l = {};
+    }
 }
 
 void CorrectSave(bool playing) {
     // The first update without play may follow a save of a level change. Later the kept save may be another one, just loaded.
     static bool played;
-    if (g_loan.active() && !g_loanInDoubt && (playing || played)) WriteOwnPieces();
+    if (AnyLoan() && (playing || played)) WriteOwnPieces();
     played = playing;
 }
 
 void Update(const coop::SceneInput& in, State state) {
+    if (!state.forced) g_wanted = false;
     if (!in.playing) return;
-    if (!g_loan.active()) return;
-    if (g_loan.returning() || !state.forced || state.pending) KeepStanding(in);
-    if (!g_loan.returning()) {
-        if (!state.forced) { ReturnLayers(in.now); return; }
-        const bool changed = g_friendLayers.unit == g_loan.unit() && state.watching && g_loan.Follow(g_friendLayers.layers);
-        if (changed) g_loanAt = in.now;
-        // While the pieces load, a save could come between the birth of an object and the next mark.
-        const bool arrived = LayersDone(in.now, &coop::LayerLoan::Arrived);
-        if (changed || in.now - g_markedAt > 250 || !arrived || !g_arrived) MarkBorrowed(in.now);
-        g_arrived = arrived;
-        OrderLayers(!state.pending);
-        return;
+    bool stands = false;
+    for (const Loan& l : g_loans)
+        stands |= l.layers.active() && !l.inDoubt && (l.layers.returning() ? !l.repeats && in.now - l.since <= kLayersMs : state.pending || !state.forced);
+    if (stands) KeepStanding(in);
+    if (!state.forced) ReturnAll(in.now);
+    const bool changed = g_wanted && state.watching && FollowFriend(in.now);
+    bool lent = false, arrived = true;
+    for (const Loan& l : g_loans) {
+        if (!l.layers.active() || l.inDoubt || l.layers.returning()) continue;
+        lent = true;
+        arrived &= Arrived(l);
     }
-    OrderLayers(LayersDone(in.now, &coop::LayerLoan::Arrived));
-    if (!LayersDone(in.now, &coop::LayerLoan::Settled)) return;
-    Log(in.now - g_loanAt > kLayersMs ? "scenes: own level pieces are still loading, no longer waiting" : "scenes: own level pieces are back");
-    g_loan.Drop();
+    // While the pieces load, a save could come between the birth of an object and the next mark.
+    if (lent && (changed || in.now - g_markedAt > 250 || !arrived || !g_arrived)) MarkBorrowed(in.now);
+    g_arrived = arrived;
+    for (Loan& l : g_loans) {
+        if (!l.layers.active() || l.inDoubt) continue;
+        if (l.layers.returning()) GoOnReturning(l, in.now); else OrderLayers(l, !state.pending);
+    }
+}
+
+void ReadAll(coop::PiecesEvent& out) {
+    out = {};
+    for (size_t i = 0; i < coop::kUnitMax; ++i) {
+        const uintptr_t unit = Base() + 0x1dc7c00 + i * 0xe4;
+        coop::UnitPieces& to = out.units[out.count];
+        if ((Get<uint8_t>(unit + 8) & 0x7f) != 2) continue;
+        to.unit = Get<uint32_t>(unit);
+        if (to.unit <= 0xffff && ReadLayers(to.unit, Kind::shown, to.layers)) ++out.count;
+        else to = {};
+    }
 }
 
 bool ReadLayers(uint32_t id, Kind which, coop::LayerSet& out) {
     const uintptr_t unit = UnitOf(id);
-    return unit && Read(Get<uint32_t>(unit + uint32_t(which)), out);
+    return unit && engine::Read(Get<uint32_t>(unit + uint32_t(which)), out);
 }
 int Count(uint32_t id) {
     const uintptr_t unit = UnitOf(id);

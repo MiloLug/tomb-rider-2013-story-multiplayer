@@ -1,0 +1,39 @@
+# The friend's level shows other pieces of a neighbouring unit than this one. They show for the scene, then the own ones are back.
+wait 1000
+level sh_scavenger_hub_2
+wait 15000
+expect alive = 1
+expect units > 1
+friend-joins
+friend-at 0 0
+friend-piece 74 9 1
+friend-piece 74 12 1
+friend-piece 74 38 0
+friend-piece 74 5 0
+expect neighbour-pieces = 0
+mark
+friend-scene 0
+until scene = 1 30000
+until neighbour-pieces = 1 1000
+until scene-frame > 20 15000
+note the friend's story takes one of them away in the middle of the scene
+friend-piece 74 12 0
+expect neighbour-pieces = -1
+until neighbour-pieces = 1 3000
+expect scene = 1
+friend-scene-ends
+friend-leaves
+until scene = 0 300000
+until neighbour-pieces = 0 20000
+expect +missing-actors = 0
+expect +given-up = 0
+expect alive = 1
+note this game acts, and the friend hears of all its units
+friend-joins
+friend-at 0 0
+friend-follows
+ask-scene 5
+until scene = 1 60000
+wait 500
+expect friend-seen-units = units
+until scene = 0 300000

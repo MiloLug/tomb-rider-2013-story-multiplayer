@@ -9,7 +9,7 @@ namespace coop {
 
 constexpr uint32_t kNpcMagic = 0x4e435254, kEventMagic = 0x45435254;
 constexpr size_t kNpcPerPart = 24, kNpcParts = 5, kNpcMax = kNpcPerPart * kNpcParts;
-constexpr size_t kInputMax = 32, kLookMax = 32, kSkinBones = 256, kGearMax = 16;
+constexpr size_t kInputMax = 32, kLookMax = 32, kSkinBones = 256, kGearMax = 16, kSwapMax = 32, kUnitMax = 16;
 constexpr uint32_t kListEveryMs = 100, kClaimLostMs = 3000, kClaimWaitMs = 1000, kUnpairedMs = 5000;
 constexpr float kPairRange = 3000.f;
 // Beyond this the level around the spot may not be loaded, so nothing is created there.
@@ -60,7 +60,7 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
                   const HitMark* marks, NpcMessage& out);  // marks: kMarks of them, or nullptr
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces };
 enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
 struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed, number; };  // id: the deciding game's; number: see HitMark
 struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy lives in the sender's game
@@ -69,7 +69,8 @@ struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy l
 struct DeathEvent { uint32_t id, object; float position[3]; uint32_t area, again, age, open; };
 struct ItemEvent { uint32_t object, type; };
 struct TraitEvent { uint32_t id; };
-// Level pieces ("stream layers") of one unit that are switched on; bit = layer + 1, bit 0 is the part always there.
+// Level pieces ("stream layers") of one unit that are switched on; bit = layer + 1. Layer -1 is what stands in
+// no piece; scripts switch it off for a neighbouring unit.
 struct LayerSet {
     uint32_t bits[4];
     bool Has(int layer) const { return (bits[uint32_t(layer + 1) / 32] >> (uint32_t(layer + 1) % 32) & 1) != 0; }
@@ -80,9 +81,11 @@ struct LayerSet {
     }
 };
 constexpr int kLayerMax = 127;
-// layers: with phase playing, the sender's for `unit`; all zero when the unit is not loaded there.
 // locked: the level's script keeps the sender from walking.
-struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; LayerSet layers; uint32_t locked; };
+struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; uint32_t locked; };
+// All units loaded in the sender's game. Replaces what it told before; sent ahead of the scene messages it belongs to.
+struct UnitPieces { uint32_t unit; LayerSet layers; };
+struct PiecesEvent { uint32_t count; UnitPieces units[kUnitMax]; };
 // down: bit 0 held in the game controller, bit 1 requested on the device
 struct InputEntry { uint16_t action; uint16_t down; float analog; float direction[3]; };
 struct InputEvent { uint32_t count; InputEntry entries[kInputMax]; };
@@ -92,8 +95,14 @@ struct StruggleEvent { float meter; uint32_t state; };
 struct ReloadedEvent { uint32_t area, dropAge, age; };
 // The look of a scene's actor in the acting player's game. hidden: bit per draw group of the mesh; the bits mean the same
 // only on the same model of the same object.
-struct LookEntry { uint32_t id; uint16_t object, model; uint64_t hidden; };
-struct LooksEvent { uint32_t unit, cine, count, reserved; LookEntry entries[kLookMax]; };
+// skin: only valid with evenSkin, all bones alike. For Lara (kLaraLook) object is her costume's; her skin is in CostumeEvent.
+struct LookEntry { uint32_t id; uint16_t object, model; uint64_t hidden; uint8_t skin[2], evenSkin, reserved[5]; };
+constexpr uint32_t kLaraLook = INT32_MAX;
+// sceneVersion: the sender's Lara wears the version of her costume for scenes.
+struct LooksEvent { uint32_t unit, cine, count, sceneVersion; LookEntry entries[kLookMax]; };
+// Materials scripts have put in place of a mesh's own, by resource id, equal on every machine. count 0: none any more.
+struct SwapEntry { uint32_t id, from, to; };
+struct SwapsEvent { uint32_t unit, cine, count, reserved; SwapEntry entries[kSwapMax]; };
 // What the sender's Lara wears in play, also while a script has her in the version of it for scenes.
 // object: holds the mesh, equal on every machine, unlike the number of the outfit. state: how worn it is.
 // hidden: see LookEntry. skin: dirt, blood and water per bone, in two layers.
@@ -122,13 +131,17 @@ struct EventMessage {
         AliveEvent alive;
         CostumeEvent costume;
         GearEvent gear;
+        SwapsEvent swaps;
+        PiecesEvent pieces;
     };
 };
 constexpr size_t kEventHeader = 8;
-constexpr size_t kLooksHeader = 16, kGearHeader = 8;
+constexpr size_t kLooksHeader = 16, kGearHeader = 8, kSwapsHeader = 16, kPiecesHeader = 4;
 static_assert(sizeof(CostumeEvent) == 16 + 2 * kSkinBones, "wire size; bump kProtocol on change");
 static_assert(sizeof(GearEntry) == 24 && sizeof(GearEvent) == kGearHeader + 24 * kGearMax, "wire size; bump kProtocol on change");
-static_assert(sizeof(LookEntry) == 16 && sizeof(LooksEvent) == kLooksHeader + 16 * kLookMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(LookEntry) == 24 && sizeof(LooksEvent) == kLooksHeader + 24 * kLookMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(SwapEntry) == 12 && sizeof(SwapsEvent) == kSwapsHeader + 12 * kSwapMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(UnitPieces) == 20 && sizeof(PiecesEvent) == kPiecesHeader + 20 * kUnitMax, "wire size; bump kProtocol on change");
 constexpr uint32_t kActionCount = 532, kTraitCount = 256, kStruggleStates = 11, kCostumeStates = 16;
 constexpr uint32_t kCostumeEveryMs = 500, kGearEveryMs = 100;
 

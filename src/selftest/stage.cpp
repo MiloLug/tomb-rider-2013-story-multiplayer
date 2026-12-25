@@ -122,7 +122,7 @@ void AskFor(uint32_t cine) { scenes::Ask(unit, cine); }
 void Tell(ScenePhase phase, uint32_t cine) {
     EventMessage m{};
     m.type = EventType::scene;
-    m.scene = {0xffff, cine, phase, {lara[0], lara[1], lara[2]}, {}, 0};
+    m.scene = {0xffff, cine, phase, {lara[0], lara[1], lara[2]}, 0};
     simpeer::Tell(m);
 }
 void PlaceFriend(float x, float y) {
@@ -132,9 +132,10 @@ void PlaceFriend(float x, float y) {
 
 void FriendScene(ScenePhase phase, coop::SceneKey key, const float* at, bool locked) {
     if (!at) at = lara;
+    simpeer::Tell(scenery::PiecesFor(key));
     EventMessage m{};
     m.type = EventType::scene;
-    m.scene = {key.unit, key.cine, phase, {at[0], at[1], at[2]}, scenery::LayersOf(key), locked};
+    m.scene = {key.unit, key.cine, phase, {at[0], at[1], at[2]}, locked};
     simpeer::Tell(m);
 }
 
