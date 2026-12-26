@@ -2,8 +2,8 @@
 #include <stdint.h>
 #include "core/scene.h"
 
-// The level pieces the scenes were made for, and the rules every shown scene has to keep: it stands among its pieces and
-// ends in time.
+// The level pieces the scenes were made for, and the rules every shown scene has to keep: it stands among its pieces, but
+// for those the level's own scripts switch meanwhile, and ends in time.
 namespace scenery {
 
 bool Known(coop::SceneKey key);            // run.ps1 read its pieces from the game's files
@@ -13,7 +13,7 @@ coop::EventMessage PiecesFor(coop::SceneKey key);
 // The friends show this piece of a unit beside the scene's, or do not. False: the unit is not loaded.
 bool Neighbour(uint32_t unit, int layer, bool on);
 int NeighbourShows();  // the unit of Neighbour(): 0 its own pieces, 1 the friends', -1 anything else
-// What the level showed before the mod or the test played a scene.
+// What the level showed before the mod or the test played a scene, and its own scripts have switched since.
 bool OwnShown();
 
 // Asks for a scene as the level's script does, which has switched on its pieces before. The own ones return after it.

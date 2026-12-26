@@ -35,6 +35,7 @@ void Room(uint32_t mb);                    // as if so much address space was fr
 uint32_t Free();
 bool Drawn();                              // the local Lara is drawn in the mesh of what the manager says
 int Loaded();
+int InGame();                              // costumes whose object the game has loaded, for whomever
 uint32_t ObjectWith(uint32_t mesh);        // the loaded costume this mesh is from; 0 for none
 #endif
 

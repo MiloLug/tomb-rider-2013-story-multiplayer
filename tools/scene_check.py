@@ -6,7 +6,8 @@ scene_check.py <game folder> --rank [KEY]    one line per scene, the hardest fir
                                              length, no-lara, split. The other keys, in this order, settle ties.
 
 "off", "left" and "lacks" are explained in scene_fit.py. "split" means that no state of the level has the pieces of all
-actors on. Exit 1 when a scene or model could not be read, or when no object fits a placed actor.
+actors on. "unused": no level's script starts the scene, and it could not play, because an actor is placed in no level or
+the level that lists it is not the one it was made for. Exit 1 when a scene or model could not be read, or when no object fits a placed actor.
 """
 import argparse, collections, concurrent.futures, os, sys
 
@@ -20,7 +21,7 @@ NOWHERE, ELSEWHERE = 'placed in no level, so the game waits for it', 'placed in 
 
 Placed = collections.namedtuple('Placed', 'level object layer')
 Pieces = collections.namedtuple('Pieces', 'state found wanted on layers')
-Found = collections.namedtuple('Found', 'level unit scenes placed pieces bad')
+Found = collections.namedtuple('Found', 'level unit scenes placed pieces bad started')
 
 
 def level_names(archives):
@@ -48,7 +49,7 @@ def read_levels(job):
                 continue
             pieces[scene] = Pieces(best[0][1], best[0][0], len(wanted), scene_layers.on(best[0]), level.layers)
         placed = {number: Placed(name, *where) for number, where in level.objects().items()}
-        out.append(Found(name, level.number, level.scenes(), placed, pieces, bad))
+        out.append(Found(name, level.number, level.scenes(), placed, pieces, bad, level.started_scenes()))
     return out, missing
 
 
@@ -65,6 +66,7 @@ class Checker:
         self.missing = sum(missing for _, missing in parts)
         self.own = {number: (bones, ids) for number, _, bones, ids in self.models}
         self.placed = {number: where for level in self.levels for number, where in level.placed.items()}
+        self.started = {scene for level in self.levels for scene in level.started}
 
     def scenes(self):
         """{name: [(level, number)]} in the order of the units"""
@@ -112,6 +114,7 @@ class Checker:
             if judged and own and own.left:
                 wrong.append(LEFT)
             row['actors'].append((uid, actor['bones'], where, own, use, wrong))
+        row['unused'] = (level.unit, number) not in self.started and (level.unit != unit or any(NOWHERE in actor[-1] for actor in row['actors']))
         return row
 
     def named(self, number):
@@ -171,7 +174,7 @@ def main():
     judged = able = 0
     for row in rows:
         r, pieces = rank(row), row['pieces']
-        marks = ('' if row['lara'] else ', no Lara') + (', split' if r['split'] else '')
+        marks = ('' if row['lara'] else ', no Lara') + (', split' if r['split'] else '') + (', unused' if row['unused'] else '')
         print('%-7s %-36s %-34s %2d actors, %2d pieces, %4d frames%s' % (
             row['id'], row['name'], row['level'], r['actors'], r['pieces'], row['length'], marks))
         if not a.rank:

@@ -13,6 +13,7 @@ import argparse, array, concurrent.futures, json, os, struct, sys
 from tr_files import Archives, Bad, need
 
 MUL_HEADER = 0x2000
+OWN_SIZE = 1  # bone flag: the parent's scale does not reach it
 NOT_RELATIVE = 2  # bone flag: the place is not relative to the parent
 
 

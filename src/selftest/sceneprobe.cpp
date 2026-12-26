@@ -27,6 +27,7 @@ char g_text[1 << 18];
 size_t g_used;
 uint32_t g_scene;  // the actor table of the scene on record
 int g_next[2];     // index into kFrames, per place
+int g_drawn[2];    // the last two frames drawn, the newer one first
 int g_deformed;
 
 void Flush() {
@@ -150,12 +151,15 @@ void Sample(Place place) {
     else if (place == Place::tick && g_scene != table) {
         g_scene = table;
         g_next[0] = g_next[1] = 0;
+        g_drawn[0] = g_drawn[1] = 0;
         Describe(handler, actors);
     }
     int& next = g_next[int(place)];
     const int frame = SceneFrame(handler);
     if (on && g_scene == table && next < kFrameCount && frame >= kFrames[next]) {
         while (next < kFrameCount && frame >= kFrames[next]) ++next;
+        // A pose in memory is that of the frame drawn before, also in a tick that follows the drawing of this one.
+        Row("before,%s,%d,%d\n", place == Place::tick ? "tick" : "present", frame, g_drawn[g_drawn[0] == frame]);
         for (int a = 0; a < actors; ++a) {
             const uintptr_t instance = scene_models::Playing(handler, a);
             animation::Rig rig;
@@ -171,6 +175,7 @@ void Sample(Place place) {
         }
         Flush();
     }
+    if (place == Place::present && g_scene == table && frame != g_drawn[0]) { g_drawn[1] = g_drawn[0]; g_drawn[0] = frame; }
     ReleaseSRWLockExclusive(&g_lock);
 }
 

@@ -1,0 +1,22 @@
+# A friend who stood in one level acts in the next: Lara is brought to where the friend is now, not to the old place, and stands there afterwards.
+wait 1000
+friend-joins
+friend-at 0 0
+wait 1000
+level sh_scavenger_hub_2
+wait 10000
+until scene-rest > 3000 60000
+until own-input = 1 15000
+friend-at 0 0
+friend-scene 1
+until borrowed-scene = 1 20000
+until scene-frame > 30 40000
+until borrowed-scene = 0 60000
+friend-scene-ends
+until own-input = 1 10000
+wait 1000
+expect x < 50
+expect x > -50
+expect y < 50
+expect y > -50
+expect z > -100

@@ -30,6 +30,7 @@ void PickTarget();   // the nearest enemy
 bool PutMirror();    // gives the friend the test's enemy, picked or made; false until it is there
 
 bool PickScene();    // finds the level and its scenes; false while it has none
+bool LevelGone();    // she has walked on, and the game has dropped that level: no ground is left around home
 extern uint32_t sceneCount;
 void AskFor(uint32_t cine);                            // the scene alone, whatever pieces are shown; see scenery::Play
 void Tell(coop::ScenePhase phase, uint32_t cine);      // the friend about a scene this level does not have

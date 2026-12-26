@@ -295,6 +295,11 @@ uint32_t ObjectWith(uint32_t mesh) {
     for (size_t i = 0; mesh && i < g_wardrobe.size(); ++i) if (MeshOf(g_wardrobe.at(i).object) == mesh) return g_wardrobe.at(i).object;
     return 0;
 }
+int InGame() {
+    int count = 0;
+    AnyCostume([&](int, int, uint32_t object) { count += loads::Object(object) != 0; return false; });
+    return count;
+}
 int Loaded() {
     int count = 0;
     for (size_t i = 0; i < g_wardrobe.size(); ++i) count += g_wardrobe.at(i).ready;

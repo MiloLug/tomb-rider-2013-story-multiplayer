@@ -4,6 +4,8 @@ Every scene of the game, played once by `tests/ingame/campaign/camp.py` as the s
 Automatic: the self-test's checks. Pictures: two picture readers. What was seen: [cutscene-oddities.md](../dev-context/cutscene-oddities.md).
 "not sent": the story sets wounds, clothes, pieces, picture or effects before many scenes, and the friend sent none. The two scenes without actors (den_prologue_drag, radiotower2) have no row. The row's automatic result does not include the run's bone check: bone failures are in entries 17, 22 and 32 of the oddity list, mostly not tied to a scene.
 
+"unused, left out": the finished game cannot play the scene (entry 15); its run is the one that showed it. The other rows are as the campaign of 2026-12-26 left them. Failures by `wrong level pieces` and by a scene that was still running were faults of the test (entries 14 and 16); what was played again since is in those entries.
+
 | Scene | Name | Level | Actors | Frames | Script state | Run | Automatic | Pictures |
 |---|---|---|---|---|---|---|---|---|
 | 1:0 | ac_boneaxe | ac_bunker | 3 | 451 | not sent | 20261226-020009 | pass, own-places 1 | unsure: #11 |
@@ -22,7 +24,7 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 5:1 | signs_of_life_rl | oceanvista | 4 | 869 | not sent | 20261226-035429 | FAIL line 69, until: scene is 0.0, wanted = 1.0 | - |
 | 5:2 | tree_lean | oceanvista | 1 | 270 | not sent | 20261226-040004 | FAIL line 18, until: the scene stands among the wrong level pieces | - |
 | 5:3 | ac_cliffhanger_wingbreak | oceanvista | 2 | 358 | not sent | 20261226-040329 | pass | ok |
-| 5:4 | bomber_attach | oceanvista | 1 | 440 | not sent | 20261226-040329 | FAIL line 32, friend-scene: the level pieces of the scene are not known | - |
+| 5:4 | bomber_attach | oceanvista | 1 | 440 | not sent | 20261226-040329 | unused, left out | - |
 | 6:0 | whitmanstest | connector_acmain_to_mountainclimb_a | 14 | 2161 | not sent | 20261226-032003 | pass | odd: #23 |
 | 8:0 | den_mortalwound_heal | survival_den97 | 1 | 1211 | not sent | 20261226-052655 | pass | ok |
 | 8:1 | den_prologue_hoist | survival_den97 | 1 | 531 | not sent | 20261226-052655 | pass | unsure: #43 |
@@ -30,8 +32,8 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 9:1 | causeforconcern | bh_beach_hub | 10 | 4187 | not sent | 20261226-022657 | FAIL line 71, until: the scene stands among the wrong level pieces | unsure: #20 |
 | 9:2 | thegreatdebate | bh_beach_hub | 5 | 3072 | not sent | 20261226-023707 | pass | ok |
 | 9:3 | worldbackhome | bh_beach_hub | 17 | 3670 | not sent | 20261226-023707 | pass | ok |
-| 9:4 | reyes_injury | bh_beach_hub | 5 | 310 | not sent | 20261226-023707 | FAIL line 49, until: scene is 0.0, wanted = 1.0 | - |
-| 9:5 | bh_turret_fight_outro | bh_beach_hub | 4 | 581 | not sent | 20261226-024531 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
+| 9:4 | reyes_injury | bh_beach_hub | 5 | 310 | not sent | 20261226-023707 | unused, left out | - |
+| 9:5 | bh_turret_fight_outro | bh_beach_hub | 4 | 581 | not sent | 20261226-024531 | unused, left out | - |
 | 11:0 | secretentrance | ptboat_cine | 5 | 1953 | not sent | 20261226-040706 | pass | ok |
 | 11:1 | uptheriver | ptboat_cine | 4 | 999 | not sent | 20261226-040706 | FAIL line 33, until: scene is 0.0, wanted = 1.0 | ok |
 | 17:0 | uboat_a | sb_05 | 6 | 991 | not sent | 20261226-044457 | pass | unsure: #35 |
@@ -49,7 +51,7 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 27:5 | rope_crossing_climb_up | vh_main | 1 | 343 | not sent | 20261226-060653 | pass | odd: #24 |
 | 27:6 | capturedb | vh_main | 1 | 1375 | not sent | 20261226-060653 | pass | ok |
 | 27:7 | distresscall | vh_main | 3 | 1959 | not sent | 20261226-060653 | pass | ok |
-| 27:8 | capturedb_e3_edit | vh_main | 2 | 420 | not sent | 20261226-060653 | FAIL line 113, until: scene is 0.0, wanted = 1.0 | - |
+| 27:8 | capturedb_e3_edit | vh_main | 2 | 420 | not sent | 20261226-060653 | unused, left out | - |
 | 32:0 | transformation | ch_cine_transformation | 5 | 3041 | not sent | 20261226-025716 | FAIL line 55, until: the scene stands among the wrong level pieces | ok |
 | 33:0 | qt_bossfight_dualpistols | qt_the_ritual | 4 | 240 | not sent | 20261226-041245 | pass | ok |
 | 33:1 | qt_bossfight_duapistols_fail | qt_the_ritual | 5 | 77 | not sent | 20261226-041245 | pass | ok |
@@ -63,11 +65,11 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 33:9 | theritual | qt_the_ritual | 7 | 1071 | not sent | 20261226-042252 | pass | ok |
 | 33:10 | qt_bridge_fall | qt_the_ritual | 4 | 24 | not sent | 20261226-042252 | pass | unsure: #41 |
 | 33:11 | stalkerfightintro | qt_the_ritual | 18 | 876 | not sent | 20261226-042252 | pass | ok |
-| 34:0 | shipend | shipendcinematic | 2 | 180 | not sent | 20261226-051557 | FAIL line 85, until: scene is 0.0, wanted = 1.0 | - |
+| 34:0 | shipend | shipendcinematic | 2 | 180 | not sent | 20261226-051557 | unused, left out | - |
 | 34:1 | tombraider | shipendcinematic | 8 | 1726 | not sent | 20261226-052333 | FAIL line 18, until: the scene stands among the wrong level pieces | - |
 | 37:0 | tomb_entrance_ | chasm_entrance | 17 | 1326 | not sent | 20261226-030653 | pass | ok |
 | 37:1 | whitmansdemise | chasm_entrance | 10 | 2440 | not sent | 20261226-030653 | FAIL line 103, until: the scene stands among the wrong level pieces | ok |
-| 38:0 | soldier_introduction | chasm_bridge | 2 | 24 | not sent | 20261226-030247 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
+| 38:0 | soldier_introduction | chasm_bridge | 2 | 24 | not sent | 20261226-030247 | unused, left out | - |
 | 38:1 | bridge_platform_oni_intro | chasm_bridge | 13 | 717 | not sent | 20261226-030653 | pass | ok |
 | 38:2 | chasm_column_explosion | chasm_bridge | 9 | 401 | not sent | 20261226-030653 | pass | ok |
 | 38:3 | chasm_corpseroom | chasm_bridge | 1 | 346 | not sent | 20261226-030653 | pass | ok |
@@ -103,7 +105,7 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 60:0 | entergondola | tb_skub_to_kick_the_bucket | 2 | 641 | not sent | 20261226-052655 | FAIL line 133, until: scene is 0.0, wanted = 1.0 | - |
 | 61:0 | sh_rope_crossing | sh_scavenger_hub_2 | 5 | 143 | not sent | 20261226-050120 | pass | ok |
 | 61:1 | sh_rope_crossing_arrow_attack | sh_scavenger_hub_2 | 7 | 331 | not sent | 20261226-050120 | FAIL line 69, until: Lara died | - |
-| 61:2 | sh_rope_crossing_midpoint | sh_scavenger_hub_2 | 2 | 301 | not sent | 20261226-050819 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
+| 61:2 | sh_rope_crossing_midpoint | sh_scavenger_hub_2 | 2 | 301 | not sent | 20261226-050819 | unused, left out | - |
 | 61:3 | scav_hub_2_dynamite_fight_intro | sh_scavenger_hub_2 | 1 | 356 | not sent | 20261226-051227 | FAIL line 19, until: the scene stands among the wrong level pieces | ok |
 | 61:4 | sh_dynfight_archer | sh_scavenger_hub_2 | 7 | 122 | not sent | 20261226-051557 | pass | ok |
 | 61:5 | sh_post_dynfight | sh_scavenger_hub_2 | 2 | 792 | not sent | 20261226-051557 | pass | ok |
@@ -121,7 +123,7 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 67:0 | ma_run_out | ma_puzzle | 9 | 566 | not sent | 20261226-033831 | pass | unsure: #28 #29 |
 | 67:1 | himikostomb | ma_puzzle | 6 | 3356 | not sent | 20261226-033831 | pass | unsure: #30 |
 | 67:2 | himikostomb2 | ma_puzzle | 6 | 1720 | not sent | 20261226-033831 | FAIL line 195, until: the scene stands among the wrong level pieces | ok |
-| 68:0 | ma_monastery_runout_stalker_fail | ma_run_out | 3 | 131 | not sent | 20261226-035027 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
+| 68:0 | ma_monastery_runout_stalker_fail | ma_run_out | 3 | 131 | not sent | 20261226-035027 | unused, left out | - |
 | 69:0 | matthiusroom | ge_02 | 6 | 794 | not sent | 20261226-033016 | pass | unsure: #26 |
 | 70:0 | newdiscovery | si_25_tomb | 5 | 3671 | not sent | 20261226-052655 | pass | ok |
 | 71:0 | oni_butchering_scavs | si_research | 8 | 121 | not sent | 20261226-052655 | pass | odd: #33 |
@@ -129,13 +131,13 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 72:1 | payingrespects_a | rc_01_marsh | 6 | 1404 | not sent | 20261226-042252 | FAIL line 87, until: scene is 1.0, wanted = 0.0 | ok |
 | 72:2 | payingrespects_b | rc_01_marsh | 14 | 5347 | not sent | 20261226-043319 | pass | ok |
 | 73:0 | plane_crash_intro_storm | slide_of_insanity | 3 | 941 | not sent | 20261226-052655 | pass | unsure: #42 |
-| 74:0 | sh_fire_gate | sh_scavenger_hub | 6 | 410 | not sent | 20261226-045249 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
+| 74:0 | sh_fire_gate | sh_scavenger_hub | 6 | 410 | not sent | 20261226-045249 | unused, left out | - |
 | 74:1 | sh_firegate_part2 | sh_scavenger_hub | 5 | 326 | not sent | 20261226-045656 | pass | ok |
-| 74:2 | sh_fire_gate_death | sh_scavenger_hub | 4 | 146 | not sent | 20261226-045656 | FAIL line 33, until: scene is 0.0, wanted = 1.0 | - |
+| 74:2 | sh_fire_gate_death | sh_scavenger_hub | 4 | 146 | not sent | 20261226-045656 | unused, left out | - |
 | 74:3 | sh_post_heal | sh_scavenger_hub | 6 | 1851 | not sent | 20261226-050120 | pass | ok |
 | 74:4 | rambowmoment | sh_scavenger_hub | 11 | 3177 | not sent | 20261226-050120 | pass | ok |
-| 75:0 | rc_15_camp_hunter_intro | rc_15_camp | 3 | 870 | not sent | 20261226-043319 | FAIL line 37, until: scene is 0.0, wanted = 1.0 | - |
-| 75:1 | rc_15_camp_hunter_success | rc_15_camp | 2 | 530 | not sent | 20261226-044054 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
+| 75:0 | rc_15_camp_hunter_intro | rc_15_camp | 3 | 870 | not sent | 20261226-043319 | unused, left out | - |
+| 75:1 | rc_15_camp_hunter_success | rc_15_camp | 2 | 530 | not sent | 20261226-044054 | unused, left out | - |
 | 76:0 | returnendurance_memories | sb_16 | 3 | 771 | not sent | 20261226-044457 | pass | ok |
 | 77:0 | tt_lastmin | tt_two_towers | 4 | 726 | not sent | 20261226-055544 | pass | ok |
 | 77:1 | tt_onlywayisup | tt_two_towers | 2 | 351 | not sent | 20261226-055544 | pass | ok |
@@ -145,16 +147,16 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 78:2 | tb_skyboat_two | tb_to_beach | 15 | 827 | not sent | 20261226-053713 | pass | ok |
 | 79:0 | thechosenone | ge_02_a | 13 | 5612 | not sent | 20261226-033016 | FAIL line 38, until: the scene stands among the wrong level pieces | - |
 | 80:0 | thehelicopter | tt_connector_to_rc_01_marsh | 12 | 2041 | not sent | 20261226-055051 | pass | ok |
-| 80:1 | thehelicopter_stationary | tt_connector_to_rc_01_marsh | 12 | 2077 | not sent | 20261226-055051 | FAIL line 32, friend-scene: the level pieces of the scene are not known | - |
+| 80:1 | thehelicopter_stationary | tt_connector_to_rc_01_marsh | 12 | 2077 | not sent | 20261226-055051 | unused, left out | - |
 | 81:0 | thetruth | qt_hall_of_queens | 3 | 1581 | not sent | 20261226-041245 | pass | unsure: #40 |
 | 82:0 | vh_rc_snareintro | vh_cliffs_to_hub_connector_b | 4 | 177 | not sent | 20261226-055544 | pass | ok |
 | 82:1 | vh_rc_snareoutro | vh_cliffs_to_hub_connector_b | 3 | 351 | not sent | 20261226-055544 | pass | unsure: #44 |
 | 83:0 | ww2sos_02_snare_trap | ww2_sos_02 | 3 | 701 | not sent | 20261226-061604 | pass | ok |
 | 84:0 | ww2sos_flint_powerup | ww2sos_05 | 3 | 350 | not sent | 20261226-061604 | pass | ok |
 | 85:0 | ww2sos_scav_window_break | ww2sos_gas_puzzle | 3 | 204 | not sent | 20261226-061604 | pass | ok |
-| 130:0 | tr_vs_outro | tr_01_scavhub | 1 | 181 | not sent | 20261226-053713 | FAIL line 69, until: scene is 0.0, wanted = 1.0 | - |
-| 130:1 | tr_vs_intro_scavenger | tr_01_scavhub | 1 | 336 | not sent | 20261226-054245 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
-| 130:2 | tr_vs_intro_survivor | tr_01_scavhub | 4 | 336 | not sent | 20261226-054648 | FAIL line 17, until: scene is 0.0, wanted = 1.0 | - |
+| 130:0 | tr_vs_outro | tr_01_scavhub | 1 | 181 | not sent | 20261226-053713 | unused, left out | - |
+| 130:1 | tr_vs_intro_scavenger | tr_01_scavhub | 1 | 336 | not sent | 20261226-054245 | unused, left out | - |
+| 130:2 | tr_vs_intro_survivor | tr_01_scavhub | 4 | 336 | not sent | 20261226-054648 | unused, left out | - |
 
 ## Cases
 

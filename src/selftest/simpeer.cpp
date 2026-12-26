@@ -343,6 +343,7 @@ const coop::Snapshot* Sees(uint32_t now) {
 void Place(const float position[3]) {
     if (!g_friend) return;
     memcpy(g_friend->position, position, sizeof g_friend->position);
+    memcpy(g_friend->own.position, position, sizeof g_friend->own.position);  // Own() may be asked before the next tick
     g_friend->placed = true;
 }
 void Tell(coop::EventMessage message) { if (g_friend) g_friend->world.SendToAll(g_friend->peers, message); }

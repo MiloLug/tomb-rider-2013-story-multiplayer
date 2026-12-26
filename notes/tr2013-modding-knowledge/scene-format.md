@@ -163,11 +163,12 @@ A scene file moves actors only. Walls, crates and grass come from the level, and
 | Unit data (level `+0x2c`; in the file the data resource with pointers at `0xdac` and `0xdbc`) | scenes: count `+0x74`, names `+0x80`. Layers: list `+0xdac` of `0x18` bytes (name, on by default `+4`), count `+0xdb4`. States: list `+0xdbc` of 8 bytes (state it builds on, action graph), count `+0xdc0` |
 | Placed data (level `+0x30`) | objects: count `+0x14`, list `+0x18`; place `+0x10`, object id `+0x50`, unique id `+0x58`, layer `+0xb8`. Meshes: count `+0xb0`, list `+0xb4`; matrix at 0, mesh id `+0x4c`, layer `+0xb0` |
 | Layer switch in an action graph | node type 425: unit (`u16`), layer (`+4`); input 0 on, 1 off, 3 load, 4 unload, 5 hide |
+| The same node in memory | run by `0x4afb10`: fired inputs `+0x14` as bits in that order, unit `+0x1c`, layer `+0x20` |
 | Engine calls on `0x322e90` | on `0x322790`, off `0x322ba0`, hide (stays in memory) `0x323060`; done in the next frame |
 
 Meshes are stored in the unit's own coordinates, while the running game shifts the unit: subtract that before comparing with Lara's place.
 
-A checkpoint names a state, and the state's graph sets the layers for that point of the story. A state fits a scene when it has the layers of all the scene's actors on. That needs no knowledge about the single scene: it holds for 135 of 149 scenes. The other 14 have only part of their actors' layers on in the best state (`split` in `scene_check.py`). Three levels have no layers, and some have no states: there the pieces that are on by default count. 49:2 to 49:5 fit several states that differ in other layers, so the tool's first choice can be wrong there.
+A checkpoint names a state, and the state's graph sets the layers for that point of the story. A state fits a scene when it has the layers of all the scene's actors on. That needs no knowledge about the single scene: it holds for 135 of 149 scenes. The other 14 have only part of their actors' layers on in the best state (`split` in `scene_check.py`). Three levels have no layers, and some have no states: there the pieces that are on by default count. 49:2 to 49:5 fit several states that differ in other layers. The tool then prefers the state that shows the actors of the scenes this one shares an actor with, then the one with the fewest changes; that can still be wrong.
 
 Scripts also switch layers of neighbouring units, and bit 0 of them.
 

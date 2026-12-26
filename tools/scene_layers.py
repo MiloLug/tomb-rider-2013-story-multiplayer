@@ -8,17 +8,18 @@ scene_layers.py <game folder> <level> --level          one line for each scene o
               and number; all words are 0 when no actor stands in a layer that can be switched
 
 A level holds states, one per part of the story, and each switches layers on and off. The states that have the layers
-of all the scene's actors on are listed, best first. Conditions inside a state are not evaluated: a layer that is
+of all the scene's actors on are listed, best first: of equal ones first that with the actors of the scenes that share an
+actor with this one, then that with the fewest switches. Conditions inside a state are not evaluated: a layer that is
 switched both ways is marked with "?" and counts as on.
 """
-import argparse, sys
+import argparse, collections, sys
 
 from scene_dump import cine_stream, read_header
-from tr_files import Archives, Bad, need
+from tr_files import DATA, Archives, Bad, need
 
 SCENE_COUNT, SCENES = 0x74, 0x80  # of the unit data, like the next four
 LAYERS, LAYER_COUNT, STATES, STATE_COUNT = 0xDAC, 0xDB4, 0xDBC, 0xDC0
-STREAM_LAYER_NODE = 425
+STREAM_LAYER_NODE, SCENE_NODE, DEBUG_NODE = 425, 40, 51
 UNIT_NUMBER, LEVEL_DATA = 0x18, 0x2C  # of the level's main resource; the second is a pair: unit data, placed data
 
 
@@ -28,6 +29,7 @@ class Level:
         parts = [entries.get((ref >> 24, ref & 0xFFFFFF)) for ref in main.read('2I', LEVEL_DATA)]
         need(all(parts), 'no level data in ' + name)
         self.unit, self.placed = (archives.resource(part) for part in parts)
+        self.archives, self.entries, self.casts = archives, entries, None
         self.number = main.read('i', UNIT_NUMBER)[0]
         r = self.unit
         self.layers = [self.text(r.pointers.get(r.pointers[LAYERS] + 0x18 * i)) for i in range(r.read('I', LAYER_COUNT)[0])]
@@ -55,6 +57,26 @@ class Level:
                 unit, layer = r.read('H2xi', r.pointers[first + 16 * to + 4])
                 out.append((unit, layer, socket))
         return out
+
+    def started_scenes(self):
+        """{(unit, scene number)} the level's scripts can start, other than from the developers' menu"""
+        out = set()
+        for (kind, _), entry in self.entries.items():
+            if kind == DATA:
+                for scene in scene_nodes(self.archives.resource(entry)):
+                    out.add(scene)
+        return out
+
+    def partners(self, name, actors):
+        """The actors of the level's other scenes that share one with this scene: they belong to one part of the story"""
+        if self.casts is None:
+            self.casts = {}
+            for other in filter(None, self.scenes()):
+                try:
+                    self.casts[other] = cast(self.archives, other)[2]
+                except Bad:
+                    pass
+        return {number for other, its in self.casts.items() if other != name and its & actors for number in its}
 
     def scenes(self):
         r = self.unit
@@ -87,22 +109,57 @@ class Level:
         return out
 
 
+def scene_nodes(r):
+    """(unit, scene number) of every scene in a script graph of the resource, unless only a debug menu entry leads to the nodes that use it"""
+    for at in r.pointers:
+        if at < 8 or at + 4 not in r.pointers:
+            continue
+        nodes, edges = r.read('2I', at - 8)
+        first, edge = r.pointers[at], r.pointers[at + 4]
+        if not (0 < nodes < 3000 and 0 < edges < 8000) or first + 16 * nodes > len(r.data) or edge + 8 * edges > len(r.data):
+            continue
+        kinds = [r.read('h', first + 16 * i)[0] for i in range(nodes)]
+        if SCENE_NODE not in kinds or not all(0 <= kind < 900 for kind in kinds):
+            continue
+        links = [r.read('2h', edge + 8 * i) for i in range(edges)]
+        for i, kind in enumerate(kinds):
+            values = r.pointers.get(first + 16 * i + 4)
+            if kind != SCENE_NODE or values is None:
+                continue
+            before, todo = set(), {to for start, to in links if start == i}
+            while todo:
+                node = todo.pop()
+                new = {start for start, to in links if to == node} - before - {i}
+                before |= new
+                todo |= new
+            if any(n < 0 or kinds[n] not in (SCENE_NODE, DEBUG_NODE) for n in before):
+                number, unit = r.read('IH', values)
+                yield unit, number
+
+
+def cast(archives, name):
+    """(the scene's header, its unit, {unique id of each placed actor})"""
+    scene = read_header(cine_stream(archives.read(archives.find('pc-w\\cinstream\\%s.mul' % name)[0])))
+    unique = archives.scene_ids(name)[0]
+    return scene, unique[scene['unit']], {unique[a['local_id']] for a in scene['actors'] if a['local_id'] >= 0}
+
+
 def fit(archives, name, level=None):
     """(level, unit, {actor: layer or None}, best states as (actor layers on, number or -1 in a level without states, {layer: how}), actor layers, Lara acts)"""
-    scene = read_header(cine_stream(archives.read(archives.find('pc-w\\cinstream\\%s.mul' % name)[0])))
+    scene, unit, actors = cast(archives, name)
     level = level or Level(archives, scene['name'])
-    unique = archives.scene_ids(name)[0]
-    unit = unique[scene['unit']]
-    where = {unique[a['local_id']]: None for a in scene['actors'] if a['local_id'] >= 0}
-    where.update((number, at[1]) for number, at in level.objects().items() if number in where)
+    placed = level.objects()
+    where = {number: placed[number][1] if number in placed else None for number in actors}
     wanted = {layer for layer in where.values() if layer is not None and layer >= 0}
-    ranked = []
+    partners = {placed[number][1] for number in level.partners(name, actors) if number in placed}
+    ranked, also = [], collections.Counter()
     for i in range(len(level.states)):
         now = level.layers_of(i, unit)
         ranked.append((sum(now.get(layer, 'off') != 'off' for layer in wanted), i, now))
+        also[i] = sum(now.get(layer, 'off') != 'off' for layer in partners)
     if not level.states:
         ranked.append((len(wanted & level.always), -1, dict.fromkeys(level.always, 'on')))
-    ranked.sort(key=lambda r: (-r[0], len(level.states[r[1]][1]) if level.states else 0, r[1]))
+    ranked.sort(key=lambda r: (-r[0], -also[r[1]], len(level.states[r[1]][1]) if level.states else 0, r[1]))
     return level, unit, where, [r for r in ranked if r[0] == ranked[0][0]], wanted, any(a['local_id'] == -1 for a in scene['actors'])
 
 

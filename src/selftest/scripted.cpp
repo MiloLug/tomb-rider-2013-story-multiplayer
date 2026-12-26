@@ -48,6 +48,7 @@ constexpr int kAimAction = 167;
 constexpr uint32_t kBow = 14;                            // item type
 constexpr uint32_t kRaiseMs = 700;                      // until the weapon is up
 constexpr float kChest = 110, kCalmPitch = -5;
+constexpr const char* kLeftBehind = "Lara has walked on into another level";
 
 bool g_there, g_alive;    // Lara is in the level; and lives
 bool g_mayDie, g_mayLeave, g_leaving;  // leaving: the script asked for another level
@@ -57,6 +58,7 @@ coop::SceneKey g_friendScene;          // the scene a friend is in
 int g_sceneFriend;                     // and which friend
 uint32_t g_friendToldAt;
 float g_nearest = 1e9f;                // between Lara and the chosen friend since it was last placed, seen from above
+uint32_t g_sceneAt;                      // a scene last played, or Lara arrived
 
 // One number for what shows of all units, to compare two starts of the game.
 double PiecesSum() {
@@ -175,6 +177,7 @@ const SeenValue kSeen[] = {
     {"hairs", [] { return double(hair::Held()); }},
     {"hair-off", [] { const int slot = models::SlotOf(simpeer::Id()); return slot < 0 ? double(NAN) : double(hair::Off(slot)); }},
     {"costumes", [] { return double(costumes::Loaded()); }},
+    {"costume-objects", [] { return double(g_there ? costumes::InGame() : 0); }},
     {"free-mb", [] { return double(costumes::Free()); }},
     {"friend-nearest", [] { return double(g_nearest); }},
     {"let-through", [] { return double(models::LetThrough()); }},
@@ -187,8 +190,11 @@ const SeenValue kSeen[] = {
     {"friend-loose", [] { return double(simpeer::Loose()); }},
     {"watching", [] { return double(scenes::Current().watching != 0); }},
     {"scene", [] { return double(scenes::Playing()); }},
+    {"scene-rest", [] { return double(stage::now - g_sceneAt); }},
+    {"borrowed-scene", [] { return double(forced::active()); }},
     {"scene-frame", SceneFrame},
     {"scenes", [] { return double(g_there && stage::PickScene() ? stage::sceneCount : 0); }},
+    {"level-gone", [] { return double(stage::LevelGone()); }},
     {"scene-actors", [] { return double(sceneprobe::Actors()); }},
     {"own-pieces", [] { return double(scenery::OwnShown()); }},
     {"missing-actors", [] { return double(forced::Counted().missing); }},
@@ -328,6 +334,8 @@ private:
     }
     bool CarryWithLara(const Line& line, Do what, float a, float b, uint32_t t, const char** problem) {
         const uintptr_t enemy = stage::target ? engine::FindInstance(stage::target) : 0;
+        const bool fromHome = what == Do::go || what == Do::place || what == Do::friendAt || what == Do::enemyAt || line.target == Target::home;
+        if (fromHome && stage::LevelGone()) { *problem = kLeftBehind; return true; }
         switch (what) {
         case Do::walk: if (t >= uint32_t(b)) { hands::Walk(0, 0); return true; } WalkTo(a); return false;
         case Do::go: {
@@ -572,7 +580,8 @@ private:
         return !*problem;
     }
     static bool Known(float cine, const char** problem) {
-        if (cine < 0 || !stage::PickScene() || uint32_t(cine) >= stage::sceneCount) *problem = "the level has no such scene";
+        if (stage::LevelGone()) *problem = kLeftBehind;
+        else if (cine < 0 || !stage::PickScene() || uint32_t(cine) >= stage::sceneCount) *problem = "the level has no such scene";
         else if (!scenery::Known({stage::unit, uint32_t(cine)})) *problem = "the level pieces of the scene are not known";
         return !*problem;
     }
@@ -619,6 +628,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     }
     if (!was && g_alive) { stage::ForgetHome(); stage::FindLara(); stage::PickScene(); stage::target = 0; g_mayDie = false; ++g_arrivals; }
     if (g_alive && !g_mayDie) stage::KeepAlive();
+    if (!g_alive || !was || scenes::Playing()) g_sceneAt = stage::now;
     if (g_friendActs && stage::now - g_friendToldAt >= kRepeatMs) {
         g_friendToldAt = stage::now;
         TellScene(ScenePhase::playing);

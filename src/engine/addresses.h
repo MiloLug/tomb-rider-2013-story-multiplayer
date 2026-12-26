@@ -107,7 +107,8 @@ constexpr Thiscall<void(void* self, int number, void* call)> BindScriptCall{0x2c
 
 // Nodes of the scripts.
 constexpr Thiscall<void(void* node, int message, void* data)> RunAddAbility{0x4aeb30}, RunTimedAction{0x4b5530}, RunAlternateAction{0x4b8870},
-    RunMiscInput{0x4ba410}, RunPictureOn{0x4ce640}, RunPicturePart{0x4a7650}, RunPictureOff{0x4ab8d0}, RunEffect{0x4b3b90}, RunSwapMesh{0x4a8e80}, RunHairLook{0x4c7bd0};
+    RunMiscInput{0x4ba410}, RunPictureOn{0x4ce640}, RunPicturePart{0x4a7650}, RunPictureOff{0x4ab8d0}, RunEffect{0x4b3b90}, RunSwapMesh{0x4a8e80}, RunHairLook{0x4c7bd0},
+    RunPiece{0x4afb10};
 
 // The picture's colours, blur, fog and so on. A set has a record for every kind and priority.
 constexpr Cdecl<uintptr_t(uint32_t id)> ResourceData{0x28bce0};  // of a loaded block of values, else 0
@@ -245,7 +246,7 @@ constexpr uint32_t kPicturePart = 0x9870c4, kPictureOff = 0x9875a4, kPictureOn =
 constexpr uint32_t kHairLook = 0x989f80, kEffect = 0x988254, kSwapMesh = 0x987244;
 constexpr uint32_t kInitSceneType = 0x9a1c98;
 // For the self-test, down to the imports from user32.
-constexpr uint32_t kPadMotors = 0x967004, kPadMotorKind = 0x967008, kSetPadMotor = 0x96700c;
+constexpr uint32_t kPadMotors = 0x967004, kPadMotorKind = 0x967008, kSetPadMotor = 0x96700c, kPiece = 0x987dc4;
 constexpr uint32_t kSetActiveWindow = 0x955570, kSetFocus = 0x9555d4, kGetForegroundWindow = 0x9555ec, kSetForegroundWindow = 0x9555f0,
     kSetWindowPlacement = 0x955608, kSetWindowPos = 0x955638, kShowWindow = 0x95563c, kCreateWindow = 0x955644, kShowCursor = 0x955674,
     kSetCursorPos = 0x955678, kClipCursor = 0x955684;

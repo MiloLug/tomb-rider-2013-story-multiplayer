@@ -20,6 +20,7 @@ using coop::LayerSet;
 using coop::SceneKey;
 using pieces::Kind;
 
+constexpr uint32_t kFired = 2;  // the message that runs a script node
 constexpr uint32_t kLoadMs = 10000, kOverMs = 1000, kSwitchMs = 500, kSpareMs = 30000;
 
 struct Entry { SceneKey key; LayerSet layers; bool hasLara; } g_list[200];
@@ -44,11 +45,29 @@ bool g_switched;
 struct {
     bool on, ours, compared, right, haveGoal, noted;
     SceneKey key;
-    LayerSet goal;
+    LayerSet goal, lent;  // lent: the pieces that differ from the own ones, and go back
+    uint32_t askedAt[coop::kLayerMax + 1];  // 0 unless a script switched the piece on during the scene
     uint32_t since, wrongSince;
     int frame;
 } g_shown;
 const char* g_problem;
+
+// What the level's scripts asked for and the rules here have not yet met.
+struct Ask { uint32_t unit; int layer; bool on; } g_asks[512];
+size_t g_askCount;
+
+void __fastcall OnPieceNode(void* node, void*, int message, void* data) {
+    struct { uint8_t inputs[8]; uint32_t unit; int layer; } n{};
+    if (message == int(kFired) && engine::Read(reinterpret_cast<uintptr_t>(node) + 0x14, n)) {
+        constexpr uint8_t kOnOffHide[] = {1, 2, 0x20};
+        for (const uint8_t bit : kOnOffHide) {
+            if (!(n.inputs[0] & bit) || g_askCount > sizeof g_asks / sizeof *g_asks) continue;
+            if (g_askCount < sizeof g_asks / sizeof *g_asks) g_asks[g_askCount] = {n.unit, n.layer, bit == 1};
+            ++g_askCount;
+        }
+    }
+    engine::fn::RunPiece(node, message, data);
+}
 
 void LoadList() {
     static bool loaded;
@@ -175,6 +194,26 @@ void StepLoan(bool shown) {
     }
 }
 
+// The story goes on during a scene: a piece a script of the level switches belongs to the scene as that script wants it.
+void TakeAsks() {
+    // A level that is just being entered switches any number, and is read as it is then.
+    if (g_askCount > sizeof g_asks / sizeof *g_asks && g_ownFixed) Broken("the level's scripts switch too many pieces at once");
+    const bool needed = g_ownFixed || g_shown.on;
+    for (size_t i = 0; needed && i < g_askCount && i < sizeof g_asks / sizeof *g_asks; ++i) {
+        const Ask& a = g_asks[i];
+        if (a.layer < -1 || a.layer >= coop::kLayerMax) continue;
+        const bool scene = g_shown.on && g_shown.haveGoal && a.unit == g_shown.key.unit;
+        Log("scenery: a script of the level switches piece %u:%d %s%s", a.unit, a.layer, a.on ? "on" : "off", scene ? " in the scene" : "");
+        if (scene) {
+            if (!a.on) g_shown.askedAt[a.layer + 1] = 0;
+            else if (!g_shown.goal.Has(a.layer)) g_shown.askedAt[a.layer + 1] = stage::now | 1;
+            g_shown.goal.Set(a.layer, a.on);
+        }
+        if (a.unit == g_ownUnit && g_ownFixed && !(scene && g_shown.lent.Has(a.layer))) g_own.Set(a.layer, a.on);
+    }
+    g_askCount = 0;
+}
+
 // A scene has begun: what it has to stand among.
 void Began(int frame) {
     g_shown = {};
@@ -194,31 +233,39 @@ void Began(int frame) {
     else if (e->key.unit == g_ownUnit) g_shown.goal = g_own;
     else return;
     g_shown.haveGoal = true;
+    for (int i = 0; e->key.unit == g_ownUnit && i < 4; ++i) g_shown.lent.bits[i] = g_shown.goal.bits[i] ^ g_own.bits[i];
 }
 void Compare() {
     LayerSet shown{}, ready{};
     if (!pieces::ReadLayers(g_shown.key.unit, Kind::shown, shown) || !pieces::ReadLayers(g_shown.key.unit, Kind::ready, ready)) return;
-    bool good = Same(shown, g_shown.goal);
-    for (int k = 0; k < pieces::Count(g_shown.key.unit); ++k) if (g_shown.goal.Has(k)) good &= ready.Has(k);
+    bool good = true;
+    for (int k = -1; k < coop::kLayerMax; ++k) {
+        const uint32_t asked = g_shown.askedAt[k + 1];
+        const bool there = !g_shown.goal.Has(k) || k < 0 || k >= pieces::Count(g_shown.key.unit) || ready.Has(k);
+        if ((shown.Has(k) == g_shown.goal.Has(k) && there) || (asked && g_shown.goal.Has(k) && stage::now - asked < kLoadMs)) continue;
+        good = false;
+        if (g_shown.noted) continue;
+        Log("scenery: scene %u:%u, level piece %d %s", g_shown.key.unit, g_shown.key.cine, k,
+            !g_shown.goal.Has(k) ? "does not belong there" : shown.Has(k) ? "is not loaded" : "is missing");
+    }
+    g_shown.noted |= !good;
     g_shown.compared = true;
     g_shown.right = good;
-    if (good) { g_shown.wrongSince = 0; return; }
+    if (good) { g_shown.wrongSince = 0; g_shown.noted = false; return; }
     if (!g_shown.wrongSince) g_shown.wrongSince = stage::now ? stage::now : 1;
-    if (!g_shown.noted) {
-        g_shown.noted = true;
-        for (int k = 0; k < coop::kLayerMax; ++k) {
-            if (shown.Has(k) != g_shown.goal.Has(k)) Log("scenery: scene %u:%u, level piece %d %s", g_shown.key.unit, g_shown.key.cine, k, shown.Has(k) ? "does not belong there" : "is missing");
-            else if (g_shown.goal.Has(k) && !ready.Has(k)) Log("scenery: scene %u:%u, level piece %d is not loaded", g_shown.key.unit, g_shown.key.cine, k);
-        }
-    }
     if (stage::now - g_shown.wrongSince > kSwitchMs) Broken("the scene stands among the wrong level pieces");
 }
 void Watch(bool shown) {
     if (sceneprobe::Deformed()) Broken("an actor has the joints of another man");
     int frame = 0, count = 0;
-    if (!shown || !sceneprobe::Frame(&frame, &count) || frame < 1) { g_shown.on = false; return; }
+    if (!shown || !sceneprobe::Frame(&frame, &count) || frame < 1) {
+        g_shown.on = false;
+        if (!shown) TakeAsks();
+        return;
+    }
     SceneKey key;
     if (!g_shown.on || (frame < g_shown.frame && !(sceneprobe::Running(&key) && key == g_shown.key))) Began(frame);
+    TakeAsks();
     g_shown.frame = frame;
     if (count > 0 && stage::now - g_shown.since > sceneprobe::Length(count) + kSpareMs) Broken("the scene does not end in its own length and 30 s");
     if (g_shown.haveGoal) Compare();
@@ -268,6 +315,8 @@ void Play(SceneKey key) { g_nextKey = key; g_next = true; g_again = g_early = fa
 bool Asked(uint32_t ms) { return (g_again || (!g_next && g_part != Part::loading)) && stage::now - g_askedAt >= ms; }
 
 void Tick() {
+    static const bool hears = engine::SwapSlot(engine::slot::kPiece, engine::fn::RunPiece.rva, reinterpret_cast<void*>(&OnPieceNode));
+    if (!hears) Broken("the game's code that switches level pieces is not as known");
     static LayerSet before;
     LayerSet now{};
     if (pieces::ReadLayers(g_neighbour.unit, Kind::shown, now)) {
@@ -289,7 +338,7 @@ void Tick() {
     StepLoan(shown);
     Watch(shown);
 }
-void Died() { g_loan.Drop(); g_part = Part::none; g_next = g_again = g_early = g_shown.on = false; }
+void Died() { g_askCount = 0; g_loan.Drop(); g_part = Part::none; g_next = g_again = g_early = g_shown.on = false; }
 void LevelLeft() { Died(); g_neighbour = {}; g_ownUnit = ~0u; g_ownFixed = false; }
 const char* Problem() { return g_problem; }
 bool ShownRight() { return g_shown.compared && g_shown.right; }

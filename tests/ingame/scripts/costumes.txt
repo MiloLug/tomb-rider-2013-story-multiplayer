@@ -1,6 +1,8 @@
 # Three friends in three costumes, what they are shown in when that one is not to be had, changes in play, in a scene and over a reload.
 # The save is in state 0; objects: 1862 the standard costume there, 1865 its first one, 1866 aviatrix, 1867 guerilla, 1868 hunter.
 wait 1000
+mark
+show costume-objects
 expect costume = 1862
 friend 1
 friend-joins
@@ -20,6 +22,7 @@ friend 2
 until friend-costume = 1867 10000
 friend 3
 until friend-costume = 1868 10000
+expect +costume-objects > 2
 expect model = 3
 expect friend-seen-costume = 1862
 look 270
@@ -35,6 +38,7 @@ friend 1
 until friend-costume = 1862 10000
 friend 3
 room 399
+expect free-mb = 399
 friend-wears 1 0
 until friend-costume = 1862 10000
 expect model = 3
@@ -83,3 +87,6 @@ until friend-seen-costume = costume 5000
 wait 2500
 friend-leaves
 until costumes = 0 15000
+note what was loaded for the friends is given back. free-mb hardly tells: the game keeps the memory
+show +free-mb
+until +costume-objects = 0 20000

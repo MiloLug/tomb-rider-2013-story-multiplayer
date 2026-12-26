@@ -4,9 +4,12 @@ scene_compare.py <game folder> <bones.csv of a test run>
 
 For every sampled frame and actor the bones are matched by bone id. A bone counts as off when its place relative to its
 parent is more than 1 unit, or its turn more than 15 degrees, from the way the file moves it around that frame (the pose
-can lag the frame number by four when the game draws slowly). Bones without a scene id and bones the file does not tie to
-their parent are listed, not judged. An actor whose scene was made for another model (scene_fit.py) has to keep the joint
-places of its own; "own places" marks it.
+can lag the frame number by four) and around the frame drawn before, which is further back when the game draws slowly. It
+also counts as off when the file hides it (no size) and the game does not, or the other way round; a hidden bone has no
+turn. What hangs on a hidden bone is compared by its distance and along the axes that are left, and its turn with the
+nearest bone above that is not hidden; where there is none, the turn is listed, not judged. Bones without a scene id and bones the file does not tie to their parent are listed,
+not judged. An actor whose scene was made for another model (scene_fit.py) has to keep the joint places of its own; "own
+places" marks it.
 Exit 1 when a bone is off, an actor is missing, or a scene could not be compared.
 """
 import collections, csv, math, sys
@@ -17,17 +20,20 @@ from tr_files import Archives, Bad, need
 FAR = 1.0
 LAG = 4  # frames
 TURNED = 15.0  # degrees
+HIDDEN = 0.1  # of the full size
 
 
 def turn(rest, v):  # the file's rest rotation, columns of a matrix, times v
     return [sum(rest[4 * c + r] * v[c] for c in range(3)) for r in range(3)]
 
 
-def relative(parent, child):
-    """The child's place in the parent's axes; matrices are 9 basis values and 3 of translation."""
-    d = [child[9 + i] - parent[9 + i] for i in range(3)]
-    size = [sum(parent[3 * c + r] ** 2 for r in range(3)) for c in range(3)]
-    return [sum(parent[3 * c + r] * d[r] for r in range(3)) / size[c] if size[c] else math.inf for c in range(3)]
+def sizes(m):
+    return [math.sqrt(sum(m[3 * c + r] ** 2 for r in range(3))) for c in range(3)]
+
+
+def placed(parent, place):
+    """A place in the parent's axes as an offset in the world; matrices are 9 basis values and 3 of translation."""
+    return [sum(parent[3 * c + r] * place[c] for c in range(3)) for r in range(3)]
 
 
 def times(a, b):
@@ -50,16 +56,30 @@ def angle(a, b):
     return math.degrees(math.acos(max(-1, min(1, (trace - 1) / 2))))
 
 
-def to_turn(live, turns):
-    """Smallest angle between a turn and the way through the turns of successive frames: the game blends two."""
-    least = min(angle(live, t) for t in turns)
-    if least <= TURNED:
-        return least
-    for a, b in zip(turns, turns[1:]):
-        for step in range(1, 10):
-            blend = [[a[r][c] + (b[r][c] - a[r][c]) * step / 10 for r in range(3)] for c in range(3)]
-            least = min(least, angle(live, basis([x for column in blend for x in column], 3)))
+def chained(angles):
+    """The turn of a chain of bones; angles: three of each, one bone after the other."""
+    out = euler(angles[:3])
+    for i in range(3, len(angles), 3):
+        out = times(out, euler(angles[i:i + 3]))
+    return out
+
+
+def to_turn(live, angles):
+    """Smallest angle between a turn and the way through the angles of successive frames: the game blends two."""
+    least = min(angle(live, chained(a)) for a in angles)
+    for a, b in zip(angles, angles[1:]):
+        if least <= TURNED:
+            break
+        way = [(y - x + math.pi) % (2 * math.pi) - math.pi for x, y in zip(a, b)]
+        steps = 2 + int(math.degrees(max(map(abs, way))) / 5)
+        least = min(least, *(angle(live, chained([x + w * i / steps for x, w in zip(a, way)])) for i in range(1, steps)))
     return least
+
+
+def about(axes, place):
+    """A place as its parts along the axes that have a size (others 0), and the length of the rest."""
+    parts = [sum(p * x for p, x in zip(place, axis)) / size if size >= HIDDEN else 0 for axis, size in axes]
+    return parts + [math.sqrt(max(0, sum(p * p for p in place) - sum(p * p for p in parts)))]
 
 
 def own_places(scene, a, actor, first):
@@ -85,11 +105,11 @@ def own_places(scene, a, actor, first):
 
 def to_line(point, a, b):
     """Distance from the point to the line piece a-b: the game blends two frames."""
-    along = [b[i] - a[i] for i in range(3)]
+    along = [y - x for x, y in zip(a, b)]
     length = sum(x * x for x in along)
-    t = sum((point[i] - a[i]) * along[i] for i in range(3)) / length if length else 0
+    t = sum((p - x) * w for p, x, w in zip(point, a, along)) / length if length else 0
     t = min(max(t, 0), 1)
-    return math.dist(point, [a[i] + t * along[i] for i in range(3)])
+    return math.dist(point, [x + t * w for x, w in zip(a, along)])
 
 
 def load(path):
@@ -97,7 +117,7 @@ def load(path):
     with open(path, newline='') as f:
         for row in csv.reader(f):
             if row[0] == 'scene':
-                runs.append({'name': row[1], 'actors': {}, 'samples': collections.defaultdict(dict)})
+                runs.append({'name': row[1], 'actors': {}, 'before': {}, 'samples': collections.defaultdict(dict)})
                 run = runs[-1]
             elif row[0] == 'actor':
                 run['actors'][int(row[1])] = {'id': int(row[2]), 'object': int(row[4]), 'there': row[3] == '1',
@@ -106,6 +126,8 @@ def load(path):
                 run['actors'][int(row[1])]['ids'][int(row[2])] = int(row[3])
             elif row[0] == 'bone':
                 run['actors'][int(row[1])]['bones'][int(row[2])] = (int(row[3]), int(row[4]), int(row[5]), [float(v) for v in row[6:9]])
+            elif row[0] == 'before':
+                run['before'][row[1], int(row[2])] = int(row[3])
             elif row[0] == 'sample':
                 run['samples'][row[1], int(row[2]), int(row[4])][int(row[5])] = [float(v) for v in row[6:18]]
     return runs
@@ -114,7 +136,10 @@ def load(path):
 def compare(archives, run):
     data = scene_dump.cine_stream(archives.read(archives.find('pc-w\\cinstream\\%s.mul' % run['name'])[0]))
     scene = scene_dump.read_header(data)
-    wanted = {0} | {f + d for _, f, _ in run['samples'] for d in range(-LAG, 2)}
+    # The frames of a sample's pose: around its own number, and around the one drawn before.
+    around = {(where, f): [range(f - LAG, f + 2)] + [range(b - 1, b + 2) for b in [run['before'].get((where, f), -1)] if 0 <= b < f - LAG]
+              for where, f, _ in run['samples']}
+    wanted = {0} | {f for spans in around.values() for span in spans for f in span}
     rows = {i: list(v) for i, v in enumerate(scene_dump.packets(scene, data)) if i in wanted}
     off_total = judged_total = 0
     moved = {a: own_places(scene, a, actor, rows[0]) for a, actor in run['actors'].items()}
@@ -122,7 +147,11 @@ def compare(archives, run):
         actor, file_actor = run['actors'][a], scene['actors'][a]
         number = {bone: k for k, bone in actor['ids'].items()}
         need(len(number) == file_actor['bones'], 'actor %d: %d ids for %d bones' % (actor['id'], len(number), file_actor['bones']))
-        off, free, unknown, judged = [], [], [], 0
+        off, free, unknown, unturned, judged = [], [], [], [], 0
+        gone = {k for k, m in matrices.items() if any(x < HIDDEN for x in sizes(m))}
+
+        def turned_to_rest(x):  # the file's turns are between these
+            return times(basis(matrices[x], 3), basis(file_actor['rest'][number[actor['bones'][x][0]]], 4))
         for k, (bone, parent, _, _) in actor['bones'].items():
             if parent < 0 or k not in matrices:
                 continue
@@ -131,20 +160,46 @@ def compare(archives, run):
                 unknown.append(bone)
                 continue
             rest = file_actor['rest'][number[up]]
-            live = relative(matrices[parent], matrices[k])
-            values = [scene_dump.bone(scene, rows[f], a, number[bone]) for f in range(frame - LAG, frame + 2) if f in rows]
+            live = [matrices[k][9 + i] - matrices[parent][9 + i] for i in range(3)]
+            spans = [[scene_dump.bone(scene, rows[f], a, number[bone]) for f in span if f in rows] for span in around[where, frame]]
+            values = [v for span in spans for v in span]
             if any(int(v[9]) & scene_dump.NOT_RELATIVE for v in values):
                 free.append(bone)
                 continue
             shift = moved[a].get(bone, (0, 0, 0))
-            places = [[x + d for x, d in zip(turn(rest, v[6:9]), shift)] for v in values]
-            best = min(to_line(live, *pair) for pair in zip(places, places[1:] or places))
-            resting = [basis(file_actor['rest'][number[x]], 4) for x in (up, bone)]
-            now = [times(basis(matrices[x], 3), r) for x, r in zip((parent, k), resting)]
-            turned = times([list(row) for row in zip(*now[0])], now[1])
-            least_turn = to_turn(turned, [euler(v[3:6]) for v in values])
+            best = math.inf
+            if parent in gone:
+                # Its axes without a size show no direction. The file's place is divided by the size, however small.
+                frames = [[scene_dump.bone(scene, rows[f], a, number[up])[:3] for f in span if f in rows] for span in around[where, frame]]
+                whole = times([[matrices[parent][3 * c + r] for c in range(3)] for r in range(3)], basis(rest, 4))
+                axes = [(axis, math.hypot(*axis)) for axis in zip(*whole)]
+                live = about(axes, live)
+            for i, span in enumerate(spans):
+                if parent in gone:
+                    straight = [[x * s for x, s in zip(v[6:9], size)] for v, size in zip(span, frames[i])]
+                    places = [about([([j == n for n in range(3)], size) for j, (_, size) in enumerate(axes)], x) for x in straight]
+                else:
+                    places = [placed(matrices[parent], [x + d for x, d in zip(turn(rest, v[6:9]), shift)]) for v in span]
+                best = min([best] + [to_line(live, *pair) for pair in zip(places, places[1:] or places)])
+            by_file = {any(abs(x) < HIDDEN for x in v[:3]) for v in values}
+            if parent in gone and not any(int(v[9]) & scene_dump.OWN_SIZE for v in values):
+                by_file = {True}
+            chain = [k]
+            while actor['bones'][chain[0]][1] in gone:
+                chain.insert(0, actor['bones'][chain[0]][1])
+            above = actor['bones'][chain[0]][1]
+            ids = [number.get(actor['bones'][x][0]) for x in [above] + chain if x >= 0]
+            least_turn = 0
+            if k not in gone and (above not in matrices or None in ids):
+                unturned.append(bone)
+            elif k not in gone:
+                turned = times([list(row) for row in zip(*turned_to_rest(above))], turned_to_rest(k))
+                least_turn = min(to_turn(turned, [sum((list(scene_dump.bone(scene, rows[f], a, n)[3:6]) for n in ids[1:]), []) for f in span if f in rows])
+                                 for span in around[where, frame] if any(f in rows for f in span))
             judged += 1
-            if best > FAR:
+            if (k in gone) not in by_file:
+                off.append(('hidden' if k in gone else 'not hidden', bone))
+            elif best > FAR:
                 off.append((round(best, 1), bone))
             elif least_turn > TURNED:
                 off.append(('%.0f degrees' % least_turn, bone))
@@ -152,7 +207,7 @@ def compare(archives, run):
         judged_total += judged
         print('%-7s frame %4d actor %6d object %4d: %3d bones judged, %3d off%s%s%s' % (
             where, frame, actor['id'], actor['object'], judged, len(off), ' ' + str(sorted(off, key=str, reverse=True)[:8]) if off else '',
-            '; no scene id: %s' % unknown[:8] if unknown else '', ('; not tied to the parent: %d' % len(free) if free else '') + ('; own places: %d' % len(moved[a]) if moved[a] else '')))
+            '; no scene id: %s' % unknown[:8] if unknown else '', ('; not tied to the parent: %d' % len(free) if free else '') + ('; turn not compared: %d' % len(unturned) if unturned else '') + ('; own places: %d' % len(moved[a]) if moved[a] else '')))
     return off_total, judged_total
 
 
