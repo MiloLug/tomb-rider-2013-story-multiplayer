@@ -27,6 +27,7 @@ template<size_t N> bool SameBytes(const uint8_t* base, const Signature (&signatu
 
 // 0 outside gameplay.
 uintptr_t LaraPlayer();
+bool LaraStands();  // on ground or on something that moves; false also while she climbs, jumps or swims
 uintptr_t LaraInstance();
 
 // Of an instance.
@@ -58,6 +59,7 @@ inline uintptr_t ActorEntry(uintptr_t handler, int index) { return Get<uint32_t>
 inline uintptr_t StreamOf(uintptr_t reference) { return fn::SceneStream(Get<uint32_t>(reference + 4)); }
 inline int StreamState(uintptr_t stream) { return Get<int>(stream + 0x88); }
 inline uintptr_t StreamHandler(uintptr_t stream) { return Get<uint32_t>(stream + 0x3cf0); }
+constexpr int kStreamReady = 4, kStreamPlays = 5;
 bool SceneTakesPlayer(uintptr_t handler);  // it directs Lara or the camera
 
 struct Callback { void* const* table; };  // table[0]: void __fastcall (Callback*, void*)

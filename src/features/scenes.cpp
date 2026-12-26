@@ -18,6 +18,7 @@
 #include "features/scene_materials.h"
 #include "features/scene_models.h"
 #include "features/scene_picture.h"
+#include "features/scene_props.h"
 #include "core/scene.h"
 
 namespace scenes {
@@ -47,6 +48,8 @@ size_t g_callCount;
 float g_heading[2], g_lastPosition[3];  // the way Lara last walked
 bool g_haveHeading;
 coop::SceneWall g_wall;
+coop::SceneNet g_net;
+uint64_t g_actor;  // of the friend's scene, or of the last one
 
 int At(const char* bytes) { int v; memcpy(&v, bytes, sizeof v); return v; }
 
@@ -106,6 +109,7 @@ void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
         // Before looking for a held call: after a load the script asks again, and the old call is void.
         if (g_gap.Left(in.playing, in.now)) { DropHeld(); pieces::PlayStopped(); }
         for (size_t i = 0; i < g_callCount; ++i) if (g_calls[i].key == key) { *static_cast<bool*>(result) = true; return; }
+        if (!g_noScript) forced::MakeRoom(scene, loadIfNeeded);
         // Such a call fails at once when the scene is not loaded, and the script has to be told.
         const bool canFail = !loadIfNeeded && !fn::SceneStream(Get<uint32_t>(scene + 4));
         const bool held = !canFail && g_callCount < coop::kHeldMax && g_gate.Ask(key, loading, in);
@@ -156,6 +160,30 @@ void HoldBack(uintptr_t lara, const float position[3]) {
     memcpy(g_lastPosition, &to, sizeof g_lastPosition);  // being put back is no walking direction
 }
 
+#ifdef TRCOOP_AUTOTEST
+int g_caught;
+#endif
+bool g_moved;  // to the acting player, for the scene that is followed
+void CatchFall(const coop::SceneInput& in, bool taken, uintptr_t player) {
+    coop::NetInput n{};
+    n.now = in.now;
+    n.lives = in.playing && !in.dead;
+    n.scene = in.running || g_gate.follows() || forced::active() || in.locked || in.paused;
+    n.taken = taken || g_moved;
+    n.stands = LaraStands();
+    n.climbs = in.busy || fn::MarkupHeld(player);
+    memcpy(n.position, in.position, sizeof n.position);
+    for (const auto& f : in.friends) if (f.id && f.id == g_actor) n.actor = &f;
+    if (!n.scene || !n.lives) g_moved = false;
+    if (!g_net.Step(n)) return;
+    Vector to{n.actor->position[0], n.actor->position[1], n.actor->position[2] - 50.f, 0};
+    fn::TeleportLara(player, &to);
+    Log("scenes: she was falling, or far from the friend, after the scene: put to the friend from %.0f %.0f %.0f", double(in.position[0]), double(in.position[1]), double(in.position[2]));
+#ifdef TRCOOP_AUTOTEST
+    ++g_caught;
+#endif
+}
+
 // True when the friends were told that a scene plays.
 bool Carry(const coop::SceneOrders& o, uint32_t now) {
     for (size_t i = 0; i < o.releaseCount; ++i)
@@ -191,7 +219,7 @@ void __fastcall Update(Callback*, void*) {
     const coop::SceneInput in = Input(now);
     if (g_gap.Left(in.playing, now)) { DropHeld(); pieces::PlayStopped(); }
     if (in.playing) pieces::PlayGoesOn(now);
-    if (!g_gate.follows()) { scene_looks::ForgetFriends(); scene_picture::ForgetFriends(); scene_effects::ForgetFriends(); }
+    if (!g_gate.follows()) { scene_looks::ForgetFriends(); scene_picture::ForgetFriends(); scene_props::ForgetFriends(); scene_effects::ForgetFriends(); }
     static coop::SceneOrders orders;
     g_gate.Update(in, orders);
     const bool told = Carry(orders, now);
@@ -202,6 +230,7 @@ void __fastcall Update(Callback*, void*) {
     const SceneKey scene = g_gate.scene();
     const SceneKey* next = in.playing && g_gate.follows() && !g_gate.started() ? &scene : nullptr;
     forced::Prepare(next || (in.playing && g_gate.turned()) ? &scene : nullptr, g_gate.started());
+    scene_props::Update(forced::Key(), in.playing ? forced::Lacking() : 0, now);
     forced::Update(in, g_gate.follows(), g_gate.acting(), next);
     pieces::Update(in, {forced::active(), forced::pending(), g_gate.follows() != 0});
     // The script can ask for the next scene before this one is gone.
@@ -216,10 +245,17 @@ void __fastcall Update(Callback*, void*) {
         scene_picture::GiveBack();
         scene_effects::GiveBack();
     }
+    if (!in.playing) scene_picture::ForgetBlack();
+    else {
+        using Shows = coop::BlackLeft::Shows;
+        const bool mods = lent && !forced::pending();
+        scene_picture::WatchBlack(mods ? Shows::mods : in.running ? Shows::others : Shows::nothing, forced::Starts(), Get<uint8_t>(Base() + at::kLoadingScreen) != 0);
+    }
     if (in.playing && g_peers->connected()) scene_hair::Learn();
     scene_effects::Listen(in.playing && g_peers->connected() > 0);
-    if (!in.playing || !g_gate.acting()) { scene_picture::Stopped(); scene_effects::Stopped(); }
+    if (!in.playing || !g_gate.acting()) { scene_picture::Stopped(); scene_props::Stopped(); scene_effects::Stopped(); }
     else if (const uintptr_t led = forced::Current(acted); !in.paused && SceneIsRead(led)) {  // a menu changes the picture, too
+        scene_props::Send(*g_world, *g_peers, acted, led, told);
         scene_picture::Send(*g_world, *g_peers, acted, SceneFrame(led), told);
         scene_effects::Send(*g_world, *g_peers, acted, led, told);
     }
@@ -227,7 +263,8 @@ void __fastcall Update(Callback*, void*) {
     g_droppedDead = in.dead;
 
     const uintptr_t player = LaraPlayer(), lara = LaraInstance();
-    if (!in.playing || !player || !lara) return;
+    if (!in.playing || !player || !lara) { g_net = {}; g_moved = false; return; }
+    if (g_gate.follows()) g_actor = g_gate.follows();
     if (orders.die) {
         Log("scenes: the acting player died");
         npcs::Hurt(lara, 1000000);
@@ -235,7 +272,10 @@ void __fastcall Update(Callback*, void*) {
     if (orders.move) {
         Vector to{orders.to[0], orders.to[1], orders.to[2] - 50.f, 0};  // the engine's teleport adds 50 to the height
         fn::TeleportLara(player, &to);
+        g_moved = true;
     }
+    // in.position is from before a move.
+    if (!orders.move) CatchFall(in, lent && SceneTakesPlayer(lent), player);
     scene_input::Update(*g_world, *g_peers, now, lara, g_gate.watching() != 0, g_gate.acting());
     // Watching, she goes where the acting player goes; in.position is from before a move.
     if (g_gate.watching() || orders.move || (in.running && !g_gate.loose())) g_wall.Reset();
@@ -297,7 +337,7 @@ bool Matches(const uint8_t* base) {
         {fn::RunTimedAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {fn::RunAlternateAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
-    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !SameBytes(base, signatures)) return false;
+    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_props::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
         if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
     return true;
@@ -317,6 +357,7 @@ void Publish(coop::World& world, const coop::Peers& peers, uint64_t self, const 
     g_world = &world;
     g_peers = &peers;
     g_tickThread = GetCurrentThreadId();
+    scene_props::Install();
     CallEveryUpdate(g_callback);
     g_registered = true;
 }
@@ -341,6 +382,9 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     case EventType::picture:
         if (from == g_gate.follows()) scene_picture::Receive(e.picture);
         break;
+    case EventType::props:
+        if (from == g_gate.follows()) scene_props::Receive(e.props);
+        break;
     case EventType::nodes:
         if (from == g_gate.follows()) scene_effects::Receive(e.nodes);
         break;
@@ -359,13 +403,18 @@ bool Busy() { return g_supported && InMove(LaraInstance()); }
 #ifdef TRCOOP_AUTOTEST
 coop::Cast Cast(coop::SceneKey key) { return CastOf(forced::Current(key)); }
 void Drop() { DropHeld(); }
-void Ask(uint32_t unit, uint32_t cine) {
+int Caught() { return g_caught; }
+void Ask(uint32_t unit, uint32_t cine, How how) {
     uintptr_t scene = fn::SceneReference(unit, cine);
-    uint8_t loadIfNeeded[8] = {1};
+    uint8_t loadIfNeeded[8] = {how != How::loaded};
     bool result = false;
-    g_noScript = true;
+    g_noScript = how == How::noScript;
+    const uintptr_t left = StreamOf(scene);
+    Log("scenes: asked for with %d references, stream %u, state %d, handler %08x", Get<uint8_t>(scene + 0xc), Get<uint32_t>(scene + 4),
+        left ? StreamState(left) : -1, left ? unsigned(StreamHandler(left)) : 0u);
     OnPlay(&scene, 1, loadIfNeeded, &result);
     g_noScript = false;
+    Log("scenes: the asker is told %s", result ? "yes" : "no");
     forced::Release(scene);
 }
 #endif

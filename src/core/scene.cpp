@@ -21,6 +21,7 @@ void SeeFriends(const Peers& peers, const Snapshot& local, SceneInput& in) {
         in.friends[i].id = link.peer();
         const Snapshot* remote = link.peerSnapshot(in.now, kSceneSampleMs);
         in.friends[i].present = in.playing && remote && SameArea(local, *remote) && !(remote->flags & Dead);
+        in.friends[i].busy = remote && (remote->flags & (Busy | InScene));
         if (remote) memcpy(in.friends[i].position, remote->position, sizeof remote->position);
     }
 }
@@ -89,6 +90,56 @@ ForcedStart::Do ForcedStart::Update(const ForcedInput& in) {
     if (in.listed && !loaded_) { loaded_ = true; return Do::load; }
     if (in.ready && !played_ && !owned_) { played_ = true; return Do::play; }
     return Do::nothing;
+}
+
+bool SceneNet::Step(const NetInput& in) {
+    if (!in.lives) { *this = SceneNet(); return false; }
+    if (in.scene) { const bool armed = in.taken || (armed_ && !open_); *this = SceneNet(); armed_ = armed; return false; }
+    if (!armed_) return false;
+    const bool there = in.actor && in.actor->present && !in.actor->busy;
+    const float z = in.position[2], actorZ = there ? in.actor->position[2] : 0;
+    const bool first = !open_;
+    if (first) { open_ = true; openedAt_ = stoodAt_ = in.now; }
+    if (first || in.now - sampleAt_ >= kNetSettleMs) {
+        falls_ = !first && z_ - z > kNetFall;
+        calm_ = !first && there && sawActor_ && fabsf(actorZ - actorZ_) < kNetCalm;
+        sampleAt_ = in.now;
+        z_ = z;
+        actorZ_ = actorZ;
+        sawActor_ = there;
+    }
+    const uint32_t age = in.now - openedAt_;
+    if (age < kNetSettleMs) return false;
+    if (age > kNetMs || in.climbs || tries_ == kNetTries) { armed_ = false; return false; }
+    bool far = false;
+    if (there && age <= kNetFarMs) {
+        const float dx = in.actor->position[0] - in.position[0], dy = in.actor->position[1] - in.position[1], dz = actorZ - z;
+        far = dx * dx + dy * dy + dz * dz > kNetNear * kNetNear;
+    }
+    if (in.stands) {
+        stoodAt_ = in.now;
+        if (!far) { armed_ = false; return false; }
+    }
+    if (!(far || (falls_ && in.now - stoodAt_ >= kNetFallMs)) || !calm_ || (tries_ && in.now - movedAt_ < kNetAgainMs)) return false;
+    ++tries_;
+    movedAt_ = stoodAt_ = sampleAt_ = in.now;
+    z_ = actorZ_ = actorZ;
+    falls_ = false;
+    return true;
+}
+
+bool BlackLeft::Step(uint32_t now, Shows scene, uint32_t starts, uint32_t covers, bool loading) {
+    const bool begins = scene == Shows::others || (scene == Shows::mods && (!listens_ || starts != starts_));
+    const bool comes = !known_ || covers != seen_;
+    if (comes) left_ = known_ && (scene == Shows::mods || (listens_ && scene == Shows::nothing && now - endedAt_ <= kBlackLateMs)) ? covers : 0;
+    known_ = true;
+    seen_ = covers;
+    if (scene == Shows::mods) { listens_ = true; starts_ = starts; endedAt_ = now; }
+    if (scene == Shows::others) listens_ = false;
+    // One that comes with the next scene is that scene's.
+    if (!left_ || !((begins && !comes) || now - endedAt_ >= kBlackWaitMs) || loading) return false;
+    left_ = seen_ = 0;
+    return true;
 }
 
 void LayerLoan::Begin(uint32_t unit, int count, const LayerSet& own, const LayerSet& loaded, const LayerSet& theirs) {

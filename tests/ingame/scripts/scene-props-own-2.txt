@@ -1,0 +1,6 @@
+# After scene-props-own.txt, with run.ps1 -GoOn.
+wait 3000
+until scene = 0 200000
+expect has-radio = 1
+expect stand-ins = 0
+expect radios = 2

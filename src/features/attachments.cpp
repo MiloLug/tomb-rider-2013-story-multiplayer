@@ -43,13 +43,6 @@ uintptr_t Address(void* instance) { return reinterpret_cast<uintptr_t>(instance)
 uintptr_t Hierarchy(uintptr_t instance) { return fn::LinkPart(instance); }
 bool Rig(uintptr_t instance, animation::Rig& out) { return animation::ReadRig(ReadBytes, nullptr, uint32_t(Base()), uint32_t(instance), out); }
 
-// Of a thing that can hang on somebody: birth and removal of a player, or of what wears costumes, change the game's
-// own player, and the engine writes through a null pointer at the birth of a disabled object.
-bool Harmless(uint32_t object) {
-    constexpr uint32_t kPlayer = 0x8, kEnemy = 0x10, kVehicle = 0x20, kDisabled = 0x2000, kPerson = 0x400000;
-    const uint32_t data = object ? Get<uint32_t>(object) : 0;
-    return data && !(Get<uint32_t>(data + 4) & (kPlayer | kEnemy | kVehicle | kDisabled | kPerson)) && !Get<uint8_t>(data + 0x30);
-}
 // The engine looks markers up, but takes the number of a bone as it is.
 bool HasPlace(uintptr_t instance, coop::LinkKind kind, uint16_t place) {
     animation::Rig rig;
@@ -180,6 +173,12 @@ bool Make(Part& part, const coop::GearEntry& entry, uintptr_t model, int streamI
 }
 
 }  // namespace
+
+bool Harmless(uint32_t object) {
+    constexpr uint32_t kPlayer = 0x8, kEnemy = 0x10, kVehicle = 0x20, kDisabled = 0x2000, kPerson = 0x400000;
+    const uint32_t data = object ? Get<uint32_t>(object) : 0;
+    return data && !(Get<uint32_t>(data + 4) & (kPlayer | kEnemy | kVehicle | kDisabled | kPerson)) && !Get<uint8_t>(data + 0x30);
+}
 
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {

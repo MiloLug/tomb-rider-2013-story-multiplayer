@@ -7,6 +7,7 @@
 #include "features/scene_looks.h"
 #include "features/scene_models.h"
 #include "features/scene_picture.h"
+#include "features/scene_props.h"
 #include "platform/log.h"
 
 namespace forced {
@@ -26,7 +27,7 @@ coop::SceneKey g_preparedKey;
 uint32_t g_forcedBegun, g_forcedStopped, g_forcedMissing;
 uint32_t g_gone;  // a bit per actor of the scene
 #endif
-constexpr int kPrepared = 4;  // state of a stream
+uint32_t g_playedStream;  // of the last scene the mod played to its end
 int g_forcedObjects[32];
 size_t g_forcedObjectCount;
 
@@ -36,19 +37,29 @@ uintptr_t HandlerOf(uintptr_t scene) {
     const uintptr_t handler = stream ? StreamHandler(stream) : 0;
     return handler && handler == SceneHandler() ? handler : 0;
 }
+// After its last frame a scene's stream stays until the sound has run out. Loading and playing the scene do nothing meanwhile.
+bool DropLeftover(uintptr_t scene) {
+    const uintptr_t stream = StreamOf(scene);
+    if (!stream || StreamState(stream) < kStreamPlays || StreamHandler(stream)) return false;
+    Log("scenes: the last play of scene %u:%u is dropped, state %d", Get<uint32_t>(scene + 8), Get<uint32_t>(scene), StreamState(stream));
+    fn::StopScene(Get<uint32_t>(scene + 4));
+    return true;
+}
 // Without `waits` it takes the place of a scene that plays or is about to.
 void Read(uintptr_t scene, bool waits) {
+    DropLeftover(scene);
     if (!StreamOf(scene)) fn::LoadScene(scene, waits);
 }
 // Another scene is loaded and not yet played, by a script that would find it gone.
 bool OtherWaits() {
     const uintptr_t handler = SceneHandler(), stream = handler ? Get<uint32_t>(handler + 4) : 0;
     const int state = stream ? StreamState(stream) : 0;
-    return (state == 3 || state == kPrepared) && handler != HandlerOf(g_prepared);
+    return (state == 3 || state == kStreamReady) && handler != HandlerOf(g_prepared);
 }
 // Read and buffered: played now, it takes its actors with the next update, and those have to be there.
 bool CanPlay(uintptr_t handler, uint32_t now) {
-    return SceneIsRead(handler) && StreamState(StreamOf(g_forcedScene)) == kPrepared && fn::SceneCanPlay(handler) &&
+    const scene_props::Question asks(Get<uint32_t>(g_forcedScene + 4));
+    return SceneIsRead(handler) && StreamState(StreamOf(g_forcedScene)) == kStreamReady && fn::SceneCanPlay(handler) &&
            scene_models::Ready(handler, now) && pieces::Ready(now) && clothes::Ready(now);
 }
 // Except Lara and what she holds.
@@ -102,6 +113,7 @@ void EndForced(bool stop) {
 #endif
         fn::StopScene(Get<uint32_t>(g_forcedScene + 4));
     }
+    g_playedStream = stop || g_forced.owned() ? 0 : Get<uint32_t>(g_forcedScene + 4);
     Release(g_forcedScene);
     for (size_t i = 0; i < g_forcedObjectCount; ++i) fn::DropObject(g_forcedObjects[i]);
     g_forcedScene = 0;
@@ -111,12 +123,20 @@ void EndForced(bool stop) {
 
 }  // namespace
 
+uintptr_t Lacking() { return g_forced.active() && !g_forced.owned() ? g_forcedScene : 0; }
 void Release(uintptr_t scene) { fn::DropScene(scene); }
+
+void MakeRoom(uintptr_t scene, bool loadIfNeeded) {
+    if (!g_playedStream || Get<uint32_t>(scene + 4) != g_playedStream) return;
+    if (DropLeftover(scene) && !loadIfNeeded) fn::LoadScene(scene, false);
+}
 
 // The game asks this until the scene is prepared, and once more before the first frame takes its actors: a scene
 // refused then reads its frames from the wrong place ever after.
 bool __fastcall OnReadyToPlay(void* self, void*) {
     const uintptr_t handler = reinterpret_cast<uintptr_t>(self);
+    const uintptr_t mods = Lacking();
+    const scene_props::Question asks(mods && handler == HandlerOf(mods) ? Get<uint32_t>(mods + 4) : 0);
     const bool ready = fn::SceneCanPlay(handler);
     // Alone the game plays as it is.
     if (!ready || GetCurrentThreadId() != g_thread || !(g_friends || g_forced.pending())) return ready;
@@ -151,7 +171,7 @@ void Prepare(const coop::SceneKey* key, bool plays) {
 
 void HandToScript(coop::SceneKey key) {
     if (g_forced.HandToScript(key)) EndForced(true);
-    if (g_forced.owned()) { scene_looks::GiveBack(); scene_picture::GiveBack(); scene_effects::GiveBack(); }
+    if (g_forced.owned()) { scene_picture::ForgetBlack(); scene_looks::GiveBack(); scene_picture::GiveBack(); scene_effects::GiveBack(); }
 }
 
 void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::SceneKey* next) {
@@ -214,6 +234,7 @@ uintptr_t Current(coop::SceneKey key) {
 uintptr_t Playing(coop::SceneKey key) { return g_forced.active() && !g_forced.owned() && key == g_key ? HandlerOf(g_forcedScene) : 0; }
 coop::SceneKey Key() { return g_key; }
 bool pending() { return g_forced.pending(); }
+uint32_t Starts() { return g_starts; }
 
 #ifdef TRCOOP_AUTOTEST
 Counts Counted() { return {g_forcedBegun, g_forcedStopped, g_forcedMissing}; }

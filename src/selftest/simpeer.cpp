@@ -60,6 +60,7 @@ struct Friend {
     int swaps = 0;
     coop::PictureEvent picture{};
     coop::NodesEvent nodes{};
+    coop::PropsEvent props{};
     coop::SkinEvent skin{};
     coop::PiecesEvent pieces{};  // of the local player's level
     bool asks = false, askDue = false, inScene = false, wasDead = false, locked = false;  // asks: the gate is in use
@@ -278,6 +279,7 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
                 if (e.type == coop::EventType::looks && m.from == g_self) f.looks = int(e.looks.count);
                 if (e.type == coop::EventType::swaps && m.from == g_self) f.swaps = int(e.swaps.count);
                 if (e.type == coop::EventType::picture && m.from == g_self) f.picture = e.picture;
+                if (e.type == coop::EventType::props && m.from == g_self) f.props = e.props;
                 if (e.type == coop::EventType::nodes && m.from == g_self) f.nodes = e.nodes;
                 if (e.type == coop::EventType::skin && m.from == g_self) f.skin = e.skin;
                 if (e.type == coop::EventType::pieces && m.from == g_self) f.pieces = e.pieces;
@@ -379,6 +381,7 @@ int Swaps() { return g_friend ? g_friend->swaps : 0; }
 int Looks() { return g_friend ? g_friend->looks : 0; }
 const coop::SkinEvent& Skin() { static const coop::SkinEvent kNone{}; return g_friend ? g_friend->skin : kNone; }
 const coop::NodesEvent& Nodes() { static const coop::NodesEvent kNone{}; return g_friend ? g_friend->nodes : kNone; }
+const coop::PropsEvent& Props() { static const coop::PropsEvent kNone{}; return g_friend ? g_friend->props : kNone; }
 const coop::PictureEvent& Picture() { static const coop::PictureEvent kNone{}; return g_friend ? g_friend->picture : kNone; }
 coop::ScenePhase LastPhase() { return g_friend ? g_friend->phase : coop::ScenePhase{}; }
 

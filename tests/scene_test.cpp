@@ -49,7 +49,7 @@ struct Net {
         for (int j = 0; j < players; ++j) {
             if (j == i) continue;
             in.friends[slot++] = {m[j].linked && me.linked ? m[j].id : 0, m[j].linked && me.linked && !m[j].dead && m[j].playing && m[j].area == me.area,
-                                  {shown[j][0], shown[j][1], shown[j][2]}};
+                                  {shown[j][0], shown[j][1], shown[j][2]}, false};
         }
         return in;
     }
@@ -1244,6 +1244,95 @@ static void Picture() {
     const PictureEntry a{9, 1, 500, 0, 3, 0, 10, {}}, b{9, 1, 20, 0, 3, 0, 250, {}}, c{9, .5f, 20, 0, 3, 0, 250, {}};
     CHECK(SamePicture(a, b) && !SamePicture(b, c));
 }
+static void NetCatchesHer() {
+    struct Try { bool taken, stands; float fall, far; bool present, busy, climbs; };
+    // How often she is put to the friend within 15 s after a scene of 1 s, standing or falling as told until then.
+    const auto moves = [](Try t, bool standsAfter, uint32_t* first) {
+        SceneNet net;
+        SceneFriend actor{1, t.present, {t.far, 0, 0}, t.busy};
+        float z = 0;
+        int n = 0;
+        for (uint32_t now = 1000; now < 17000; now += 50) {
+            const bool scene = now < 2000;
+            if (!scene && !t.stands && !(n && standsAfter)) z -= t.fall;
+            NetInput in{now, true, scene, scene && t.taken, t.stands || (n && standsAfter), t.climbs, {n ? t.far : 0, 0, z}, &actor};
+            if (net.Step(in)) { if (!n++) *first = now; z = 0; }
+        }
+        return n;
+    };
+    uint32_t at = 0;
+    CHECK(moves({true, true, 0, 100, true, false, false}, true, &at) == 0);    // stands close
+    CHECK(moves({true, false, 40, 100, true, false, false}, true, &at) == 1 && at >= 2500 && at < 3500);
+    CHECK(moves({true, false, 40, 100, true, false, false}, false, &at) == kNetTries);
+    CHECK(moves({true, true, 0, 5000, true, false, false}, true, &at) == 1);   // left behind
+    CHECK(moves({false, false, 40, 100, true, false, false}, true, &at) == 0);  // the scene left her alone
+    CHECK(moves({true, false, 40, 100, false, false, false}, true, &at) == 0);
+    CHECK(moves({true, false, 40, 100, true, true, false}, true, &at) == 0);
+    CHECK(moves({true, false, 40, 100, true, false, true}, true, &at) == 0);
+    CHECK(moves({true, false, 0, 100, true, false, false}, true, &at) == 0);   // swims
+    CHECK(moves({true, false, 10, 100, true, false, false}, true, &at) == 0);  // and dives
+    // She walks away on her own afterwards, and jumps off somewhere.
+    SceneNet net;
+    SceneFriend actor{1, true, {0, 0, 0}, false};
+    bool moved = false;
+    for (uint32_t now = 1000; now < 12000; now += 50) {
+        const float x = now < 3000 ? 0 : float(now - 3000);
+        moved |= net.Step({now, true, now < 2000, now < 2000, now < 5000, false, {x, 0, now < 5000 ? 0 : -float(now - 5000)}, &actor});
+    }
+    CHECK(!moved);
+    // The friend is in the next scene at first, and she walks away from it; or she is far away, but back before she can be put there.
+    for (const bool busy : {true, false}) {
+        net = SceneNet();
+        for (uint32_t now = 1000; now < 14000; now += 50) {
+            actor.busy = busy && now < 3200;
+            if (!busy) actor.position[2] = float(now);  // never at rest
+            const float x = busy ? (now < 2000 ? 0.f : float(now - 2000) / 1.5f) : (now < 3000 ? 700.f : 0.f);
+            moved |= net.Step({now, true, now < 2000, now < 2000, true, false, {x, 0, busy ? 0.f : float(now)}, &actor});
+        }
+    }
+    CHECK(!moved);
+}
+static void BlackIsTakenOff() {
+    using Shows = BlackLeft::Shows;
+    // The script puts it on in the scene, or a moment after, and nobody takes it off.
+    for (uint32_t onAt : {5000u, 6900u}) {
+        BlackLeft b;
+        uint32_t offAt = 0;
+        for (uint32_t t = 1000; t <= 12000; t += 100) {
+            const bool on = t >= onAt && !offAt;
+            if (b.Step(t, t >= 2000 && t <= 6000 ? Shows::mods : Shows::nothing, 1, on ? 1273 : 0, false)) { CHECK(!offAt); offAt = t; }
+        }
+        CHECK(offAt == 9000);
+    }
+    // on: when it comes, gone: when a script takes it off, next: when another scene starts
+    const auto offAt = [](uint32_t on, uint32_t gone, uint32_t next, Shows what, bool loading) {
+        BlackLeft b;
+        for (uint32_t t = 1000; t <= 12000; t += 100) {
+            const bool first = t >= 2000 && t <= 6000, second = next && t >= next;
+            if (b.Step(t, first ? Shows::mods : second ? what : Shows::nothing, second ? 2 : 1, t >= on && t < gone ? 1273 : 0, loading)) return t;
+        }
+        return 0u;
+    };
+    constexpr uint32_t kNever = ~0u;
+    CHECK(offAt(1500, kNever, 0, Shows::nothing, false) == 0);   // the level's own, from before
+    CHECK(offAt(7100, kNever, 0, Shows::nothing, false) == 0);   // and from after
+    CHECK(offAt(5000, 8900, 0, Shows::nothing, false) == 0);
+    CHECK(offAt(5000, kNever, 7000, Shows::mods, false) == 7000);
+    CHECK(offAt(5000, kNever, 6100, Shows::mods, false) == 6100);  // no frame between the two
+    CHECK(offAt(5000, kNever, 7000, Shows::others, false) == 7000);
+    CHECK(offAt(5000, kNever, 0, Shows::nothing, true) == 0);
+    CHECK(offAt(2000, kNever, 0, Shows::nothing, false) == 9000);  // with the first frame
+    CHECK(offAt(6500, kNever, 6500, Shows::others, false) == 0);     // comes with the next scene
+    CHECK(offAt(6500, kNever, 6500, Shows::mods, false) == 0);
+    BlackLeft b;
+    b.Step(0, Shows::mods, 1, 0, false);
+    b.Step(100, Shows::mods, 1, 1273, false);
+    CHECK(b.left() == 1273);
+    b.Step(200, Shows::mods, 1, 1274, false);
+    CHECK(b.left() == 1274);
+    b.Forget();
+    CHECK(!b.Step(9000, Shows::nothing, 1, 1274, false) && !b.left());
+}
 static void PictureByFrame() {
     constexpr SceneKey kIt{49, 2}, kNext{49, 3};
     static PictureQueue queue;
@@ -1347,6 +1436,8 @@ int main(int argc, char** argv) {
     Clothes();
     Looks();
     Picture();
+    NetCatchesHer();
+    BlackIsTakenOff();
     PictureByFrame();
     Plays();
     Home();

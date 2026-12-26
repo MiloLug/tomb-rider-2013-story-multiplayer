@@ -293,6 +293,19 @@ static void EventWire() {
     BAD(b.skin.bones = kSkinBones + 1);
     m.skin.bones = kSkinBones;
     CHECK(Valid(m) && EventSize(m) <= 1012);
+    m = {}; m.type = EventType::props; m.props = {5, 1, 0, 0, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16);  // nothing in her hands any more
+    m.props.count = 2; m.props.entries[0] = {0, 17, 0, 0, {}}; m.props.entries[1] = {~0ull, 66, 1, 6, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 16 && !Valid(m, -16) && !Valid(m, 16));
+    BAD(b.props.count = kPropMax + 1);
+    BAD(b.props.unit = 0x10000);
+    BAD(b.props.cine = 0x10000);
+    BAD(b.props.reserved = 1);
+    BAD(b.props.entries[1].object = 0);
+    BAD(b.props.entries[1].model = 0x80);
+    BAD(b.props.entries[1].thing = 7);
+    BAD(b.props.entries[1].thing = 0);  // the same one twice
+    BAD(b.props.entries[1].reserved[3] = 1);
     m = {}; m.type = EventType::nodes; m.nodes = {49, 0, 0, 0, {}};
     CHECK(Valid(m) && EventSize(m) == 8 + 16);
     m.nodes.count = 2;

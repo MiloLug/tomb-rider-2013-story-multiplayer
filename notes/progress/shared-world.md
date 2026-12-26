@@ -237,6 +237,27 @@ A scene's own script can play the node the friend told of; that ends the lent pl
 
 Not tested: a real controller; rumble at the end of a scene, at the hand-over to the own script and at a level change (the same function ends it as in the cases above); the hand-over with a real script of a level; two real games.
 
+### Things in Lara's hands, the black that stays, and the net, protocol 15
+
+How it works: [architecture](../dev-context/architecture.md#shared-world), from "Things in Lara's hands" on. Slot 2, scripts in `tests/ingame/scripts/`, the friend is simulated. A broken copy is the same build with one line changed or taken out.
+
+| Question | Result | Run | Broken copies that fail |
+|---|---|---|---|
+| Scene 5:1 needs the radio, told 2 s late, and 2:0 the bow; Lara owns neither (`scene-props.txt`) | pass. Both are in her hands in the pictures, and she owns neither afterwards | `20261226-162016` | no stand-ins: given up, `20261226-162521` |
+| Save while the stand-in is in her hands, game ended in the scene, start from that save (`scene-props-cut-off.txt`, then `-2` with `-GoOn`) | pass: she owns no radio, and the only one in the level is the level's own | `20261226-180140`, `20261226-180515` | stand-in not marked as kept from saves: a second radio is there after the start, `20261226-172409`, `20261226-172739` |
+| Her own story hands her the radio in the middle of the scene (`scene-props-own.txt`, then `-2`) | pass: she keeps it, also in the save; the stand-in goes | `20261226-180812`, `20261226-181212` | |
+| An object this game cannot make; the friend hangs up; Lara dies; the level goes (`scene-props-ends.txt`) | pass: the first is given up after 10 s, no stand-in is left after the others | `20261226-143411`, `20261226-175104` | |
+| Black at the end of 57:3, then 57:4 (`scene-black.txt`) | pass: gone 3 s after the scene | `20261226-171345` | never taken off `20261226-142016` |
+| A black of the level's own from before or after the scene (`scene-black-own.txt`) | pass: stays | `20261226-174656` | every black taken off `20261226-142422` |
+| A scene asked for again within seconds, by the mod and by the own script (`scene-twice.txt`) | pass | `20261226-170840` | `20261226-132202`, `20261226-132741` |
+| Lara falls after a scene and after a start that was given up; she stands near, walks and jumps on her own; the friend has no ground (`scene-net.txt`) | pass: put to the friend; left alone; put there three times, then no more | `20261226-175559` | no net `20261226-163911`, `20261226-171930`; falling not seen `20261226-173608` |
+
+The net's limit: [entry 55](../dev-context/cutscene-oddities.md).
+
+At the end of 2:0 the watcher's screen says that a bow was received, although she has none afterwards. What shows that line was not looked into.
+
+Not tested: the axe, torch, machine gun, shotgun and pistol as stand-ins; a black with a real script of the story behind it; two real games.
+
 ## What a scene costs
 
 No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).

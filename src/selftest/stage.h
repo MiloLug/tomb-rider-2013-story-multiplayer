@@ -3,6 +3,7 @@
 #include "core/scene.h"
 #include "core/snapshot.h"
 #include "core/world.h"
+#include "features/scenes.h"
 
 // What the game tests share: where Lara stands, the test's enemy, the level's scene and the simulated friend.
 namespace stage {
@@ -32,7 +33,7 @@ bool PutMirror();    // gives the friend the test's enemy, picked or made; false
 bool PickScene();    // finds the level and its scenes; false while it has none
 bool LevelGone();    // she has walked on, and the game has dropped that level: no ground is left around home
 extern uint32_t sceneCount;
-void AskFor(uint32_t cine);                            // the scene alone, whatever pieces are shown; see scenery::Play
+void AskFor(uint32_t cine, scenes::How how = scenes::How::noScript);  // the scene alone, whatever pieces are shown; see scenery::Play
 void Tell(coop::ScenePhase phase, uint32_t cine);      // the friend about a scene this level does not have
 void PlaceFriend(float x, float y);                    // from Lara
 // The friend about a scene, with the pieces it has for it. at: where it acts, by default on Lara's place.

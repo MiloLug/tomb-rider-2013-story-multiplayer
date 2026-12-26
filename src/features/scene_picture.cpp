@@ -38,6 +38,8 @@ bool g_told;  // g_sent is of the scene that runs
 uint32_t g_last[kPictureKinds][kPicturePriorities];  // the block a script had on, to tell its fade-out
 uint32_t g_shownAt;
 DWORD g_thread;
+coop::BlackLeft g_black[kPicturePriorities];
+constexpr float kBlackOut = .5f;
 
 uintptr_t Set() {
     const uintptr_t render = Get<uint32_t>(Base() + at::kPicture);
@@ -167,6 +169,17 @@ void Follow(uintptr_t set, PictureSlot* slot, size_t kind, size_t priority, Plac
     if (kind == coop::kPictureFocus && place.loan.active() && place.shown.block) Aim(slot, priority);
 }
 
+// A record of colours that leaves nothing of the picture: its curve gives every brightness the same value.
+uint32_t Covers(const PictureSlot& own) {
+    constexpr size_t kColour = 0, kUsesCurve = 0x30, kCurve = 0x48, kSteps = 256;
+    static_assert(kBytes[kColour] >= kCurve + kSteps * sizeof(float), "the engine's layout");
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&own);
+    if (!own.block || !own.on || own.target <= 0 || !bytes[kUsesCurve]) return 0;
+    const auto* curve = reinterpret_cast<const float*>(bytes + kCurve);
+    for (size_t i = 1; i < kSteps; ++i) if (curve[i] != curve[0]) return 0;
+    return own.block;
+}
+
 struct Slot { uint32_t slot, original; void* replacement; };
 const Slot kSlots[] = {
     {slot::kPictureOn, fn::RunPictureOn.rva, reinterpret_cast<void*>(&OnNode<fn::RunPictureOn.rva>)},
@@ -214,6 +227,26 @@ void GiveBack() {
     g_heard.Clear(g_key);
     Log("scenes: the own picture is back");
 }
+
+void WatchBlack(coop::BlackLeft::Shows scene, uint32_t starts, bool loading) {
+    const uintptr_t set = Set();
+    for (size_t p = 0; set && p < kPicturePriorities; ++p) {
+        PictureSlot* slot = SlotAt(set, 0, p);
+        if (!slot) continue;
+        Place& place = g_places[0][p];
+        SeeOthers(slot, place);
+        const PictureSlot& own = place.loan.active() ? *place.loan.own() : *slot;
+        const uint32_t before = g_black[p].left();
+        if (g_black[p].Step(GetTickCount(), scene, starts, Covers(own), loading)) {
+            Log("scenes: block %u, which covers the picture since the friend's scene, is taken off", before);
+            AsOwn([&] { fn::ReleasePicture(set, kBlackOut, 0, 0, int(p)); });
+        } else if (g_black[p].left() != before) {
+            if (before) Log("scenes: block %u no longer covers the picture", before);
+            else Log("scenes: block %u covers the picture in the friend's scene", g_black[p].left());
+        }
+    }
+}
+void ForgetBlack() { for (auto& black : g_black) black.Forget(); }
 
 void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey key, int frame, bool again) {
     static coop::EventMessage m;

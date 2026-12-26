@@ -1,0 +1,44 @@
+# A scene is asked for again within seconds of its end, while the game still keeps what is left of the last play: by the
+# mod after the mod, then by the level's own script after the mod, with loading and as a script that has loaded it itself.
+# The scene has nobody but Lara, so that the own script's call needs no actors. The friend's second start is not shown
+# here: a scene once seen is not shown again.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+level vh_chasm_to_hub_connector
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+wait 2500
+mark
+friend-scene 0
+until scene = 1 40000
+until scene = 0 60000
+friend-scene-ends
+friend-leaves
+wait 1500
+note THE MOD AGAIN
+ask-scene-now 0
+until scene = 1 4000
+until scene-frame > 30 20000
+expect +given-up = 0
+until scene = 0 60000
+wait 1000
+note OWN SCRIPT, LOADS
+ask-scene-now 0 1
+until scene = 1 4000
+until scene-frame > 30 20000
+until scene = 0 60000
+wait 1000
+note THE MOD AGAIN
+ask-scene-now 0
+until scene = 1 4000
+until scene = 0 60000
+wait 1000
+note OWN SCRIPT, LOADED BEFORE
+ask-scene-now 0 2
+until scene = 1 4000
+until scene-frame > 30 20000

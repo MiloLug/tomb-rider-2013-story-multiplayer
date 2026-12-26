@@ -1,0 +1,53 @@
+# Scenes with a thing in Lara's hands that she does not own here: the radio in 5:1, the bow in 2:0. She holds the one of the
+# friend's game for the scene, and owns nothing more afterwards.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+note THIS GAME ACTS: THE FRIEND HEARS OF HER PISTOL
+ask-scene 0
+until scene = 1 20000
+until friend-seen-props = 1 5000
+expect stand-ins = 0
+until scene = 0 90000
+until own-input = 1 15000
+level oceanvista
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+expect has-radio = 0
+mark
+note RADIO, TOLD LATE
+friend-scene 1
+wait 2000
+expect scene = 0
+friend-holds 0 17
+until scene = 1 9000
+until scene-frame > 30 20000
+expect stand-ins-taken = 1
+expect has-radio = 0
+until scene = 0 90000
+friend-scene-ends
+until stand-ins = 0 3000
+expect has-radio = 0
+expect +given-up = 0
+until own-input = 1 15000
+level ac_forest
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+expect has-bow = 0
+note BOW
+friend-scene 0
+friend-holds 6 15
+until scene = 1 12000
+until scene-frame > 30 20000
+expect stand-ins-taken = 1
+until scene = 0 90000
+friend-scene-ends
+until stand-ins = 0 3000
+expect has-bow = 0
+expect +given-up = 0

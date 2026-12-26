@@ -63,6 +63,7 @@ int Swaps();  // swapped materials it was told of last
 const coop::SkinEvent& Skin();  // the latest uneven one of an actor
 int Looks();  // actors in the latest message about how the local player's scene looks
 const coop::NodesEvent& Nodes();  // the latest about what scripts have done to the actors
+const coop::PropsEvent& Props();      // and about what Lara holds in it
 const coop::PictureEvent& Picture();  // the latest about how the local player's scene looks
 coop::ScenePhase LastPhase();       // of the local player's scene messages
 

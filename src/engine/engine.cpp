@@ -32,6 +32,11 @@ void KeepFromSave(uintptr_t instance) {
     if (component) *reinterpret_cast<uint32_t*>(component + 0x38) |= 0x400;
 }
 
+bool LaraStands() {
+    const uintptr_t player = LaraPlayer();
+    return player && (Get<uint8_t>(player + 0x2199) || (Get<uint8_t>(player + 0xba1) && InstanceOf(Get<uint64_t>(player + 0xb90))));
+}
+
 uint8_t* KeptSave(size_t& size) {
     const uintptr_t save = Get<uint32_t>(Base() + at::kKeptSave);
     size = save ? Get<uint32_t>(save + 0x2148) : 0;

@@ -1,0 +1,62 @@
+# After a friend's scene, and after a start that is given up, Lara is falling: she is put to the friend. Where she stands
+# close to the friend, or walks and jumps on her own, she is left alone. Where there is no ground at the friend, it ends after
+# three times.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+level ac_forest
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+expect stands = 1
+mark
+note A START THAT IS GIVEN UP: THE BOW IS NOT TOLD
+friend-scene 0
+until +given-up = 1 13000
+friend-scene-ends
+until own-input = 1 15000
+place 0 0 2500
+until +caught = 1 6000
+until stands = 1 4000
+expect alive = 1
+expect +caught = 1
+wait 6000
+note A SCENE THAT ENDS WITH HER ON THE GROUND
+friend-at 0 0
+friend-scene 1
+until scene = 1 40000
+until scene = 0 60000
+place 0 0
+friend-scene-ends
+until own-input = 1 15000
+mark
+press 116
+walk 90 1000
+wait 8000
+expect +caught = 0
+note A SCENE, THEN SHE FALLS
+place 0 0
+friend-at 0 0
+friend-scene 2
+until scene = 1 40000
+until scene = 0 100000
+friend-scene-ends
+place 0 0 2500
+until +caught = 1 6000
+until stands = 1 4000
+expect alive = 1
+until own-input = 1 15000
+note NO GROUND AT THE FRIEND
+place 0 0
+friend-at 0 0 8000
+mark
+friend-scene 3
+until +given-up = 1 13000
+friend-scene-ends
+until +caught = 3 12000
+until stands = 1 15000
+wait 3000
+expect +caught = 3

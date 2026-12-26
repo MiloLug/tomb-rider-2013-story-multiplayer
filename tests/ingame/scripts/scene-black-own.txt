@@ -1,0 +1,41 @@
+# A black that the level's own script puts on before a friend's scene, or after it, stays; one put on during the scene goes.
+# In many scenes the own scripts take such a block off, or put another in its place; in this one they do not.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+level vh_main
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+picture-slot 0 1
+own-picture 1274 1
+wait 1500
+expect picture-block = 1274
+friend-scene 3
+until scene = 1 40000
+until scene-frame > 60 20000
+expect picture-block = 1274
+until scene = 0 60000
+friend-scene-ends
+wait 6000
+expect picture-block = 1274
+own-picture 1274 0
+wait 1000
+expect picture-block = 0
+place 0 0
+friend-at 0 0
+friend-scene 5
+until scene = 1 40000
+until scene-frame > 60 20000
+own-picture 1274 1
+until scene = 0 90000
+friend-scene-ends
+expect picture-block = 1274
+until picture-block = 0 4500
+wait 1000
+own-picture 1274 1
+wait 6000
+expect picture-block = 1274

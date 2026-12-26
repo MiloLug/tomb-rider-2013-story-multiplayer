@@ -90,6 +90,7 @@ constexpr Thiscall<int(uintptr_t health, int change, bool, void*, bool)> ChangeH
 constexpr Thiscall<void(uintptr_t health, int)> PutHitPoints{0x1d7420};
 constexpr Cdecl<bool(uintptr_t instance)> IsStruggling{0x5393b0};
 constexpr Cdecl<uintptr_t(uintptr_t instance)> StruggleOf{0x535350};
+constexpr Thiscall<uintptr_t(uintptr_t player)> MarkupHeld{0x569df0};  // the ledge, pole or rope she holds on to
 constexpr Cdecl<void(uintptr_t player, Vector*)> TeleportLara{0x58e9c0};
 
 // Scenes. A reference is what scripts hold; the handler plays one.
@@ -99,6 +100,7 @@ constexpr Thiscall<bool(uintptr_t reference, bool waits)> LoadScene{0x18e0a0};
 constexpr Thiscall<bool(uintptr_t reference, bool loadIfNeeded)> PlayScene{0x195a90};
 constexpr Cdecl<uintptr_t(uint32_t stream)> SceneStream{0x2f0b20};
 constexpr Cdecl<void(uint32_t stream)> StopScene{0x2f0d50};
+constexpr Cdecl<uintptr_t(int id, int thing)> SceneThing{0x3c3ca0};  // of Lara, id -1: what she holds, or herself
 constexpr Cdecl<bool()> AnySceneRuns{0x1137d0};
 constexpr Thiscall<bool(uintptr_t handler)> SceneFramesOver{0x113480}, SceneMovesLara{0x115be0}, SceneCanPlay{0x117550};
 constexpr Cdecl<void(void* self, int argc, uint8_t* args, void* result)> ScriptPlaysScene{0x6f2c30};
@@ -114,6 +116,7 @@ constexpr Thiscall<void(void* node, int message, void* data)> RunAddAbility{0x4a
 constexpr Cdecl<uintptr_t(uint32_t id)> ResourceData{0x28bce0};  // of a loaded block of values, else 0
 constexpr Thiscall<void(uintptr_t set, const void* block, uint32_t id, uintptr_t target, uint32_t bone, float seconds, int ease, int priority, const char*)>
     ApplyPicture{0x616860};
+constexpr Thiscall<void(uintptr_t set, float seconds, int ease, int kind, int priority)> ReleasePicture{0x2fc050};
 
 // Effects of an instance: emitters of sparks, smoke, blood, and lights. Each has the number of a group, by which it can be ended.
 // data: of an entry of a list of effects.
@@ -155,7 +158,6 @@ constexpr Thiscall<bool(uintptr_t inventory, int object, uint32_t count, int, bo
 constexpr Thiscall<int(void* pad)> PadMotors{0x14a670};
 constexpr Thiscall<int(void* pad, int motor)> PadMotorKind{0x14a5a0};
 constexpr Thiscall<void(void* pad, int motor, float strength)> SetPadMotor{0x14ebd0};
-constexpr Thiscall<void(uintptr_t set, float seconds, int ease, int kind, int priority)> ReleasePicture{0x2fc050};
 constexpr Cdecl<int(int group, int allowed, bool)> LimitActions{0x1493f0};
 constexpr Thiscall<bool(uintptr_t save, int id)> IsGoneForGood{0x296430};
 constexpr Cdecl<uintptr_t(uint32_t slot)> SlotProgress{0x296f80};
@@ -167,7 +169,6 @@ constexpr Cdecl<uintptr_t()> MarkupLists{0x308570};
 constexpr Thiscall<Vector*(uintptr_t markup, Vector* out, int segment)> MarkupFacing{0x309080};
 constexpr Thiscall<bool(uintptr_t markup, int segment, Vector* from, Vector* to)> MarkupSegment{0x309f00};
 constexpr Thiscall<bool(uintptr_t markup)> MarkupIsOn{0x30be60};
-constexpr Thiscall<uintptr_t(uintptr_t player)> MarkupHeld{0x569df0};
 constexpr Cdecl<void(char* name, uintptr_t levelState, int how, bool)> LeaveForLevel{0x33fa70};
 constexpr Thiscall<int(uintptr_t inventory)> WeaponInHand{0x43e780};
 constexpr Thiscall<uint32_t*(uintptr_t inventory, uint32_t* out)> AmmoKind{0x442620};
@@ -239,6 +240,7 @@ constexpr uint32_t kMainMenu = 0x99925c, kSaveList = 0x9992e0;
 namespace slot {
 
 constexpr uint32_t kSceneCanPlay = 0x9646a8, kSceneFramesOver = 0x9646ac;
+constexpr uint32_t kSceneThing = 0xed5bc0;  // set by the game at its start
 constexpr uint32_t kBeginMesh = 0x9762f4, kUnloadMesh = 0x976304, kCancelMesh = 0x976314;
 constexpr uint32_t kPlayerRemoved = 0x97c524;
 constexpr uint32_t kAddAbility = 0x987afc, kTimedAction = 0x988344, kAlternateAction = 0x988fd8, kMiscInput = 0x989094;

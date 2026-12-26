@@ -6,6 +6,9 @@
 // For the thread the game updates on, except what the draw hook inside does.
 namespace attachments {
 
+// Of an object that can hang on somebody: birth and removal of a player, or of what wears costumes, change the game's
+// own player, and the engine writes through a null pointer at the birth of a disabled object.
+bool Harmless(uint32_t object);
 bool Matches(const uint8_t* base);
 bool Own(coop::GearEvent& out);  // what is seen on the local Lara; false outside play
 // Every frame while the slot has a model.

@@ -11,6 +11,8 @@ namespace forced {
 void Prepare(const coop::SceneKey* key, bool plays);
 // Takes over the reference to the scene and keeps it to the end: the game stops a scene nobody refers to.
 void Begin(coop::SceneKey key, uintptr_t scene, uint32_t now);
+// Before the own script's call: what is left of a scene the mod played would swallow it.
+void MakeRoom(uintptr_t scene, bool loadIfNeeded);
 void HandToScript(coop::SceneKey key);  // the own script asks for the same scene after all
 // next: a friend's start that takes the place of any other, or nullptr
 void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::SceneKey* next);
@@ -18,7 +20,9 @@ bool active();
 // The engine's handler of that scene, 0 while it is not the current one.
 uintptr_t Current(coop::SceneKey key);
 uintptr_t Playing(coop::SceneKey key);  // the same, 0 also when only the own script started it or has asked for it since
+uintptr_t Lacking();  // the reference to that scene while the mod has to bring what its script would have; or 0
 coop::SceneKey Key();  // of the scene started last
+uint32_t Starts();  // so many scenes were started
 bool pending();  // asked for, first frame not shown yet
 void Release(uintptr_t scene);  // one reference to a scene
 

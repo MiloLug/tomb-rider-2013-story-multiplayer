@@ -23,6 +23,7 @@
 #include "features/scene_effects.h"
 #include "features/scene_hair.h"
 #include "features/scene_picture.h"
+#include "features/scene_props.h"
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/hands.h"
@@ -45,7 +46,7 @@ using coop::ScenePhase;
 constexpr uint32_t kLevelMs = 120000;
 constexpr uint32_t kFaceMs = 5000, kLookMs = 8000, kGoMs = 8000, kEnemyMs = 20000, kJoinMs = 15000, kAskMs = 30000, kRepeatMs = 500;
 constexpr int kAimAction = 167;
-constexpr uint32_t kBow = 14;                            // item type
+constexpr uint32_t kBow = 14, kRadio = 17;               // item types
 constexpr uint32_t kRaiseMs = 700;                      // until the weapon is up
 constexpr float kChest = 110, kCalmPitch = -5;
 constexpr const char* kLeftBehind = "Lara has walked on into another level";
@@ -132,6 +133,11 @@ double Ammo() {
     uint32_t kind = 0;
     engine::fn::AmmoKind(inventory, &kind);
     return engine::fn::AmmoLeft(inventory, &kind);
+}
+double Radios() {
+    int n = 0;
+    if (g_there) engine::EachInstance([&](uintptr_t instance, uint16_t) { n += engine::Get<uint32_t>(instance + 0x40) && engine::ObjectNumber(instance) == kRadio; });
+    return n;
 }
 // The climbing markup she is on: a ledge, pole or rope, but also a beam or cover.
 double Attached() { return g_there && engine::fn::MarkupHeld(engine::LaraPlayer()); }
@@ -222,6 +228,13 @@ const SeenValue kSeen[] = {
     {"lent-plays", [] { return double(scene_effects::Lent()); }},
     {"lent-rumbles", [] { return double(scene_effects::Rumbles()); }},
     {"actor-mesh", [] { return double(scene_effects::Mesh(NodeActor())); }},
+    {"stands", [] { return double(g_there && engine::LaraStands()); }},
+    {"caught", [] { return double(scenes::Caught()); }},
+    {"has-radio", [] { return double(g_there && items::Has(kRadio)); }},
+    {"radios", Radios},
+    {"stand-ins", [] { return double(scene_props::StandIns()); }},
+    {"stand-ins-taken", [] { return double(scene_props::Taken()); }},
+    {"friend-seen-props", [] { return double(simpeer::Props().count); }},
     {"friend-seen-plays", [] { return double(simpeer::Nodes().count); }},
     {"pad-strength", [] { return double(pad::Strength()) * 100; }},
     {"hair-look", [] { return double(scene_hair::Drawn()); }},
@@ -371,7 +384,7 @@ private:
             if (what == Do::look) return hands::TurnCameraTo(a, line.count > 1 ? b : kCalmPitch, 3, stage::now);
             return LookAt(target_, line.count ? a : kChest, what == Do::aim ? 1.f : 3.f) && (what != Do::aim || t > kRaiseMs);
         }
-        case Do::friendAt: stage::FromHome(a, b, target_); simpeer::Place(target_); g_nearest = 1e9f; return true;
+        case Do::friendAt: stage::FromHome(a, b, target_); if (line.count > 2) target_[2] += float(line.value[2]); simpeer::Place(target_); g_nearest = 1e9f; return true;
         case Do::enemy:
             if (!t) stage::target = 0;
             if (!t) npcs::Create(line.count ? uint32_t(a) : stage::kHuman);
@@ -394,7 +407,7 @@ private:
             if (t > kAskMs) *problem = "another scene or its level pieces are in the way";
             asking_ = !*problem && !scenery::Asked(0) && !scenes::Current().follows;
             return !asking_;
-        case Do::askSceneNow: if (Known(a, problem)) stage::AskFor(uint32_t(a)); return true;
+        case Do::askSceneNow: if (Known(a, problem)) stage::AskFor(uint32_t(a), scenes::How(line.count > 1 && b >= 0 && b <= 2 ? int(b) : 0)); return true;
         case Do::dropScene: scenes::Drop(); return true;
         case Do::friendScene:
             if (Known(a, problem) && Friend(problem)) Announce({stage::unit, uint32_t(a)});
@@ -490,6 +503,21 @@ private:
             simpeer::Tell(m);
             return true;
         }
+        case Do::friendHolds: {
+            if (!Friend(problem)) return true;
+            if (!g_friendActs || g_sceneFriend != simpeer::Chosen() || a < 0 || a >= coop::kPropMax) { *problem = "the friend acts in no scene, or there is no such thing"; return true; }
+            if (friendProps_.unit != g_friendScene.unit || friendProps_.cine != g_friendScene.cine) friendProps_ = {g_friendScene.unit, g_friendScene.cine, 0, 0, {}};
+            uint32_t k = 0;
+            while (k < friendProps_.count && friendProps_.entries[k].thing != uint8_t(a)) ++k;
+            if (k == friendProps_.count) ++friendProps_.count;
+            friendProps_.entries[k] = {uint64_t(line.count > 3 ? line.value[3] : 0), uint16_t(b), uint8_t(line.count > 2 ? line.value[2] : 0), uint8_t(a), {}};
+            coop::EventMessage m{};
+            m.type = coop::EventType::props;
+            m.props = friendProps_;
+            simpeer::Tell(m);
+            return true;
+        }
+        case Do::giveItem: engine::fn::AddItem(engine::Get<uint32_t>(engine::LaraPlayer() + 0x2310), int(a), 1, 0, true); return true;
         case Do::pad:
             if (a == 2) { pad::Shake(); return true; }
             if (!pad::Plug(a != 0)) *problem = "the game's controller code is not as known"; return true;
@@ -569,6 +597,7 @@ private:
     float actorDirt_ = 0;
     coop::NodesEvent friendNodes_{};
     coop::PictureEvent friendPicture_{};
+    coop::PropsEvent friendProps_{};
     uint32_t friendPlays_ = 0;
     bool TargetFriend() {
         const auto* seen = simpeer::Connected() ? simpeer::Own() : nullptr;

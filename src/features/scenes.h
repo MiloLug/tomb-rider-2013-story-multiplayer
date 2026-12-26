@@ -31,8 +31,10 @@ struct Status {
 Status Current();
 
 #ifdef TRCOOP_AUTOTEST
-void Ask(uint32_t unit, uint32_t cine);  // as a level script would
+enum class How { noScript, script, loaded };  // loaded: a script that has loaded the scene itself
+void Ask(uint32_t unit, uint32_t cine, How how = How::noScript);
 coop::Cast Cast(coop::SceneKey key);     // unread as well while it is not the game's current scene
+int Caught();                            // how often she was put to the friend after a scene
 void Drop();                             // the held calls, as after a reload
 #endif
 

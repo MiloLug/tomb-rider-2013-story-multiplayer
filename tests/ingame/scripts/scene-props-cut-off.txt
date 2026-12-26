@@ -1,0 +1,25 @@
+# The game saves while a stand-in is in her hands, and ends before the scene does. scene-props-cut-off-2.txt then has to be
+# played with run.ps1 -GoOn: she must not own the radio, and the level must have no other than its own.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+level oceanvista
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+expect has-radio = 0
+friend-scene 1
+friend-holds 0 17
+until scene = 1 12000
+until scene-frame > 30 20000
+expect stand-ins-taken = 1
+mark
+save
+until +checkpoints = 1 5000
+wait 2000
+expect scene = 1
+expect stand-ins-taken = 1
+expect has-radio = 0

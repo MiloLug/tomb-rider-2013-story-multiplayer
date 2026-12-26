@@ -1,0 +1,68 @@
+# Ends of a scene other than its own: a thing this game cannot make, the friend leaves, Lara dies, the level goes.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+level ac_forest
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+expect has-bow = 0
+mark
+note NO SUCH OBJECT, THEN LARA ITSELF
+friend-scene 3
+friend-holds 6 18
+wait 3000
+friend-holds 6 65000
+until +given-up = 1 13000
+expect stand-ins = 0
+friend-scene-ends
+until own-input = 1 15000
+note THE FRIEND LEAVES
+place 0 0
+friend-at 0 0
+friend-scene 0
+friend-holds 6 15
+until scene = 1 12000
+until scene-frame > 30 20000
+expect stand-ins-taken = 1
+friend-leaves
+until scene = 0 90000
+until stand-ins = 0 3000
+expect has-bow = 0
+until own-input = 1 15000
+wait 3000
+friend-joins
+friend-at 0 0
+note LARA DIES
+die
+wait 3000
+until alive = 1 60000
+wait 8000
+until scene = 0 200000
+friend-at 0 0
+friend-scene 0
+friend-holds 6 15
+until scene = 1 12000
+until scene-frame > 30 20000
+expect stand-ins-taken = 1
+die
+wait 3000
+until alive = 1 60000
+friend-scene-ends
+until stand-ins = 0 5000
+expect has-bow = 0
+wait 8000
+until scene = 0 200000
+note THE LEVEL GOES
+friend-at 0 0
+friend-scene 0
+friend-holds 6 15
+until scene = 1 12000
+until scene-frame > 30 20000
+expect stand-ins-taken = 1
+level mountain_climb
+expect stand-ins = 0
+wait 5000

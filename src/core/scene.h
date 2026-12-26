@@ -27,6 +27,7 @@ struct SceneFriend {
     uint64_t id;       // 0: empty slot
     bool present;      // connected, alive, in this area, heard of within kSceneSampleMs
     float position[3];
+    bool busy;         // climbs, struggles or is in a scene: no place to be put beside
 };
 // What a scene takes from the player, known once its list of actors has been read.
 enum class Cast : uint8_t { unread, taken, open };  // open: neither Lara nor the camera, so she can walk meanwhile
@@ -53,6 +54,32 @@ struct SceneOrders {
     float to[3];
     EventMessage send[kSceneSendMax];
     size_t sendCount;
+};
+
+// The level around the acting player may not be there in this game once a scene is over, or its start is given up. Lara, whom
+// the scene took there, is then put to the acting player if she falls or was left far away.
+constexpr uint32_t kNetSettleMs = 500, kNetFarMs = 2000, kNetFallMs = 1000, kNetAgainMs = 2000, kNetMs = 10000;
+constexpr float kNetNear = 600.f, kNetCalm = 5.f;
+constexpr float kNetFall = 300.f;  // within kNetSettleMs; swimming down is no fall
+constexpr int kNetTries = 3;
+struct NetInput {
+    uint32_t now;
+    bool lives;   // in play and alive
+    bool scene;   // one runs, or a friend's is about to
+    bool taken;   // it moves her, or she was put to it
+    bool stands, climbs;
+    float position[3];
+    const SceneFriend* actor;  // of the scene, or of the last one; nullptr: gone
+};
+class SceneNet {
+public:
+    bool Step(const NetInput& in);  // true: put her to in.actor now
+
+private:
+    bool armed_ = false, open_ = false, sawActor_ = false, calm_ = false, falls_ = false;
+    int tries_ = 0;
+    uint32_t openedAt_ = 0, stoodAt_ = 0, movedAt_ = 0, sampleAt_ = 0;
+    float z_ = 0, actorZ_ = 0;
 };
 
 // Blocks the way through a held scene's spot, across the direction the player came from. Whoever walks round it is
@@ -179,6 +206,22 @@ bool SamePicture(const PictureEntry& a, const PictureEntry& b);
 bool SamePicture(const PictureEvent& a, const PictureEvent& b);
 // The scripts that follow a scene shot by shot run in every game, a little earlier or later than in the other one.
 constexpr uint32_t kPictureSettleMs = 700, kPictureFreshMs = 2500;
+
+// A block that covers the whole picture, put on by the level's script while the mod showed a scene. The step of the story
+// that takes it off again never comes for a player who only watched. One of these per priority.
+constexpr uint32_t kBlackLateMs = 1000, kBlackWaitMs = 3000;
+class BlackLeft {
+public:
+    enum class Shows { nothing, mods, others };  // others: a scene the own script asked for
+    // covers: the own block that covers the picture now, 0 for none. True: take it off.
+    bool Step(uint32_t now, Shows scene, uint32_t starts, uint32_t covers, bool loading);
+    void Forget() { *this = BlackLeft(); }
+    uint32_t left() const { return left_; }
+
+private:
+    bool known_ = false, listens_ = false;
+    uint32_t starts_ = 0, seen_ = 0, left_ = 0, endedAt_ = 0;
+};
 
 bool SamePlays(const NodesEvent& a, const NodesEvent& b);  // but for their ages
 inline bool SameList(const PictureEvent& a, const PictureEvent& b) { return SamePicture(a, b); }

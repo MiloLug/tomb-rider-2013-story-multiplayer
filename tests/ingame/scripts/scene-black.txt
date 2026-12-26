@@ -1,0 +1,32 @@
+# Scenes at whose end the level's script turns the picture black: the friend who only watched gets it back.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+picture-slot 0 0
+level ww2sos_04
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+note BLACK AT THE END OF 57:3
+friend-scene 3
+until scene = 1 40000
+until picture-block = 1273 130000
+until scene = 0 30000
+friend-scene-ends
+expect picture-block = 1273
+until picture-block = 0 4500
+wait 1500
+note 57:4 BRINGS ITS OWN
+place 0 0
+friend-at 0 0
+friend-scene 4
+until scene = 1 40000
+until scene-frame > 60 20000
+expect picture-block = 0
+until scene = 0 130000
+friend-scene-ends
+wait 5000
+expect picture-block = 0

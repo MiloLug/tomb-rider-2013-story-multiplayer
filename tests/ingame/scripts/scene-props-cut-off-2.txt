@@ -1,0 +1,7 @@
+# After scene-props-cut-off.txt, with run.ps1 -GoOn.
+wait 3000
+until scene = 0 200000
+expect alive = 1
+expect has-radio = 0
+expect stand-ins = 0
+expect radios = 1

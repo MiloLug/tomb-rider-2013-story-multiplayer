@@ -4,12 +4,12 @@ Every scene of the game, played once by `tests/ingame/campaign/camp.py` as the s
 Automatic: the self-test's checks. Pictures: two picture readers. What was seen: [cutscene-oddities.md](../dev-context/cutscene-oddities.md).
 "not sent": the story sets wounds, clothes, pieces, picture or effects before many scenes, and the friend sent none. The two scenes without actors (den_prologue_drag, radiotower2) have no row. The row's automatic result does not include the run's bone check: bone failures are in entries 17, 22 and 32 of the oddity list, mostly not tied to a scene.
 
-"unused, left out": the finished game cannot play the scene (entry 15); its run is the one that showed it. The other rows are as the campaign of 2026-12-26 left them. Failures by `wrong level pieces` and by a scene that was still running were faults of the test (entries 14 and 16); what was played again since is in those entries.
+"unused, left out": the finished game cannot play the scene (entry 15); its run is the one that showed it. The other rows are as the campaign of 2026-12-26 left them. Failures by `wrong level pieces` and by a scene that was still running were faults of the test (entries 14 and 16); what was played again since is in those entries. 2:0 and 5:1 are from a later run, in which the friend told what its Lara holds.
 
 | Scene | Name | Level | Actors | Frames | Script state | Run | Automatic | Pictures |
 |---|---|---|---|---|---|---|---|---|
 | 1:0 | ac_boneaxe | ac_bunker | 3 | 451 | not sent | 20261226-020009 | pass, own-places 1 | unsure: #11 |
-| 2:0 | ac_bowcollect | ac_forest | 2 | 489 | not sent | 20261226-020009 | FAIL line 105, until: scene is 0.0, wanted = 1.0 | - |
+| 2:0 | ac_bowcollect | ac_forest | 2 | 489 | the bow only | 20261226-162016 | pass | ok |
 | 2:1 | bunker_peek | ac_forest | 1 | 478 | not sent | 20261226-020730 | pass | ok |
 | 2:2 | supplies | ac_forest | 2 | 1972 | not sent | 20261226-020730 | pass | unsure: #12 |
 | 2:3 | skinning_the_first_deer | ac_forest | 3 | 1393 | not sent | 20261226-020730 | FAIL line 49, until: scene is 0.0, wanted = 1.0 | - |
@@ -21,7 +21,7 @@ Automatic: the self-test's checks. Pictures: two picture readers. What was seen:
 | 3:3 | survivorspart2 | ac_main | 11 | 2878 | not sent | 20261226-022657 | FAIL bones, actor 1593: 38 of 182 off | unsure: #19 |
 | 3:4 | shoptalk1 | ac_main | 2 | 1577 | not sent | 20261226-022657 | pass | unsure: #20 |
 | 5:0 | den_ascent_vista | oceanvista | 2 | 1281 | not sent | 20261226-035429 | pass | ok |
-| 5:1 | signs_of_life_rl | oceanvista | 4 | 869 | not sent | 20261226-035429 | FAIL line 69, until: scene is 0.0, wanted = 1.0 | - |
+| 5:1 | signs_of_life_rl | oceanvista | 4 | 869 | the radio only | 20261226-162016 | pass | ok |
 | 5:2 | tree_lean | oceanvista | 1 | 270 | not sent | 20261226-040004 | FAIL line 18, until: the scene stands among the wrong level pieces | - |
 | 5:3 | ac_cliffhanger_wingbreak | oceanvista | 2 | 358 | not sent | 20261226-040329 | pass | ok |
 | 5:4 | bomber_attach | oceanvista | 1 | 440 | not sent | 20261226-040329 | unused, left out | - |

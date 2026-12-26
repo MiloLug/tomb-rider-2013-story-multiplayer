@@ -119,7 +119,7 @@ bool PickScene() {
 bool LevelGone() {
     return g_pickedScene && !AnyUnit([](uintptr_t at) { return Get<uint32_t>(at) == unit; });
 }
-void AskFor(uint32_t cine) { scenes::Ask(unit, cine); }
+void AskFor(uint32_t cine, scenes::How how) { scenes::Ask(unit, cine, how); }
 static void Tell(ScenePhase phase, coop::SceneKey key, const float at[3], bool locked) {
     EventMessage m{};
     m.type = EventType::scene;

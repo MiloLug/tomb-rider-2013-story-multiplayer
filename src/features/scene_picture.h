@@ -14,6 +14,9 @@ void GiveBack();
 // Every frame. The scene this game leads; with `again` it is told also when nothing has changed.
 void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey key, int frame, bool again);
 void Show(coop::SceneKey key, int frame);  // the scene that runs here for a friend, and takes the player
+// Every frame of play: takes off what a scene of the mod left over the picture. starts: how many the mod has started.
+void WatchBlack(coop::BlackLeft::Shows scene, uint32_t starts, bool loading);
+void ForgetBlack();
 void Stopped();                 // this game leads no scene
 
 #ifdef TRCOOP_AUTOTEST
