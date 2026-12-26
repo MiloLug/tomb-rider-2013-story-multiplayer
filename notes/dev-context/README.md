@@ -6,7 +6,8 @@ What a developer or agent needs to continue this project on a fresh Windows mach
 2. [progress](../progress/README.md): what has run, what is next.
 3. This file: machine setup, build, checks, running the mod in the game.
 4. [architecture.md](architecture.md): how the mod attaches to the game and why.
-5. [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md) (start at `coop-map.md`) and [p2p-knowledge](../p2p-knowledge/README.md): research on the game and on connecting players.
+5. [cutscene-oddities.md](cutscene-oddities.md): what looked wrong in cutscene tests, not yet explained or repaired.
+6. [tr2013-modding-knowledge](../tr2013-modding-knowledge/README.md) (start at `coop-map.md`) and [p2p-knowledge](../p2p-knowledge/README.md): research on the game and on connecting players.
 
 Player install and keys: [src/README.md](../../src/README.md).
 
