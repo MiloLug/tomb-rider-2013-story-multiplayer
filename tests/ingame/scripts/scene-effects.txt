@@ -1,0 +1,72 @@
+# What the friend's scripts do to an actor is done here by the own copy of the same script node, and is gone after the scene.
+# 49:0 has the arrow, actor 10739, with node 73 of its script: it ends all effects on it and starts emitters.
+# The hair here has look 1; 4 is another one of Lara's data.
+wait 1000
+friend-joins
+friend-at 0 0
+wait 1500
+mark
+expect hair-look = 1
+friend-scene 0
+until scene = 1 20000
+until scene-frame > 20 20000
+expect friend-seen-plays = 0
+note the own script does it first: not twice. The own one stays when the friend's is over
+own-node 10739 73
+until node-emitters > 0 1000
+friend-node 10739 73
+wait 700
+expect lent-emitters = 0
+friend-nodes-over
+wait 700
+expect node-emitters > 0
+note the friend's script plays it once more
+friend-node 10739 73
+until lent-plays = 1 1500
+expect lent-emitters > 0
+friend-hair 4
+until lent-hair = 1 2000
+expect hair-look = 4
+note an own script gives the hair another look meanwhile, which is not seen
+own-hair 1 0
+wait 300
+expect hair-look = 4
+wait 1500
+expect lent-emitters > 0
+note the friend's play is over
+friend-nodes-over
+until lent-plays = 0 1000
+until lent-emitters = 0 300
+note a script of another version is not taken for this one
+friend-node 10739 73 0 1
+wait 1000
+expect lent-plays = 0
+friend-nodes-over
+friend-leaves
+until scene = 0 300000
+expect lent-plays = 0
+until lent-hair = 0 1000
+expect hair-look = 2
+own-hair 0 0
+expect hair-look = 1
+until own-pieces = 1 15000
+until own-input = 1 10000
+note this game acts: the friend hears what the own scripts do
+friend-joins
+friend-follows
+friend-at 0 0
+wait 3000
+ask-scene 0
+until scene = 1 20000
+until scene-frame > 20 20000
+expect friend-seen-hair = 1
+own-hair 3 0
+until friend-seen-hair = 4 1500
+own-hair 0 0
+mark
+own-node 10739 73
+until node-emitters > 0 1000
+until +friend-seen-plays > 0 1500
+expect lent-emitters = 0
+until scene = 0 300000
+expect alive = 1

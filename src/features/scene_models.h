@@ -9,6 +9,10 @@ namespace scene_models {
 bool Ready(uintptr_t handler, uint32_t now);
 // The actor a scene took; 0 when it is gone. Also one the game is about to remove: it stays until the scene is over.
 uintptr_t Playing(uintptr_t handler, int index);
+// The same, or before the scene's first frame the object that will be it. id: negative for one that is born with the scene, and
+// for Lara and what she holds; the actor is 0 then.
+uintptr_t ActorOf(uintptr_t handler, int index, int* id);
+uintptr_t WithId(uintptr_t handler, uint32_t id);  // 0 when the scene has no such actor
 void Tick(bool playing);  // every frame
 
 bool __fastcall OnIsOver(void* self, void*);  // in place of the engine's SceneFramesOver, asked right after each frame is read

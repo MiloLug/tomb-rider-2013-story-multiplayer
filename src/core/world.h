@@ -60,7 +60,7 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
                   const HitMark* marks, NpcMessage& out);  // marks: kMarks of them, or nullptr
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces, picture, skin, nodes };
 enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
 struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed, number; };  // id: the deciding game's; number: see HitMark
 struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy lives in the sender's game
@@ -113,6 +113,32 @@ struct CostumeEvent { uint32_t object, state; uint64_t hidden; uint8_t skin[kSki
 enum class LinkKind : uint8_t { bone, marker, markerPlace };
 struct GearEntry { uint64_t hidden; uint16_t object, at, by; uint8_t model; LinkKind atKind, byKind; uint8_t on, reserved[6]; };
 struct GearEvent { uint32_t count, reserved; GearEntry entries[kGearMax]; };
+// Dirt and blood of a scene's actor per bone, when they differ from bone to bone. Bones mean the same only on the same object.
+struct SkinEvent { uint32_t unit, cine, id; uint16_t object, bones; uint8_t skin[kSkinBones][2]; };
+// How the sender's picture differs from the game's own: colour, blur, fog and the like. The engine keeps one block of values
+// per kind and priority; the block goes by its resource id, equal on every machine.
+constexpr size_t kPictureKinds = 13, kPicturePriorities = 4, kPictureMax = kPictureKinds * kPicturePriorities;
+constexpr uint8_t kPictureFocus = 2;  // the kind that can follow somebody
+constexpr uint32_t kPictureFadeMs = 60000, kEaseMax = 4, kFrameMax = 1000000;
+// strength: where the fade ends, from: where it is now, of 255. A block that was taken off goes on with strength 0 until its fade is over.
+struct PictureEntry { uint32_t block; float strength; uint16_t fadeMs; uint8_t kind, priority, ease, from, reserved[2]; };
+struct PictureTarget { uint32_t id, bone; };  // id 0: none; kLaraLook: Lara
+// Looks of simulated hair, such as wet: a number in Lara's data and one, equal on every machine.
+constexpr uint32_t kDefaultHair = 0, kHairMax = 64;
+// All of it at this frame of the scene; what is not listed is off. hair: its look. focus: per priority, whom that kind follows.
+struct PictureEvent { uint32_t unit, cine, count, frame, hair; PictureTarget focus[kPicturePriorities]; PictureEntry entries[kPictureMax]; };
+// A node of a level script, by the script's place in the level, equal on every machine. owner: the level unit or the placed object.
+// print: a checksum of the kinds of all nodes of its script; one owner can have several scripts of the same length.
+struct NodeKey { uint32_t owner; uint16_t flags, nodes, index, print; };
+// What a node has done to an actor of the scene and is still to be seen or heard there: effects, or another mesh.
+// nth: how often it has since the scene began, 0: before. ageMs: since it did. uses: which of the four that follow the node was given.
+enum class NodeKind : uint8_t { effect = 1, mesh };
+constexpr uint8_t kUsesPlace = 1, kUsesTurn = 2, kUsesTarget = 4, kUsesMarker = 8;
+struct NodePlay { NodeKey node; uint32_t id; uint16_t nth, ageMs; int16_t marker; NodeKind kind; uint8_t uses; float place[3], turn[3], target[3]; };
+constexpr size_t kPlayMax = 16;
+constexpr float kPlayFar = 1000000.f;
+// All of it at this frame of the scene; what is not listed any more is over.
+struct NodesEvent { uint32_t unit, cine, count, frame; NodePlay plays[kPlayMax]; };
 struct EventMessage {
     uint32_t magic;
     uint8_t protocol;
@@ -133,17 +159,23 @@ struct EventMessage {
         GearEvent gear;
         SwapsEvent swaps;
         PiecesEvent pieces;
+        PictureEvent picture;
+        SkinEvent skin;
+        NodesEvent nodes;
     };
 };
 constexpr size_t kEventHeader = 8;
-constexpr size_t kLooksHeader = 16, kGearHeader = 8, kSwapsHeader = 16, kPiecesHeader = 4;
+constexpr size_t kLooksHeader = 16, kGearHeader = 8, kSwapsHeader = 16, kPiecesHeader = 4, kPictureHeader = 52, kSkinHeader = 16, kNodesHeader = 16;
 static_assert(sizeof(CostumeEvent) == 16 + 2 * kSkinBones, "wire size; bump kProtocol on change");
 static_assert(sizeof(GearEntry) == 24 && sizeof(GearEvent) == kGearHeader + 24 * kGearMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(LookEntry) == 24 && sizeof(LooksEvent) == kLooksHeader + 24 * kLookMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(SwapEntry) == 12 && sizeof(SwapsEvent) == kSwapsHeader + 12 * kSwapMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(UnitPieces) == 20 && sizeof(PiecesEvent) == kPiecesHeader + 20 * kUnitMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(PictureEntry) == 16 && sizeof(PictureEvent) == kPictureHeader + 16 * kPictureMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(SkinEvent) == kSkinHeader + 2 * kSkinBones, "wire size; bump kProtocol on change");
+static_assert(sizeof(NodePlay) == 60 && sizeof(NodesEvent) == kNodesHeader + 60 * kPlayMax, "wire size; bump kProtocol on change");
 constexpr uint32_t kActionCount = 532, kTraitCount = 256, kStruggleStates = 11, kCostumeStates = 16;
-constexpr uint32_t kCostumeEveryMs = 500, kGearEveryMs = 100;
+constexpr uint32_t kCostumeEveryMs = 500, kGearEveryMs = 100, kSkinEveryMs = 500;
 
 // Size of the message on the wire for its type, 0 for an unknown one.
 size_t EventSize(const EventMessage& message);

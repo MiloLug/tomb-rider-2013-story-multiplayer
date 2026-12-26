@@ -1,0 +1,87 @@
+# A picture, a look of hair and effects of the friend's scene go back at the reload after Lara's death, when her own script asks
+# for that scene, when the next scene follows without a break, and at a level change. The level has no own picture of kind 5. 41590: scene-extras.txt; 10739 73: scene-effects.txt.
+wait 1000
+picture-slot 0 1
+own-picture 1274 1
+friend-joins
+friend-at 0 0
+wait 1500
+friend-scene 0
+friend-picture 41590 100 0
+friend-hair 4
+until scene = 1 20000
+until scene-frame > 60 10000
+until lent-picture > 6 1000
+expect hair-look = 4
+picture-slot 5 3
+until picture-block = 41590 1000
+friend-node 10739 73
+until lent-emitters > 0 1500
+note she dies
+die
+until alive = 0 5000
+friend-scene-ends
+until alive = 1 40000
+wait 3000
+expect scene = 0
+expect lent-picture = 0
+expect lent-hair = 0
+expect lent-plays = 0
+expect picture-block = 0
+expect hair-look = 1
+note her own script asks for the scene while it plays as the friend's
+friend-scene 0
+friend-picture 41590 100 0
+friend-hair 4
+until scene = 1 20000
+until lent-picture > 6 2000
+until lent-hair = 1 2000
+friend-node 10739 73
+until lent-emitters > 0 2500
+ask-scene-now 0
+until lent-picture = 0 2000
+expect lent-hair = 0
+expect lent-plays = 0
+expect picture-block = 0
+expect hair-look = 1
+note ask-scene-now has no real script, so the scene begins again
+until scene = 1 5000
+friend-scene-ends
+until scene = 0 60000
+until own-pieces = 1 15000
+until own-input = 1 10000
+wait 3000
+note two scenes without a break
+friend-scene 2
+friend-picture 41590 100 0
+friend-hair 4
+until scene = 1 20000
+until lent-picture > 6 2000
+until hair-look = 4 2000
+until picture-block = 41590 1000
+friend-node 10739 73 0 -1
+until lent-plays = 1 1500
+friend-scene 3
+until scene-frame < 30 60000
+until scene = 1 20000
+wait 1000
+expect lent-picture = 0
+expect lent-hair = 0
+expect lent-plays = 0
+expect picture-block = 0
+expect hair-look = 1
+note a level change in the middle of that one
+friend-picture 41590 100 0
+friend-hair 4
+until lent-picture > 6 3000
+until lent-hair = 1 2000
+friend-node 10739 73 0 -1
+until lent-plays = 1 1500
+expect scene = 1
+level sh_scavenger_hub_2
+wait 5000
+expect alive = 1
+expect lent-picture = 0
+expect lent-hair = 0
+expect lent-plays = 0
+expect picture-block = 0

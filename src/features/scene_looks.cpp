@@ -25,8 +25,11 @@ struct Lent {
 
 struct SkinLent {
     uint64_t handle;  // of the instance; 0: free
-    uint8_t own[2], lent[2];
+    uint32_t bones;
+    coop::SkinLoan loan;
 } g_skins[coop::kLookMax];
+struct ToldSkin { coop::SkinEvent skin; uint32_t at; };  // bones 0: free
+ToldSkin g_heardSkins[coop::kLookMax], g_sentSkins[coop::kLookMax];  // each of one scene
 coop::SkinLoan g_laraSkin;
 uint64_t g_lara;  // whose skin that is
 coop::CostumeEvent g_theirs;  // what the acting friend's Lara wears
@@ -64,9 +67,15 @@ bool EvenSkin(uintptr_t instance, uint8_t out[2]) {
         }
     return true;
 }
-void SetEvenSkin(uintptr_t instance, const uint8_t skin[2]) {
-    for (auto& bone : g_bones) for (int k = 0; k < 2; ++k) bone[k] = float(skin[k]) / 255.f;
-    SetBones(instance, g_bones, int(coop::kSkinBones));
+// The entry of this actor, or a free one; nullptr when there is none.
+ToldSkin* SkinOf(ToldSkin (&list)[coop::kLookMax], uint32_t unit, uint32_t cine, uint32_t id) {
+    ToldSkin* free = nullptr;
+    for (ToldSkin& t : list) {
+        if (t.skin.bones && (t.skin.unit != unit || t.skin.cine != cine)) t.skin.bones = 0;
+        if (t.skin.bones && t.skin.id == id) return &t;
+        if (!t.skin.bones && !free) free = &t;
+    }
+    return free;
 }
 bool ReadLook(uintptr_t instance, int id, LookEntry& out) {
     const uintptr_t mask = instance ? MaskOf(instance) : 0;
@@ -89,14 +98,22 @@ bool SavesMask(uintptr_t instance) {
     const uintptr_t data = Get<uint32_t>(instance + 0xa8), extra = data ? Get<uint32_t>(data + 0x14) : 0;
     return extra && Get<uint32_t>(extra + 0x4c) == 0xf0012345 && !Get<uint8_t>(DrawableEntry(instance) + 0x4c);
 }
-// The actor of the scene, or before its first frame the object that will be it. Not Lara and what she holds.
-uintptr_t ActorOf(uintptr_t handler, int index, int* id) {
-    *id = Get<int>(ActorEntry(handler, index));
-    if (*id < 0) return 0;
-    const uintptr_t playing = scene_models::Playing(handler, index);
-    return playing ? playing : FindInstance(uint32_t(*id));
+// Called after ReadLook has found the skin uneven, so g_bones holds it.
+void SendSkin(coop::World& world, const coop::Peers& peers, coop::SceneKey key, uintptr_t instance, const LookEntry& look, bool again) {
+    ToldSkin* told = SkinOf(g_sentSkins, key.unit, key.cine, look.id);
+    const int bones = Bones(instance, g_bones);
+    if (!told || !bones) return;
+    static coop::EventMessage m;
+    m = {};
+    m.type = coop::EventType::skin;
+    m.skin = {key.unit, key.cine, look.id, look.object, uint16_t(bones), {}};
+    for (int i = 0; i < bones; ++i) for (int k = 0; k < 2; ++k) m.skin.skin[i][k] = costume::SkinByte(g_bones[i][k]);
+    const uint32_t now = GetTickCount();
+    if (told->skin.bones && !again && (now - told->at < coop::kSkinEveryMs || !memcmp(&told->skin, &m.skin, sizeof m.skin))) return;
+    if (!told->skin.bones) Log("scenes: actor %u is unevenly dirty or bloody, and the friends are told", look.id);
+    *told = {m.skin, now};
+    world.SendToAll(peers, m);
 }
-
 void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey key, bool again) {
     const uintptr_t handler = forced::Current(key);
     if (!SceneIsRead(handler)) return;
@@ -108,8 +125,10 @@ void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey key, bool
     if (ReadLara(now.entries[0], &sceneVersion)) { now.count = 1; scene_materials::Collect(LaraInstance(), coop::kLaraLook, swaps); }
     now.sceneVersion = sceneVersion;
     for (int i = 0, id; i < ActorCount(handler) && now.count < coop::kLookMax; ++i)
-        if (const uintptr_t actor = ActorOf(handler, i, &id); actor && ReadLook(actor, id, now.entries[now.count])) {
-            ++now.count;
+        if (const uintptr_t actor = scene_models::ActorOf(handler, i, &id); actor && ReadLook(actor, id, now.entries[now.count])) {
+            const LookEntry& look = now.entries[now.count++];
+            if (!look.evenSkin) SendSkin(world, peers, key, actor, look, again);
+            else if (ToldSkin* told = SkinOf(g_sentSkins, key.unit, key.cine, look.id)) told->skin.bones = 0;
             scene_materials::Collect(actor, uint32_t(id), swaps);
         }
     // Again for a friend who follows only now.
@@ -142,25 +161,42 @@ void Lend(uintptr_t instance, const LookEntry& theirs) {
     mask = use->loan.Lend(mask, theirs.hidden);
 }
 void LendSkin(uintptr_t instance, const LookEntry& theirs) {
-    uint8_t now[2];
-    if (!theirs.evenSkin || !EvenSkin(instance, now) || !memcmp(now, theirs.skin, 2)) return;
+    const ToldSkin* told = theirs.evenSkin ? nullptr : SkinOf(g_heardSkins, g_shown.unit, g_shown.cine, theirs.id);
+    if (!theirs.evenSkin && (!told || !told->skin.bones || told->skin.object != theirs.object)) return;
+    // A mesh that never had any dirt has no values and tells no number of bones; both come with the first ones written.
+    if (!Bones(instance, g_bones)) {
+        if (theirs.evenSkin && !theirs.skin[0] && !theirs.skin[1]) return;
+        memset(g_bones, 0, sizeof g_bones);
+        SetBones(instance, g_bones, int(coop::kSkinBones));
+    }
+    const uint32_t bones = uint32_t(Bones(instance, g_bones));
+    if (!bones || (told && told->skin.bones != bones)) return;
+    static uint8_t wanted[coop::kSkinBones][2];
+    for (uint32_t i = 0; i < bones; ++i) memcpy(wanted[i], told ? told->skin.skin[i] : theirs.skin, 2);
+    bool same = true;
+    for (uint32_t i = 0; i < bones; ++i) for (int k = 0; k < 2; ++k) same &= costume::SkinByte(g_bones[i][k]) == wanted[i][k];
+    if (same) return;
     const uint64_t handle = PoolKey(instance);
     SkinLent* use = nullptr;
     for (auto& s : g_skins) if (s.handle == handle) use = &s;
     for (auto& s : g_skins) if (!use && !s.handle) use = &s;
     if (!use) return;
-    if (!use->handle || memcmp(now, use->lent, 2)) memcpy(use->own, now, 2);
     use->handle = handle;
-    memcpy(use->lent, theirs.skin, 2);
-    SetEvenSkin(instance, theirs.skin);
-    Log("scenes: actor %u is as dirty or bloody as in the acting player's game: %u %u", theirs.id, theirs.skin[0], theirs.skin[1]);
+    use->bones = bones;
+    use->loan.Lend(g_bones, int(bones), wanted);
+    SetBones(instance, g_bones, int(bones));
+    Log("scenes: actor %u is as dirty or bloody as in the acting player's game: %u %u%s", theirs.id, wanted[0][0], wanted[0][1], told ? " and by bone" : "");
 }
 void ReturnSkins() {
     for (auto& s : g_skins) {
         const uintptr_t instance = InstanceOf(s.handle);
-        uint8_t now[2];
-        if (instance && EvenSkin(instance, now) && !memcmp(now, s.lent, 2)) SetEvenSkin(instance, s.own);
-        s = {};
+        const int bones = instance ? Bones(instance, g_bones) : 0;
+        if (bones && uint32_t(bones) == s.bones) {
+            s.loan.Return(g_bones, bones);
+            SetBones(instance, g_bones, bones);
+        }
+        s.handle = 0;
+        s.loan.Drop();
     }
     if (!g_laraSkin.active()) return;
     const uintptr_t lara = LaraInstance();
@@ -209,7 +245,7 @@ void Show(uintptr_t handler) {
     // In a scene without her she walks about as her own.
     if (fn::SceneMovesLara(handler)) ShowLara();
     for (int i = 0, id; i < ActorCount(handler) && i < 32; ++i) {
-        const uintptr_t actor = ActorOf(handler, i, &id);
+        const uintptr_t actor = scene_models::ActorOf(handler, i, &id);
         if (actor) scene_materials::Show(actor, uint32_t(id), g_shownSwaps);
         for (uint32_t k = 0; id >= 0 && k < g_shown.count; ++k) {
             const LookEntry& theirs = g_shown.entries[k];
@@ -233,6 +269,9 @@ void Receive(const coop::LooksEvent& looks) {
     g_heard = looks;
 }
 void Receive(const coop::SwapsEvent& swaps) { g_heardSwaps = swaps; }
+void Receive(const coop::SkinEvent& skin) {
+    if (ToldSkin* told = SkinOf(g_heardSkins, skin.unit, skin.cine, skin.id)) *told = {skin, 0};
+}
 void ForgetFriends() { g_heard = {}; g_heardSwaps = {}; }
 bool LaraLends() { return g_laraSkin.active(); }
 void GiveBack() {
@@ -269,9 +308,18 @@ int Lent() {
 }
 uintptr_t Actor(uint32_t wanted) {
     const uintptr_t handler = SceneRuns() ? SceneHandler() : 0;
-    for (int i = 0, id; handler && i < ActorCount(handler) && i < 32; ++i)
-        if (const uintptr_t actor = ActorOf(handler, i, &id); id >= 0 && uint32_t(id) == wanted) return actor;
-    return 0;
+    return handler ? scene_models::WithId(handler, wanted) : 0;
+}
+double DirtOf(uintptr_t instance, int bone) {
+    static float values[coop::kSkinBones][4];
+    return instance && bone < Bones(instance, values) ? double(values[bone][0]) * 100 : 0;
+}
+void Soil(uintptr_t instance, int bone, float percent) {
+    static float values[coop::kSkinBones][4];
+    memset(values, 0, sizeof values);
+    const int bones = Bones(instance, values);
+    values[bone][0] = percent / 100;
+    SetBones(instance, values, bones ? bones : int(coop::kSkinBones));
 }
 double Dirt(uintptr_t instance) {
     static float values[coop::kSkinBones][4];

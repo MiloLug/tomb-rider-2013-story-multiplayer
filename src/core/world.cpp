@@ -91,6 +91,9 @@ size_t EventSize(const EventMessage& m) {
     case EventType::gear: return m.gear.count <= kGearMax ? kEventHeader + kGearHeader + m.gear.count * sizeof(GearEntry) : 0;
     case EventType::swaps: return m.swaps.count <= kSwapMax ? kEventHeader + kSwapsHeader + m.swaps.count * sizeof(SwapEntry) : 0;
     case EventType::pieces: return m.pieces.count <= kUnitMax ? kEventHeader + kPiecesHeader + m.pieces.count * sizeof(UnitPieces) : 0;
+    case EventType::skin: return m.skin.bones <= kSkinBones ? kEventHeader + kSkinHeader + m.skin.bones * sizeof *m.skin.skin : 0;
+    case EventType::nodes: return m.nodes.count <= kPlayMax ? kEventHeader + kNodesHeader + m.nodes.count * sizeof(NodePlay) : 0;
+    case EventType::picture: return m.picture.count <= kPictureMax ? kEventHeader + kPictureHeader + m.picture.count * sizeof(PictureEntry) : 0;
     }
     return 0;
 }
@@ -159,6 +162,35 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
             for (size_t k = 0; k < i; ++k) if (out.swaps.entries[k].id == e.id && out.swaps.entries[k].from == e.from) return false;
         }
         return out.swaps.unit <= 0xffff && out.swaps.cine <= 0xffff && !out.swaps.reserved;
+    case EventType::skin:
+        return out.skin.unit <= 0xffff && out.skin.cine <= 0xffff && out.skin.id <= INT_MAX && out.skin.id != kLaraLook && out.skin.object && out.skin.bones;
+    case EventType::nodes:
+        for (size_t i = 0; i < out.nodes.count; ++i) {
+            const NodePlay& p = out.nodes.plays[i];
+            if (p.node.owner > INT_MAX || !p.node.nodes || p.node.index >= p.node.nodes || p.id > INT_MAX ||
+                (p.kind != NodeKind::effect && p.kind != NodeKind::mesh) || p.uses > 15 || (p.kind == NodeKind::mesh && p.uses) ||
+                !Finite(p.place, 3, kPlayFar) || !Finite(p.turn, 3, kPlayFar) || !Finite(p.target, 3, kPlayFar)) return false;
+            for (size_t k = 0; k < i; ++k) {
+                const NodePlay& other = out.nodes.plays[k];
+                if (!memcmp(&other.node, &p.node, sizeof p.node) && other.nth == p.nth) return false;
+                if (p.kind == NodeKind::mesh && other.kind == NodeKind::mesh && other.id == p.id) return false;  // an actor wears one
+            }
+        }
+        return out.nodes.unit <= 0xffff && out.nodes.cine <= 0xffff && out.nodes.frame <= kFrameMax;
+    case EventType::picture: {
+        bool there[kPictureKinds][kPicturePriorities]{};
+        for (size_t i = 0; i < out.picture.count; ++i) {
+            const PictureEntry& e = out.picture.entries[i];
+            if (!e.block || e.kind >= kPictureKinds || e.priority >= kPicturePriorities || there[e.kind][e.priority] || e.ease > kEaseMax ||
+                e.fadeMs > kPictureFadeMs || !(e.strength >= 0 && e.strength <= 1) || e.reserved[0] || e.reserved[1]) return false;
+            there[e.kind][e.priority] = true;
+        }
+        for (size_t p = 0; p < kPicturePriorities; ++p) {
+            const PictureTarget& f = out.picture.focus[p];
+            if (f.id > INT_MAX || f.bone > INT16_MAX || (f.id && !there[kPictureFocus][p])) return false;
+        }
+        return out.picture.unit <= 0xffff && out.picture.cine <= 0xffff && out.picture.frame <= kFrameMax && out.picture.hair <= kHairMax;
+    }
     case EventType::pieces:
         for (size_t i = 0; i < out.pieces.count; ++i) {
             const UnitPieces& u = out.pieces.units[i];

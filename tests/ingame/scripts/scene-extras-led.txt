@@ -1,0 +1,30 @@
+# scene-extras.txt the other way round: this game acts and tells the friend what its scripts do to picture and blood.
+wait 1000
+friend-joins
+friend-follows
+friend-at 0 0
+wait 3000
+ask-scene 2
+until scene = 1 20000
+picture-slot 1 3
+expect friend-seen-block = 0
+own-picture 41590 1
+until friend-seen-block = 41590 1500
+expect friend-seen-strength = 100
+note a second friend who comes late hears it as well
+friend 2
+friend-joins
+friend-follows
+friend-at 100 0
+until friend-seen-block = 41590 4000
+friend 1
+own-picture 41590 0
+until friend-seen-block = 0 1500
+actor-bone-dirt 20 60 10831
+until friend-seen-bone-dirt > 59 1500
+expect friend-seen-bone-dirt < 61
+own-picture 41590 2000
+until friend-seen-fade > 1000 1500
+expect lent-picture = 0
+until scene = 0 300000
+expect alive = 1

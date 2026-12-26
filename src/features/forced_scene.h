@@ -18,6 +18,7 @@ bool active();
 // The engine's handler of that scene, 0 while it is not the current one.
 uintptr_t Current(coop::SceneKey key);
 uintptr_t Playing(coop::SceneKey key);  // the same, 0 also when only the own script started it or has asked for it since
+coop::SceneKey Key();  // of the scene started last
 bool pending();  // asked for, first frame not shown yet
 void Release(uintptr_t scene);  // one reference to a scene
 

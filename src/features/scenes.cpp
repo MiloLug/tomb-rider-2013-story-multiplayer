@@ -12,9 +12,12 @@
 #include "features/level_pieces.h"
 #include "features/npcs.h"
 #include "features/scene_input.h"
+#include "features/scene_effects.h"
+#include "features/scene_hair.h"
 #include "features/scene_looks.h"
 #include "features/scene_materials.h"
 #include "features/scene_models.h"
+#include "features/scene_picture.h"
 #include "core/scene.h"
 
 namespace scenes {
@@ -72,10 +75,11 @@ coop::SceneInput Input(uint32_t now) {
     in.now = now;
     in.running = SceneRuns() && !forced::pending();
     in.playing = game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local) && (local.flags & coop::Playing);
+    in.paused = in.playing && (local.flags & coop::Paused);
     in.dead = in.playing && (local.flags & coop::Dead);
     in.busy = in.playing && !in.dead && InMove(LaraInstance());
     // The game's own menus close the walking actions, too.
-    in.locked = in.playing && !in.dead && !(local.flags & coop::Paused) && (Hosted(LaraInstance()) || WalkingLocked());
+    in.locked = in.playing && !in.dead && !in.paused && (Hosted(LaraInstance()) || WalkingLocked());
     in.cast = CastOf(OwnCopy(in.running));
     memcpy(in.position, local.position, sizeof in.position);
     if (g_peers) coop::SeeFriends(*g_peers, local, in);
@@ -187,7 +191,7 @@ void __fastcall Update(Callback*, void*) {
     const coop::SceneInput in = Input(now);
     if (g_gap.Left(in.playing, now)) { DropHeld(); pieces::PlayStopped(); }
     if (in.playing) pieces::PlayGoesOn(now);
-    if (!g_gate.follows()) scene_looks::ForgetFriends();
+    if (!g_gate.follows()) { scene_looks::ForgetFriends(); scene_picture::ForgetFriends(); scene_effects::ForgetFriends(); }
     static coop::SceneOrders orders;
     g_gate.Update(in, orders);
     const bool told = Carry(orders, now);
@@ -204,6 +208,21 @@ void __fastcall Update(Callback*, void*) {
     static SceneKey acted;
     if (g_gate.acting() && (forced::Current(scene) || !forced::Current(acted))) acted = scene;
     scene_looks::Update(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told, g_gate.follows());
+    const uintptr_t lent = in.playing ? forced::Playing(forced::Key()) : 0;
+    if (lent && !forced::pending() && SceneTakesPlayer(lent)) {
+        scene_picture::Show(forced::Key(), SceneFrame(lent));
+        scene_effects::Show(forced::Key(), lent, in.paused);
+    } else {
+        scene_picture::GiveBack();
+        scene_effects::GiveBack();
+    }
+    if (in.playing && g_peers->connected()) scene_hair::Learn();
+    scene_effects::Listen(in.playing && g_peers->connected() > 0);
+    if (!in.playing || !g_gate.acting()) { scene_picture::Stopped(); scene_effects::Stopped(); }
+    else if (const uintptr_t led = forced::Current(acted); !in.paused && SceneIsRead(led)) {  // a menu changes the picture, too
+        scene_picture::Send(*g_world, *g_peers, acted, SceneFrame(led), told);
+        scene_effects::Send(*g_world, *g_peers, acted, led, told);
+    }
     if (in.dead && !g_droppedDead) DropHeld();
     g_droppedDead = in.dead;
 
@@ -278,7 +297,7 @@ bool Matches(const uint8_t* base) {
         {fn::RunTimedAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {fn::RunAlternateAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
-    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !SameBytes(base, signatures)) return false;
+    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
         if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
     return true;
@@ -287,6 +306,7 @@ bool Matches(const uint8_t* base) {
 void Install() {
     g_supported = Matches(reinterpret_cast<const uint8_t*>(Base()));
     for (const auto& s : kSlots) if (g_supported) g_supported = SwapSlot(s.slot, s.original, s.replacement);
+    if (g_supported) g_supported = scene_picture::Install() && scene_effects::Install() && scene_hair::Install();
     Log("scenes: %s", g_supported ? "known build, scene sharing on" : "unknown build, scene sharing off");
 }
 
@@ -314,6 +334,15 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
         break;
     case EventType::swaps:
         if (from == g_gate.follows()) scene_looks::Receive(e.swaps);
+        break;
+    case EventType::skin:
+        if (from == g_gate.follows()) scene_looks::Receive(e.skin);
+        break;
+    case EventType::picture:
+        if (from == g_gate.follows()) scene_picture::Receive(e.picture);
+        break;
+    case EventType::nodes:
+        if (from == g_gate.follows()) scene_effects::Receive(e.nodes);
         break;
     case EventType::struggle:
     case EventType::input:

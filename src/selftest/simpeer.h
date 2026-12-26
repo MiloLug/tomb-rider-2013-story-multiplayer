@@ -60,7 +60,10 @@ constexpr int kLargeHit = 100;
 uint32_t LargeHits();               // of these, as large as what the friend does itself; an enemy's own fire takes less
 const coop::PiecesEvent* Pieces();  // the latest it heard of the local player's level, nullptr when off
 int Swaps();  // swapped materials it was told of last
+const coop::SkinEvent& Skin();  // the latest uneven one of an actor
 int Looks();  // actors in the latest message about how the local player's scene looks
+const coop::NodesEvent& Nodes();  // the latest about what scripts have done to the actors
+const coop::PictureEvent& Picture();  // the latest about how the local player's scene looks
 coop::ScenePhase LastPhase();       // of the local player's scene messages
 
 }  // namespace simpeer

@@ -1,0 +1,106 @@
+# In a scene of the friend the picture is coloured and blurred as there. What own scripts do to it meanwhile is not seen, and is
+# there afterwards. Blocks of this level: 1274 neutral colours, priority 1; 26586 a vignette and blur, priority 3; 41590 a
+# visible change of six kinds with fog and blur, priority 3; 41531 with a blur that can follow somebody, priority 1.
+wait 1000
+show picture-sum
+picture-slot 0 1
+own-picture 1274 1
+expect picture-block = 1274
+friend-joins
+friend-at 0 0
+wait 1000
+mark
+friend-scene 2
+friend-picture 41590 100 0
+until scene = 1 20000
+picture-slot 1 3
+until picture-block = 41590 3000
+expect picture-strength = 100
+expect lent-picture > 6
+note the friend's game has no 1274, so it is off here
+picture-slot 0 1
+expect picture-block = 0
+picture-slot 1 3
+note what the friend's scene showed at frame 200 comes at frame 200 here
+friend-picture 41590 70 0 200
+until scene-frame > 180 30000
+expect picture-strength = 100
+until scene-frame > 203 30000
+expect picture-strength = 70
+note the friend's script fades it
+friend-picture 41590 40 1500
+until picture-strength < 65 1200
+expect picture-strength > 41
+until picture-strength = 40 3000
+note one bone of an actor is bloodier than the rest there; what play does to him here meanwhile is not seen
+friend-actor-dirt 10
+friend-looks 10831 271 0x01481001 0x310e
+until actor-dirt > 9 1000
+friend-bone-dirt 20 80
+until actor-bone-dirt > 79 1000
+expect actor-bone-dirt < 81
+expect actor-dirt < 12
+actor-bone-dirt 20 50
+until actor-bone-dirt > 79 1000
+note the same for one who is still there after the scene
+friend-looks 10832 787 0xffffffff 0xffffffff
+wait 300
+friend-bone-dirt 3 70
+until actor-bone-dirt > 69 1000
+note an own script puts on 26586 meanwhile, which is not seen
+own-picture 26586 1
+expect picture-block = 41590
+wait 300
+expect picture-block = 41590
+expect picture-strength = 40
+note a block that is not loaded here: the own picture stays
+friend-picture 999999 100 0
+wait 300
+expect picture-block = 26586
+expect scene = 1
+friend-picture 41590 100 0
+until picture-strength = 100 1000
+note a menu takes the colours and lets go again
+picture-slot 0 0
+menu-picture 1
+wait 300
+expect picture-strength = 100
+menu-picture 0
+note a menu takes a place where the friend's picture is, which comes back when it lets go
+picture-slot 10 3
+until picture-block = 41590 3000
+menu-picture 1
+wait 300
+expect picture-block = 0
+menu-picture 0
+until picture-block = 41590 3000
+picture-slot 1 3
+note taken off with a fade: the own one comes back at its end
+friend-picture 41590 0 1000
+until picture-strength < 60 900
+friend-picture 0 0 0
+until picture-block = 0 1000
+note a blur that follows Lara
+friend-picture 41531 100 0
+picture-slot 2 1
+until picture-block = 41531 2000
+until picture-follows-lara = 1 1000
+note the friend falls silent: the scene goes on, and so does its picture
+friend-quiet 8000
+until watching = 0 7000
+wait 500
+expect scene = 1
+expect picture-block = 41531
+wait 5500
+friend-leaves
+until scene = 0 300000
+until lent-picture = 0 3000
+expect actor-bone-dirt = 0
+expect picture-block = 0
+picture-slot 1 3
+expect picture-block = 26586
+own-picture 26586 0
+until own-pieces = 1 15000
+until own-input = 1 10000
+expect +given-up = 0
+expect alive = 1

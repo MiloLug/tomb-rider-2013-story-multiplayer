@@ -1,0 +1,22 @@
+# The friend falls silent while the controller shakes as the acting player's does: it stops, and the scene goes on. See
+# scene-rumble.txt.
+wait 1000
+level sb_20
+wait 15000
+expect alive = 1
+pad 1
+friend-joins
+friend-at 0 0
+wait 1500
+friend-scene 0
+until scene = 1 30000
+until scene-frame > 20 20000
+friend-node 10726 17 0 -1
+until pad-strength > 0 1500
+expect lent-rumbles > 0
+friend-quiet 8000
+wait 3500
+expect scene = 1
+expect lent-rumbles = 0
+expect pad-strength = 0
+expect alive = 1

@@ -43,6 +43,14 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `friend-actor-dirt PERCENT`, `friend-scene-version 1\|0` | how dirty the actor of the last `friend-looks` is there; whether the friend's Lara has the clothes for scenes on. Both come after a `friend-looks` or inside the friend's scene |
 | `friend-swap ACTOR I J`, `own-swap I J` | there, the actor (-1: Lara) shows the material of part J of the mesh in place of that of part I; the same on Lara here, as her own script does it. J = I undoes it, J = -1 is a material that is not loaded here |
 | `friend-piece UNIT LAYER 1\|0` | the friend's level shows, or does not show, this piece of a neighbouring unit |
+| `friend-picture BLOCK PERCENT FADEMS [FRAME]`, `own-picture BLOCK 1\|0\|MS` | the friend's scripts lay this block of the level over the picture in its scene, at that strength; block 0: none. The own script puts one on, or takes it off |
+| `picture-slot KIND PRIORITY`, `menu-picture 1\|0` | the place of the picture that the `picture-` values read; a menu takes that place, or lets go |
+| `friend-bone-dirt BONE PERCENT`, `actor-bone-dirt BONE PERCENT [ACTOR]` | one bone of the actor of the last `friend-looks` is that dirty there; the same here, as play does it |
+| `friend-hair N` | the look of hair there: 0 the game's first one, else 1 + the number in Lara's data |
+| `own-hair N MS` | Lara's own script changes the look of hair to number N, fading for that time |
+| `friend-node ACTOR INDEX [AGEMS] [1]`, `friend-nodes-over` | in its scene, the script node made for this actor, number INDEX in its script, plays its effects or shows its mesh, begun that long ago; with a 1 the friend's script is another version, with a -1 it plays on Lara instead. None does any more |
+| `own-node ACTOR INDEX` | the own script plays that node |
+| `pad 1\|0`, `pad 2` | plugs in a pretended controller and turns vibration on; `pad-strength` is what the game hands to its motors, 0 to 100. 2: an own shake of 3 s |
 | `wear OUTFIT STATE` | Lara changes into this costume, as at a camp; the log lists the costumes with their objects at the start (`costumes: outfit`) |
 | `friend-wears OUTFIT STATE`, `friend-wears-object N`, `friend-dirt PERCENT` | what the friend says it wears; without these, the same as Lara. The object may be one that is no costume |
 | `deny-costume OUTFIT` | from now on this costume counts as not owned here; -1 for none |
@@ -51,6 +59,7 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `friend-dies`, `friend-reloads` | the friend is dead from now on; reloads its checkpoint, which takes 1.5 s. Its enemies stay as they are |
 | `friend-quiet ms` | nothing arrives from this friend for that time; afterwards only what may not get lost comes late |
 | `die`, `save` | kills Lara; saves the game |
+| `pause 1\|0` | the game stands still as it does for a tutorial, or goes on |
 | `save-part` | saves the way the game does between checkpoints: progress and collectibles only, a reload goes back to the last whole save |
 | `level NAME` | leaves for that level, by its file name (`ac_forest`), and waits until Lara stands in it; what she owns and the story's progress stay |
 | `may-leave` | from here on, leaving the level does not end the run as failed; Lara's death still does |

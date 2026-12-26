@@ -1,0 +1,28 @@
+# Lara dies while the controller shakes as the acting player's does: it stops at once. See scene-rumble.txt.
+wait 1000
+level sb_20
+wait 15000
+expect alive = 1
+pad 1
+friend-joins
+friend-at 0 0
+wait 1500
+friend-scene 0
+until scene = 1 30000
+until scene-frame > 20 20000
+friend-node 10726 17 0 -1
+until pad-strength > 0 1500
+expect lent-rumbles > 0
+die
+until alive = 0 5000
+wait 100
+expect lent-rumbles = 0
+note the game shakes a little by itself when she dies: 12 of 100 after 100 ms, 0 after 200 ms without a friend's rumble
+wait 200
+expect pad-strength = 0
+friend-scene-ends
+until alive = 1 40000
+wait 3000
+expect lent-plays = 0
+expect lent-rumbles = 0
+expect pad-strength = 0

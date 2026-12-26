@@ -1,3 +1,4 @@
+#include "selftest/pad.h"
 #include "selftest/scripted.h"
 
 #include <math.h>
@@ -19,6 +20,9 @@
 #include "features/scene_looks.h"
 #include "features/scene_materials.h"
 #include "features/scene_models.h"
+#include "features/scene_effects.h"
+#include "features/scene_hair.h"
+#include "features/scene_picture.h"
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/hands.h"
@@ -78,6 +82,7 @@ double FriendSeenUnits() {
         for (uint32_t k = 0; k < own.count; ++k) same += !memcmp(&told->units[i], &own.units[k], sizeof own.units[k]);
     return same;
 }
+int g_dirtyBone;        // of friend-bone-dirt and actor-bone-dirt
 uint32_t g_dirtyActor;  // the last one of friend-looks but Lara
 // Materials that stand in place of a mesh's own, on everybody.
 double Swapped() {
@@ -85,6 +90,22 @@ double Swapped() {
     all = {};
     engine::EachInstance([](uintptr_t instance, uint16_t) { if (instance != costumes::Thing()) scene_materials::Collect(instance, engine::Get<uint32_t>(instance + 0x50), all); });
     return all.count;
+}
+int g_nodeActor = -1;    // of friend-node and own-node
+int g_pictureKind, g_picturePriority = 3;  // of picture-slot
+const coop::PictureEntry* FriendSeenPicture() {
+    const coop::PictureEvent& told = simpeer::Picture();
+    for (uint32_t i = 0; i < told.count; ++i) if (told.entries[i].kind == g_pictureKind && told.entries[i].priority == g_picturePriority) return &told.entries[i];
+    return nullptr;
+}
+uintptr_t NodeActor() {
+    if (g_nodeActor < 0) return engine::LaraInstance();
+    const uintptr_t actor = scene_looks::Actor(uint32_t(g_nodeActor));
+    return actor ? actor : engine::FindInstance(uint32_t(g_nodeActor));
+}
+double DirtyBone() {  // also of the actor after the scene
+    const uintptr_t actor = scene_looks::Actor(g_dirtyActor), instance = actor ? actor : engine::FindInstance(g_dirtyActor);
+    return instance ? scene_looks::DirtOf(instance, g_dirtyBone) : double(NAN);
 }
 struct SeenValue { const char* name; double (*read)(); };
 double Yaw() { return hands::Wrap(mod::Local().yaw * hands::kDegrees - 90); }  // she faces -y at yaw 0
@@ -183,12 +204,36 @@ const SeenValue kSeen[] = {
     {"lara-dirt", [] { return scene_looks::Dirt(engine::LaraInstance()); }},
     {"lara-hidden", [] { return double(uint32_t(scene_looks::Hidden(engine::LaraInstance()))); }},
     {"actor-dirt", [] { return scene_looks::Dirt(scene_looks::Actor(g_dirtyActor)); }},
+    {"actor-bone-dirt", [] { return DirtyBone(); }},
+    {"friend-seen-bone-dirt", [] { return double(simpeer::Skin().skin[g_dirtyBone][0]) / 2.55; }},
     {"swapped", Swapped},
     {"friend-seen-swaps", [] { return double(simpeer::Swaps()); }},
     {"friend-seen-looks", [] { return double(simpeer::Looks()); }},
+    {"node-emitters", [] { return double(scene_effects::Emitters(NodeActor(), false)); }},
+    {"lent-emitters", [] { return double(scene_effects::Emitters(NodeActor(), true)); }},
+    {"node-lights", [] { return double(scene_effects::Lights(NodeActor(), false)); }},
+    {"lent-lights", [] { return double(scene_effects::Lights(NodeActor(), true)); }},
+    {"lent-plays", [] { return double(scene_effects::Lent()); }},
+    {"lent-rumbles", [] { return double(scene_effects::Rumbles()); }},
+    {"actor-mesh", [] { return double(scene_effects::Mesh(NodeActor())); }},
+    {"friend-seen-plays", [] { return double(simpeer::Nodes().count); }},
+    {"pad-strength", [] { return double(pad::Strength()) * 100; }},
+    {"hair-look", [] { return double(scene_hair::Drawn()); }},
+    {"hair-wet", [] { return scene_hair::Wet(); }},
+    {"lent-hair", [] { return double(scene_hair::Lent()); }},
+    {"friend-seen-hair", [] { return double(simpeer::Picture().hair); }},
+    {"picture-block", [] { return double(scene_picture::Block(g_pictureKind, g_picturePriority)); }},
+    {"picture-strength", [] { return scene_picture::Strength(g_pictureKind, g_picturePriority) * 100; }},
+    {"picture-follows-lara", [] { return double(g_there && scene_picture::Target(g_picturePriority) == engine::LaraInstance()); }},
+    {"picture-sum", [] { return scene_picture::Sum(); }},
+    {"lent-picture", [] { return double(scene_picture::Lent()); }},
+    {"friend-seen-block", [] { return FriendSeenPicture() ? double(FriendSeenPicture()->block) : 0; }},
+    {"friend-seen-strength", [] { return FriendSeenPicture() ? double(FriendSeenPicture()->strength) * 100 : 0; }},
+    {"friend-seen-fade", [] { return FriendSeenPicture() ? double(FriendSeenPicture()->fadeMs) : 0; }},
     {"given-up", [] { return double(forced::Counted().stopped); }},
 };
 constexpr size_t kSeenCount = sizeof kSeen / sizeof *kSeen;
+static_assert(kSeenCount <= script::kNames);
 
 // The two ways a level's script has: 1 all input, 2 the groups of actions; 0 gives back both.
 void LockWalking(int way) {
@@ -349,6 +394,97 @@ private:
         case Do::friendSceneRaw: if (Friend(problem)) Announce({uint32_t(a), uint32_t(b)}); return true;
         case Do::friendAsks: if (Known(a, problem) && Friend(problem)) simpeer::AskScene({stage::unit, uint32_t(a)}); return true;
         case Do::friendActorDirt: actorDirt_ = fminf(fmaxf(a, 0), 100); return true;
+        case Do::actorBoneDirt: case Do::friendBoneDirt: {
+            if (what == Do::actorBoneDirt && line.count > 2) g_dirtyActor = uint32_t(line.value[2]);
+            const uintptr_t actor = scene_looks::Actor(g_dirtyActor);
+            const uint32_t bones = actor ? engine::Get<uint16_t>(engine::DrawableEntry(actor) + 0x38) : 0;
+            const bool clean = what == Do::actorBoneDirt && !bones;  // never had any dirt
+            if (!actor || a < 0 || uint32_t(a) >= (clean ? coop::kSkinBones : bones) || bones > coop::kSkinBones) { *problem = "no such actor or bone; friend-looks names the actor"; return true; }
+            g_dirtyBone = int(a);
+            if (what == Do::actorBoneDirt) { scene_looks::Soil(actor, g_dirtyBone, b); return true; }
+            if (!Friend(problem)) return true;
+            // On top of the dirt of friend-actor-dirt.
+            coop::EventMessage m{};
+            m.type = coop::EventType::skin;
+            m.skin = {g_friendScene.unit, g_friendScene.cine, g_dirtyActor, uint16_t(engine::ObjectNumber(actor)), uint16_t(bones), {}};
+            for (uint32_t i = 0; i < bones; ++i) m.skin.skin[i][0] = uint8_t(actorDirt_ * 2.55f);
+            m.skin.skin[g_dirtyBone][0] = uint8_t(b * 2.55f);
+            simpeer::Tell(m);
+            for (uint32_t i = 0; i < friendLooks_.count; ++i) if (friendLooks_.entries[i].id == g_dirtyActor) memset(friendLooks_.entries[i].skin, 0, 3);
+            m = {};
+            m.type = coop::EventType::looks;
+            m.looks = friendLooks_;
+            simpeer::Tell(m);
+            return true;
+        }
+        case Do::pictureSlot:
+            if (a < 0 || a >= coop::kPictureKinds || b < 0 || b >= coop::kPicturePriorities) *problem = "no such kind or priority";
+            else { g_pictureKind = int(a); g_picturePriority = int(b); }
+            return true;
+        case Do::ownPicture:
+            if (int priority; !scene_picture::Kinds(uint32_t(a), &priority)) *problem = "the block is not loaded";
+            else if (b) scene_picture::Put(uint32_t(a), b == 1 ? 0 : b / 1000); else scene_picture::TakeOff(uint32_t(a));
+            return true;
+        case Do::menuPicture: scene_picture::Colour(g_pictureKind, g_picturePriority, a != 0); return true;
+        case Do::ownHair: if (!scene_hair::Set(uint32_t(a), b / 1000)) *problem = "she has no such look, or no simulated hair"; return true;
+        case Do::friendHair: {
+            if (!Friend(problem)) return true;
+            if (!g_friendActs || g_sceneFriend != simpeer::Chosen() || a < 0) { *problem = "the friend acts in no scene"; return true; }
+            if (friendPicture_.unit != g_friendScene.unit || friendPicture_.cine != g_friendScene.cine) friendPicture_ = {g_friendScene.unit, g_friendScene.cine, 0, 0, 0, {}, {}};
+            friendPicture_.hair = uint32_t(a);
+            coop::EventMessage m{};
+            m.type = coop::EventType::picture;
+            m.picture = friendPicture_;
+            simpeer::Tell(m);
+            return true;
+        }
+        case Do::friendPicture: {
+            if (!Friend(problem)) return true;
+            if (!g_friendActs || g_sceneFriend != simpeer::Chosen()) { *problem = "the friend acts in no scene"; return true; }
+            coop::EventMessage m{};
+            m.type = coop::EventType::picture;
+            m.picture.unit = g_friendScene.unit;
+            m.picture.cine = g_friendScene.cine;
+            m.picture.frame = line.count > 3 ? uint32_t(line.value[3]) : 0;
+            int priority = g_picturePriority;
+            uint32_t kinds = a ? scene_picture::Kinds(uint32_t(a), &priority) : 0;
+            if (a && !kinds) { kinds = 1u << g_pictureKind; priority = g_picturePriority; }  // a block that is not loaded here
+            for (uint32_t k = 0; k < coop::kPictureKinds; ++k)
+                if (kinds >> k & 1) m.picture.entries[m.picture.count++] = {uint32_t(a), b / 100, uint16_t(line.value[2]), uint8_t(k), uint8_t(priority), 0, 0, {}};
+            if (kinds >> coop::kPictureFocus & 1) m.picture.focus[priority] = {coop::kLaraLook, 5};
+            m.picture.hair = friendPicture_.hair;
+            friendPicture_ = m.picture;
+            simpeer::Tell(m);
+            return true;
+        }
+        case Do::friendNode: case Do::ownNode: case Do::friendNodesOver: {
+            coop::NodeKey key{};
+            coop::NodeKind kind{};
+            if (what != Do::friendNodesOver) {
+                if (!scene_effects::NodeAt(int(a), uint32_t(b), &key, &kind)) { *problem = "the level has no such node"; return true; }
+                g_nodeActor = int(a);
+            }
+            if (what == Do::ownNode) { scene_effects::PlayOwn(key); return true; }
+            if (!Friend(problem)) return true;
+            if (!g_friendActs || g_sceneFriend != simpeer::Chosen()) { *problem = "the friend acts in no scene"; return true; }
+            if (what == Do::friendNodesOver || friendNodes_.unit != g_friendScene.unit || friendNodes_.cine != g_friendScene.cine)
+                friendNodes_ = {g_friendScene.unit, g_friendScene.cine, 0, 0, {}};
+            if (what == Do::friendNode && friendNodes_.count < coop::kPlayMax) {
+                const uint16_t age = uint16_t(line.count > 2 ? line.value[2] : 0);
+                const double other = line.count > 3 ? line.value[3] : 0;
+                if (other > 0) ++key.print;
+                coop::NodePlay& play = friendNodes_.plays[friendNodes_.count++];
+                play = {key, LookId(other < 0 ? other : a), uint16_t(age ? 0 : ++friendPlays_), age, 0, kind, 0, {}, {}, {}};
+            }
+            coop::EventMessage m{};
+            m.type = coop::EventType::nodes;
+            m.nodes = friendNodes_;
+            simpeer::Tell(m);
+            return true;
+        }
+        case Do::pad:
+            if (a == 2) { pad::Shake(); return true; }
+            if (!pad::Plug(a != 0)) *problem = "the game's controller code is not as known"; return true;
         case Do::ownSwap: scene_materials::Put(engine::LaraInstance(), int(a), int(b)); return true;
         case Do::friendLooks: case Do::friendSwap: case Do::friendSceneVersion: {
             if (!Friend(problem)) return true;
@@ -406,6 +542,7 @@ private:
         case Do::ledges: ledges::Log(a); return true;
         case Do::lockWalking: LockWalking(int(a)); return true;
         case Do::die: g_mayDie = true; npcs::Hurt(engine::LaraInstance(), 1000000); return true;
+        case Do::pause: (a != 0 ? engine::fn::PauseWorld : engine::fn::EndPauseWorld)(0); return true;
         case Do::save: engine::fn::AskToSave(); return true;
         case Do::savePart: {
             const uint8_t requested = 1;  // the save, and that it is a partial one
@@ -422,6 +559,9 @@ private:
     coop::LooksEvent friendLooks_{};
     coop::SwapsEvent friendSwaps_{};
     float actorDirt_ = 0;
+    coop::NodesEvent friendNodes_{};
+    coop::PictureEvent friendPicture_{};
+    uint32_t friendPlays_ = 0;
     bool TargetFriend() {
         const auto* seen = simpeer::Connected() ? simpeer::Own() : nullptr;
         if (seen) memcpy(target_, seen->position, sizeof target_);
@@ -492,7 +632,7 @@ void Tick(uint32_t now, const coop::Snapshot& local) {
     if (scenery::Problem()) g_runner.Fail(scenery::Problem());
     if (models::BoneFaults()) g_runner.Fail("deformed bones on a friend's model");
     g_runner.Step(stage::now, g_host);
-    if (g_runner.finished()) { if (g_alive) hands::LetGo(); mod::DisconnectSimulated(); }
+    if (g_runner.finished()) { if (g_alive) hands::LetGo(); mod::DisconnectSimulated(); pad::Plug(false); }
 }
 bool Finished() { return g_runner.finished(); }
 bool Failed() { return g_runner.failed(); }

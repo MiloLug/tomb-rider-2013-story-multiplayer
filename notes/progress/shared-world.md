@@ -1,6 +1,6 @@
 # Shared enemies, scenes and story items
 
-Status 2026-12-25: written, tested on one computer with a simulated friend. Protocol 13. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
+Status 2026-12-25: written, tested on one computer with a simulated friend. Protocol 14. **No two-player test has run**, so every statement about two real games agreeing is unverified. How it works: [architecture](../dev-context/architecture.md#shared-world).
 
 ## Rules the user set
 
@@ -203,15 +203,39 @@ How it works: [architecture](../dev-context/architecture.md#shared-world), "Look
 
 ### Not carried into a scene the mod starts
 
-Counted over the script nodes of all 57 levels. None of it is built.
+Counted over the script nodes of all 57 levels, in the newest version of each level file.
 
-| What | Why not | What it would take |
-|---|---|---|
-| Colour and blur of the picture (2024 nodes, 54 levels) | An override is a block of level data that a script puts on the screen, by kind and priority, with a time to fade. The scene sees the ones the watcher's own story has on | Can be carried: read the ids of the blocks in force from the screen, send them, apply those that are loaded here by the engine's own call, and release them afterwards without taking an own one of the same kind and priority along. A block of another part of the level may not be loaded |
-| Look of the simulated hair, for example wet (481 nodes, 42 levels) | A script copies or fades one of Lara's hair profiles into one block of the engine that all simulated hair is drawn with. Which profile it was is not kept | Can be carried: compare the block with the profiles in Lara's data to find the number, send it, copy that profile and later the own one. Friends' hair would change with it, as in the game now |
-| Effects placed on someone (415 nodes, 36 levels) | The effect, its place and its timer live in the script node that plays it. The character only knows that some effect is active | Only by watching these nodes in the acting game and sending which node played, then playing the same one here. That needs the node's data loaded, which another point of the story may not have |
-| Other model on an actor (3 nodes, one level, a boss) | The script node makes the new mesh itself and hangs it on the actor. Without that node running, there is none to show | Can be carried: send the mesh's id, make an instance of it as for friends' models, and take it off before it is freed |
-| Blood on single bones of an actor (part of 30 nodes, 13 levels) | Only an even value for the whole body is sent for actors; uneven skin is left as it is here. Lara's own is carried for each bone | Can be carried: send the values of every bone in a message per actor, 512 bytes, as `CostumeEvent` does for Lara |
+| What | Why not |
+|---|---|
+| Entries of effect lists that call a script (11) | They can change the story of the watcher's game |
+| A second light on an actor who has one of the watcher's own | An actor has room for one |
+| The time in which the look of hair fades | The look changes at once |
+| Picture blocks, effects and meshes that are not loaded in the watcher's game | They are left out and logged; nothing is loaded for them |
+| Effects of a node whose name fits two scripts of the level | The node cannot be told from the other |
+
+The look of hair is set by 13 nodes in 4 levels, and the mesh of one actor by 3, a pistol in the last fight (11020).
+
+### Picture, hair, uneven blood, effects and rumble, protocol 14
+
+How it works: [architecture](../dev-context/architecture.md#shared-world), from "Colour and blur of the picture" on. Slot 2, scripts in `tests/ingame/scripts/`, the friend is simulated. A broken copy is the same build with one line changed; each fails at the line that checks it.
+
+| Question | Result | Run | Broken copies that fail |
+|---|---|---|---|
+| Colour and blur follow the friend's frame by frame, with fades; own changes meanwhile are there afterwards; a menu; a block that is not loaded; blood on one bone, and gone afterwards (`scene-extras.txt`) | pass. The scene is visibly brighter than without the lent picture (pictures of an earlier run) | `20261226-014444` | picture not given back `20261225-221630`, own changes not kept apart `20261225-222752`, a menu's change not seen `20261226-001525`, blood spread evenly `20261225-223454`, blood left `20261225-223806` |
+| This game acts: picture and blood reach the friend, also one who comes late (`scene-extras-led.txt`) | pass | `20261225-224159` | picture not told `20261225-224551`, blood not told `20261225-224857` |
+| Effects by the own copy of the friend's script node, not twice when the own script plays it too, gone afterwards; look of hair; the same told to a friend (`scene-effects.txt`) | pass | `20261225-225504` | `20261225-214058`, `20261225-214422`, `20261225-215132`, `20261225-215455`, `20261225-215756`, `20261225-220117`, `20261225-220413`, `20261225-225859`, `20261225-230211` |
+| Another mesh on the pistol of the last fight, and its own one afterwards (`scene-pistol.txt`) | pass | `20261225-230922` | no mesh `20261225-231336`, mesh left `20261225-231725` |
+| Everything goes back at the reload after Lara's death, when her own script asks for the scene, when the next scene follows at once, at a level change (`scene-extras-ends.txt`) | pass. Until the reload the scene goes on behind her death, and so do picture, hair and effects | `20261226-010233` | picture not given back `20261226-010632` |
+| The friend hangs up in the middle; the scene ends by itself (`scene-extras-left.txt`) | pass: it goes on with what was told last, then all goes back. The checksum of the whole picture is the one of a run without a friend's picture (`20261226-003406`) | `20261226-011315` | effects kept `20261226-011641`, picture kept `20261226-014918`, hair kept `20261226-012005` |
+| Rumble with a pretended controller: strength 100 while the friend's plays, 0 after it ends, in a pause, when the friend hangs up; an own shake and own effects go on (`scene-rumble.txt`) | pass | `20261226-013732` | never ended `20261225-234754`, own shake ended too `20261225-235121`, own effects ended too `20261226-002215`, goes on in a pause `20261226-014109` |
+| Rumble when Lara dies (`scene-rumble-death.txt`) | pass: the motors are at 0 after 300 ms. The game shakes a little by itself at her death (12 after 100 ms, 0 after 200 ms, control `20261226-005901`) | `20261226-012329` | never ended `20261226-012701` |
+| Rumble when the friend falls silent (`scene-rumble-silent.txt`) | pass, within 3.5 s | `20261226-013027` | not stopped `20261226-013358` |
+| Save during the loan, game ended, start from that save (`scene-extras-cut-off.txt`, then `scene-extras-cut-off-2.txt` with `-GoOn`) | no lent picture or look of hair is there; not looked at: blood, meshes, effects | `20261225-212252`, `20261225-212552` | |
+| Two own scenes without a friend, against a build without the replaced script calls | the same picture, effects and hair at every point | `20261225-212845`, `20261225-213304` | |
+
+A scene's own script can play the node the friend told of; that ends the lent play, so a test that wants one lent to the end tells of several.
+
+Not tested: a real controller; rumble at the end of a scene, at the hand-over to the own script and at a level change (the same function ends it as in the cases above); the hand-over with a real script of a level; two real games.
 
 ## What a scene costs
 

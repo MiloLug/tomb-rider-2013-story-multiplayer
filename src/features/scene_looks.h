@@ -9,6 +9,7 @@ namespace scene_looks {
 
 void Receive(const coop::LooksEvent& looks);  // of the acting friend
 void Receive(const coop::SwapsEvent& swaps);
+void Receive(const coop::SkinEvent& skin);
 void ForgetFriends();  // a scene that shows their looks keeps them to its end
 void GiveBack();       // the own script has asked for the scene and sets the looks itself from now on
 // Once a frame. acted: the scene this game leads, nullptr for none: its looks go to the friends, with `again` also
@@ -19,6 +20,8 @@ bool LaraLends();  // what is seen on her is not all her own now
 #ifdef TRCOOP_AUTOTEST
 int Lent();  // actors that show another look than their own now
 uintptr_t Actor(uint32_t id);  // the instance that plays it in the scene that runs here, 0 for none
+double DirtOf(uintptr_t instance, int bone);  // of one bone
+void Soil(uintptr_t instance, int bone, float percent);  // as play does
 double Dirt(uintptr_t instance);  // of the first layer in the game's drawable, in percent, the mean of all bones
 uint64_t Hidden(uintptr_t instance);
 #endif

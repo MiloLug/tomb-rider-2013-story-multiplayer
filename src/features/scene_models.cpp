@@ -165,6 +165,18 @@ uintptr_t Playing(uintptr_t handler, int index) {
     return InstanceOf(Get<uint64_t>(ActorEntry(handler, index) + 0x30));
 }
 
+uintptr_t ActorOf(uintptr_t handler, int index, int* id) {
+    *id = Get<int>(ActorEntry(handler, index));
+    if (*id < 0) return 0;
+    const uintptr_t playing = Playing(handler, index);
+    return playing ? playing : FindInstance(uint32_t(*id));
+}
+uintptr_t WithId(uintptr_t handler, uint32_t wanted) {
+    for (int i = 0, id; i < ActorCount(handler) && i < 32; ++i)
+        if (const uintptr_t actor = ActorOf(handler, i, &id); actor && uint32_t(id) == wanted) return actor;
+    return 0;
+}
+
 bool Ready(uintptr_t handler, uint32_t now) {
     Scene* scene = Known(handler);
     if (!scene) scene = Begin(handler, now);

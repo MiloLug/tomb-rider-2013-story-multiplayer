@@ -281,6 +281,72 @@ static void EventWire() {
     BAD(b.pieces.count = kUnitMax + 1);
     BAD(b.pieces.units[1].unit = 0x10000);
     BAD(b.pieces.units[1].unit = 49);  // twice
+    m = {}; m.type = EventType::skin; m.skin = {49, 2, 10831, 271, 148, {{1, 2}}};
+    m.skin.skin[147][1] = 255;
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 148 && !Valid(m, -2) && !Valid(m, 2));
+    BAD(b.skin.unit = 0x10000);
+    BAD(b.skin.cine = 0x10000);
+    BAD(b.skin.id = 0x80000000);
+    BAD(b.skin.id = kLaraLook);  // hers is in the costume
+    BAD(b.skin.object = 0);
+    BAD(b.skin.bones = 0);
+    BAD(b.skin.bones = kSkinBones + 1);
+    m.skin.bones = kSkinBones;
+    CHECK(Valid(m) && EventSize(m) <= 1012);
+    m = {}; m.type = EventType::nodes; m.nodes = {49, 0, 0, 0, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16);
+    m.nodes.count = 2;
+    m.nodes.plays[0] = {{49, 16, 30, 29, 0}, 10739, 1, 65535, -3, NodeKind::effect, 15, {1, 2, 3}, {}, {}};
+    m.nodes.plays[1] = {{49, 16, 30, 29, 0}, kLaraLook, 2, 0, 0, NodeKind::mesh, 0, {}, {}, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 60 && !Valid(m, -60) && !Valid(m, 60));
+    BAD(b.nodes.count = kPlayMax + 1);
+    BAD(b.nodes.unit = 0x10000);
+    BAD(b.nodes.cine = 0x10000);
+    BAD(b.nodes.frame = kFrameMax + 1);
+    BAD(b.nodes.plays[0].node.owner = 0x80000000);
+    BAD(b.nodes.plays[0].node.nodes = 0);
+    BAD(b.nodes.plays[0].node.index = 30);
+    BAD(b.nodes.plays[0].id = 0x80000000);
+    BAD(b.nodes.plays[0].kind = NodeKind(0));
+    BAD(b.nodes.plays[0].kind = NodeKind(3));
+    BAD(b.nodes.plays[0].uses = 16);
+    BAD(b.nodes.plays[1].uses = 1);  // a mesh takes none
+    BAD(b.nodes.plays[0].place[2] = NAN);
+    BAD(b.nodes.plays[0].turn[0] = INFINITY);
+    BAD(b.nodes.plays[0].target[1] = 2 * kPlayFar);
+    BAD(b.nodes.plays[1].nth = 1);  // the same play twice
+    BAD(b.nodes.plays[0].id = kLaraLook; b.nodes.plays[0].kind = NodeKind::mesh; b.nodes.plays[0].uses = 0);  // two meshes on one
+    m.nodes.count = kPlayMax;
+    for (size_t i = 0; i < kPlayMax; ++i) { m.nodes.plays[i] = m.nodes.plays[0]; m.nodes.plays[i].nth = uint16_t(i); }
+    CHECK(Valid(m) && EventSize(m) <= 1012);
+    m = {}; m.type = EventType::picture; m.picture = {49, 2, 0, 0, kHairMax, {}, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 52);
+    m.picture.count = 2;
+    m.picture.entries[0] = {41590, .5f, 60000, 0, 3, 4, 255, {}};
+    m.picture.entries[1] = {41531, 1.f, 0, kPictureFocus, 1, 0, 0, {}};
+    m.picture.focus[1] = {10831, 12};
+    CHECK(Valid(m) && EventSize(m) == 8 + 52 + 2 * 16 && !Valid(m, -16) && !Valid(m, 16));
+    BAD(b.picture.count = kPictureMax + 1);
+    BAD(b.picture.unit = 0x10000);
+    BAD(b.picture.cine = 0x10000);
+    BAD(b.picture.frame = kFrameMax + 1);
+    BAD(b.picture.hair = kHairMax + 1);
+    BAD(b.picture.entries[0].block = 0);
+    BAD(b.picture.entries[0].strength = 1.1f);
+    BAD(b.picture.entries[0].strength = -.1f);
+    BAD(b.picture.entries[0].strength = NAN);
+    BAD(b.picture.entries[0].fadeMs = 60001);
+    BAD(b.picture.entries[0].kind = kPictureKinds);
+    BAD(b.picture.entries[0].priority = kPicturePriorities);
+    BAD(b.picture.entries[0].ease = kEaseMax + 1);
+    BAD(b.picture.entries[0].reserved[1] = 1);
+    BAD(b.picture.entries[1] = b.picture.entries[0]);  // the same one twice
+    BAD(b.picture.focus[1].id = 0x80000000);
+    BAD(b.picture.focus[1].bone = 0x8000);
+    BAD((b.picture.focus[0] = {10831, 0}));  // follows somebody with nothing
+    m.picture.count = kPictureMax;
+    for (size_t i = 0; i < kPictureMax; ++i) m.picture.entries[i] = {1, 1.f, 0, uint8_t(i / kPicturePriorities), uint8_t(i % kPicturePriorities), 0, 0, {}};
+    CHECK(Valid(m) && EventSize(m) <= 1012);  // the simulated friend's limit
     m = {}; m.type = EventType::costume; m.costume.object = 0xffff; m.costume.state = kCostumeStates - 1;
     CHECK(Valid(m) && EventSize(m) == 8 + 528 && !Valid(m, -1));
     BAD(b.costume.object = 0);

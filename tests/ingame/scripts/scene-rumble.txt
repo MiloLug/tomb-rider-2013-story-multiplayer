@@ -1,0 +1,88 @@
+# The controller shakes as the acting player's does. Nobody needs one: `pad 1` plugs in a pretended one, and pad-strength is what
+# the game hands to its motors. In 48:0 the lists on the actors 10724 and 10726 have a rumble that is felt within 1000 units.
+# Both stand farther from Lara, so to be felt a list is played on Lara herself.
+wait 1000
+level sb_20
+wait 15000
+expect alive = 1
+pad 1
+friend-joins
+friend-at 0 0
+wait 1500
+mark
+expect pad-strength = 0
+friend-scene 0
+until scene = 1 30000
+until scene-frame > 20 20000
+friend-node 10724 20
+until lent-plays = 1 1500
+wait 200
+expect lent-rumbles = 0
+friend-nodes-over
+until lent-plays = 0 1000
+friend-node 10726 17 0 -1
+until lent-plays = 1 1500
+until pad-strength > 0 500
+expect lent-rumbles > 0
+show pad-strength
+note over there: it stops at once
+friend-nodes-over
+until lent-plays = 0 1000
+expect lent-rumbles = 0
+wait 100
+expect pad-strength = 0
+note one that began long ago is shown, but not felt any more
+friend-node 10726 17 3000 -1
+until lent-plays = 1 1500
+wait 100
+expect lent-rumbles = 0
+friend-nodes-over
+until lent-plays = 0 1000
+note an own shake goes on when the lent one ends
+friend-node 10726 17 0 -1
+until lent-rumbles > 0 1500
+pad 2
+friend-nodes-over
+until lent-rumbles = 0 1000
+wait 300
+expect pad-strength > 0
+until pad-strength = 0 4000
+note the own script plays another node on the same actor: it stays when the friend's effects are over
+friend-node 10726 17
+until lent-emitters > 0 1500
+mark
+own-node 10726 23
+until +node-emitters > 0 1000
+wait 300
+show node-emitters
+friend-nodes-over
+until lent-emitters = 0 2000
+note 10 before: 3 lent, 7 her own game's
+expect node-emitters > 6
+note the game is paused while it shakes
+friend-node 10726 17 0 -1
+until lent-rumbles > 0 1500
+pause 1
+wait 200
+expect lent-rumbles = 0
+expect pad-strength = 0
+pause 0
+wait 500
+expect lent-rumbles = 0
+expect scene = 1
+friend-nodes-over
+until lent-plays = 0 1000
+note the friend hangs up while it shakes
+friend-node 10726 17 0 -1
+until lent-rumbles > 0 1500
+friend-leaves
+wait 200
+expect lent-rumbles = 0
+expect pad-strength = 0
+wait 1000
+note the scene goes on with the effects told last, but not the shaking
+expect scene = 1
+expect lent-plays = 1
+expect lent-rumbles = 0
+expect pad-strength = 0
+expect alive = 1

@@ -1182,6 +1182,163 @@ static void Looks() {
     CHECK(loan.Lend(0xf4, 0x1f2) == 0x1f2 && !loan.lent());
 }
 
+struct Record { PictureSlot head; uint32_t values[14]; };
+static Record RecordOf(uint32_t block, float target, uint32_t ms, uint32_t value) {
+    Record r{};
+    r.head.on = 1; r.head.block = block; r.head.source = block * 16;
+    r.head.Fade(0, target, ms, 0);
+    for (uint32_t& v : r.values) v = value;
+    return r;
+}
+static void Picture() {
+    const Record own = RecordOf(7, 1, 0, 70), theirs = RecordOf(9, 1, 0, 90);
+    PictureLoan loan;
+    Record there = own;
+    loan.Return(&there);
+    loan.Swap(&there);
+    CHECK(!memcmp(&there, &own, sizeof own));  // nothing lent
+    loan.Take(&there, sizeof there);
+    there = theirs;
+    loan.Lent(&there);
+    CHECK(loan.active() && !loan.Overwritten(&there));
+    there.head.on = 0;  // the engine's own doing once it has faded out
+    CHECK(!loan.Overwritten(&there));
+    loan.Return(&there);
+    CHECK(!memcmp(&there, &own, sizeof own) && !loan.active());
+    // An own script puts another block on meanwhile: seen by nobody now, there afterwards.
+    loan.Take(&there, sizeof there);
+    there = theirs;
+    loan.Lent(&there);
+    loan.Swap(&there);
+    CHECK(!memcmp(&there, &own, sizeof own));
+    const Record later = RecordOf(8, 1, 0, 80);
+    there = later;
+    loan.Swap(&there);
+    CHECK(!memcmp(&there, &theirs, sizeof theirs) && !loan.Overwritten(&there));
+    loan.Return(&there);
+    CHECK(!memcmp(&there, &later, sizeof later));
+    // Reset by the engine at a reload: nothing old comes back.
+    loan.Take(&there, sizeof there);
+    there = theirs;
+    loan.Lent(&there);
+    there.head = {};
+    const Record reset = there;
+    CHECK(loan.Overwritten(&there));
+    loan.Return(&there);
+    CHECK(!memcmp(&there, &reset, sizeof reset) && !loan.active());
+    // The own fade goes on while it is not seen.
+    there = RecordOf(7, 1, 2000, 70);
+    loan.Take(&there, sizeof there);
+    there = theirs;
+    loan.Lent(&there);
+    loan.Pass(1.5f);
+    CHECK(loan.own()->FadeMs() > 490 && loan.own()->FadeMs() < 510);
+    loan.Pass(1.f);
+    loan.Return(&there);
+    CHECK(there.head.t == 1 && !there.head.Fading() && there.head.Shows());
+    PictureSlot out = theirs.head;
+    out.Fade(1, 0, 500, 0);
+    CHECK(out.Shows() && out.FadeMs() == 500);
+    out.t = 1;
+    CHECK(!out.Shows() && !out.FadeMs());
+    const PictureEntry a{9, 1, 500, 0, 3, 0, 10, {}}, b{9, 1, 20, 0, 3, 0, 250, {}}, c{9, .5f, 20, 0, 3, 0, 250, {}};
+    CHECK(SamePicture(a, b) && !SamePicture(b, c));
+}
+static void PictureByFrame() {
+    constexpr SceneKey kIt{49, 2}, kNext{49, 3};
+    static PictureQueue queue;
+    PictureEvent p{49, 2, 1, 0, 0, {}, {{9, 1, 0, 0, 3, 0, 255, {}}}};
+    CHECK(!queue.At(kIt, 5, 0) && !queue.fresh(kIt, 0));
+    queue.Add(p, 1000);
+    CHECK(queue.At(kIt, 0, 1100) && queue.since(kIt) == 1100 && queue.fresh(kIt, 1100));
+    p.frame = 300; p.entries[0].block = 10;
+    queue.Add(p, 1200);
+    p.frame = 400; p.entries[0].block = 11;
+    queue.Add(p, 1300);
+    CHECK(queue.At(kIt, 299, 1400)->entries[0].block == 9 && queue.since(kIt) == 1100);
+    CHECK(queue.At(kIt, 300, 1500)->entries[0].block == 10 && queue.since(kIt) == 1500);
+    p.frame = 900;  // told again
+    queue.Add(p, 1600);
+    CHECK(queue.At(kIt, 400, 1700)->entries[0].block == 11);
+    CHECK(!queue.fresh(kIt, 1600 + kPictureFreshMs));
+    PictureEvent wet = p; wet.hair = 2;
+    CHECK(SamePicture(p, p) && !SamePicture(p, wet));
+    p.frame = 950; p.entries[0].block = 12;
+    queue.Add(p, 4000);
+    p.frame = 10; p.entries[0].block = 13;  // reloaded there
+    queue.Add(p, 5000);
+    CHECK(queue.At(kIt, 10, 5000)->entries[0].block == 13 && queue.At(kIt, 950, 5100)->entries[0].block == 13);
+    queue.Forget();
+    CHECK(!queue.fresh(kIt, 5100) && queue.At(kIt, 950, 5200));
+    for (uint32_t i = 0; i < 40; ++i) { p.frame = 1000 + i; p.entries[0].block = 100 + i; queue.Add(p, 6000); }
+    CHECK(queue.At(kIt, 1039, 6000)->entries[0].block == 139);
+    p.cine = 3; p.frame = 5000;
+    queue.Add(p, 7000);
+    CHECK(queue.At(kIt, 1039, 7000)->entries[0].block == 139 && !queue.At(kNext, 10, 7000));  // told early: this one goes on
+    CHECK(queue.fresh(kNext, 7000 + kPictureFreshMs - 1) && !queue.fresh(kIt, 7000 + kPictureFreshMs - 1));
+    queue.Clear(kIt);
+    CHECK(!queue.At(kIt, 1039, 7100) && queue.At(kNext, 5000, 7100));
+    p.cine = 4;
+    queue.Add(p, 7200);
+    CHECK(queue.At(kNext, 5000, 7200) && queue.At({49, 4}, 5000, 7200));
+}
+
+static void Plays() {
+    PlayLoans loans;
+    NodesEvent list{49, 0, 2, 5, {}};
+    list.plays[0] = {{49, 16, 30, 29, 0}, 10739, 0, 5000, 0, NodeKind::effect, 0, {}, {}, {}};
+    list.plays[1] = {{49, 16, 30, 12, 0}, 10739, 1, 0, 0, NodeKind::effect, 0, {}, {}, {}};
+    int began = 0, ended = 0, place = -1;
+    uint32_t ownIndex = 12;
+    bool possible = true;
+    const auto step = [&](bool first, uint32_t now) {
+        loans.Update(list, first, now, [&](const NodePlay& p) { return p.node.index == ownIndex; },
+                     [&](int k, const NodePlay&) { ++began; place = k; return possible; }, [&](int k, const NodePlay&) { ++ended; CHECK(k == place || ended > 1); });
+    };
+    step(true, 1000);  // the old one at once, the other one the own script does
+    CHECK(began == 1 && !ended && loans.shown(place));
+    ownIndex = 99;  // the own one is over: not played late
+    step(false, 5000);
+    CHECK(began == 1);
+    list.plays[1].nth = 2;  // the friend's node does it again, the own script only a moment later
+    step(false, 5100); step(false, 5100 + kPlaySettleMs - 1);
+    CHECK(began == 1);
+    ownIndex = 12;
+    step(false, 5100 + kPlaySettleMs);
+    CHECK(began == 1);
+    list.plays[1].nth = 3; ownIndex = 99;
+    step(false, 6000); step(false, 6000 + kPlaySettleMs); step(false, 7000);
+    CHECK(began == 2 && !ended);
+    ownIndex = 12;  // and comes later still: not twice
+    step(false, 7100); step(false, 7200);
+    CHECK(began == 2 && ended == 1);
+    list.count = 0;  // over there
+    step(false, 7300);
+    CHECK(ended == 2);
+    list.count = 1; list.plays[0].nth = 4; possible = false;
+    step(false, 8000); step(false, 9000); step(false, 9100);
+    CHECK(began == 3);  // asked once
+    list.plays[0].nth = 5; possible = true;
+    step(false, 9200); step(false, 9600);
+    loans.EndAll([&](int, const NodePlay&) { ++ended; });
+    CHECK(began == 4 && ended == 3);
+    loans.EndAll([&](int, const NodePlay&) { ++ended; });
+    CHECK(ended == 3);
+    list.count = kPlayMax;  // every place in turn, and all of them again
+    for (uint32_t i = 0; i < kPlayMax; ++i) { list.plays[i] = list.plays[0]; list.plays[i].nth = uint16_t(10 + i); }
+    began = ended = 0; ownIndex = 0; list.plays[0].node.index = 29;
+    step(true, 10000);
+    CHECK(began == int(kPlayMax));
+    for (uint32_t i = 0; i < kPlayMax; ++i) list.plays[i].nth = uint16_t(100 + i);
+    step(true, 10100);
+    CHECK(began == 2 * int(kPlayMax) && ended == int(kPlayMax));
+    NodesEvent aged = list;
+    aged.plays[3].ageMs = 9; aged.frame = 77;
+    CHECK(SamePlays(list, aged));
+    aged.plays[3].marker = 1;
+    CHECK(!SamePlays(list, aged));
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) { NothingStaysHeldTogether(atoi(argv[1])); printf(failures ? "scene_test: FAILED\n" : "scene_test: ok\n"); return failures != 0; }  // more random rounds
     BorrowedPieces();
@@ -1189,6 +1346,9 @@ int main(int argc, char** argv) {
     Skin();
     Clothes();
     Looks();
+    Picture();
+    PictureByFrame();
+    Plays();
     Home();
     SavedMeanwhile();
     FloorFirst();

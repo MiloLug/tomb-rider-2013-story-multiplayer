@@ -33,6 +33,7 @@ enum class Cast : uint8_t { unread, taken, open };  // open: neither Lara nor th
 struct SceneInput {
     uint32_t now;
     bool playing, dead;  // the local player
+    bool paused;
     bool running;        // a scene is on screen
     bool busy;           // struggle or hosted sequence
     bool locked;         // the level's script keeps the player from walking
@@ -122,11 +123,176 @@ public:
     // now: the bone constants of the drawable, changed in place; the third and fourth value of a bone stay.
     void Lend(float (*now)[4], int bones, const uint8_t (*theirs)[2]);
     void Return(float (*now)[4], int bones);
+    void Drop() { bones_ = 0; }
     bool active() const { return bones_ != 0; }
 
 private:
     int bones_ = 0;
     float own_[kSkinBones][2]{}, lent_[kSkinBones][2]{};
+};
+
+// The engine's record of one kind of picture values at one priority; the values follow it.
+struct PictureSlot {
+    uint32_t table;
+    uint8_t on, unused[3];
+    float start, target;
+    int32_t ease;
+    float t, duration, rate;  // t goes from 0 to 1, by rate each second
+    uint32_t block, source;   // block: 0 when no script put it on
+    void Fade(float from, float to, uint32_t ms, int32_t how) {
+        start = from; target = to; ease = how;
+        duration = float(ms) / 1000.f;
+        t = ms ? 0.f : 1.f;
+        rate = ms ? 1.f / duration : 0.f;
+    }
+    bool Fading() const { return t < 1 && rate > 0; }
+    // The engine leaves `on` set until it next draws.
+    bool Shows() const { return on && (target > 0 || (Fading() && start > 0)); }
+    uint32_t FadeMs() const { return Fading() ? uint32_t((1 - t) / rate * 1000.f) : 0; }
+};
+static_assert(sizeof(PictureSlot) == 0x28, "the engine's layout");
+constexpr size_t kPictureBytes = 0x8e0;  // the largest kind
+
+// One such record while it shows what the acting player's does. Every call gets the engine's record, `bytes` long.
+class PictureLoan {
+public:
+    // Keeps the own one, unless it is kept already. The caller then writes the lent one and calls Lent.
+    void Take(const void* slot, size_t bytes);
+    void Lent(const void* slot);
+    // Somebody else has written to it since: what stands there is the own one now.
+    bool Overwritten(const void* slot) const;
+    // Changes the own and the lent one over, so that a script's node meets its own; the same call undoes it.
+    void Swap(void* slot);
+    void Return(void* slot);
+    void Drop() { bytes_ = 0; }
+    void Pass(float seconds);  // the own fade goes on
+    PictureSlot* own() { return reinterpret_cast<PictureSlot*>(own_); }
+    bool active() const { return bytes_ != 0; }
+
+private:
+    size_t bytes_ = 0;
+    PictureSlot lent_{};
+    alignas(16) uint8_t own_[kPictureBytes]{};
+};
+// Whether two entries, or lists, want the same, whatever their fades have come to.
+bool SamePicture(const PictureEntry& a, const PictureEntry& b);
+bool SamePicture(const PictureEvent& a, const PictureEvent& b);
+// The scripts that follow a scene shot by shot run in every game, a little earlier or later than in the other one.
+constexpr uint32_t kPictureSettleMs = 700, kPictureFreshMs = 2500;
+
+bool SamePlays(const NodesEvent& a, const NodesEvent& b);  // but for their ages
+inline bool SameList(const PictureEvent& a, const PictureEvent& b) { return SamePicture(a, b); }
+inline bool SameList(const NodesEvent& a, const NodesEvent& b) { return SamePlays(a, b); }
+
+// What the acting player's game told of a scene, held back until the own copy of the scene has come to the same frame.
+template<class List> class SceneQueue {
+public:
+    void Add(const List& list, uint32_t now) {
+        const SceneKey key{list.unit, list.cine};
+        Lane* lane = Find(key);
+        if (!lane) {
+            lane = &lanes_[1 - latest_];  // the next scene is told while this one still shows
+            *lane = {};
+            lane->key = key;
+            lane->used = true;
+        }
+        latest_ = int(lane - lanes_);
+        lane->heard = true;
+        lane->heardAt = now;
+        if (lane->count && list.frame < lane->waiting[lane->count - 1].frame) lane->count = 0;  // the scene began again
+        const List* last = lane->count ? &lane->waiting[lane->count - 1] : lane->shows ? &lane->shown : nullptr;
+        if (last && SameList(*last, list)) return;
+        if (lane->count == kMax) memmove(lane->waiting, lane->waiting + 1, --lane->count * sizeof *lane->waiting);
+        lane->waiting[lane->count++] = list;
+    }
+    // The one that counts at this frame, nullptr before the first.
+    const List* At(SceneKey key, int frame, uint32_t now) {
+        Lane* lane = Find(key);
+        if (!lane) return nullptr;
+        size_t due = 0;
+        while (due < lane->count && int(lane->waiting[due].frame) <= frame) ++due;
+        if (due) {
+            lane->shown = lane->waiting[due - 1];
+            lane->shows = true;
+            lane->since = now;
+            lane->count -= due;
+            memmove(lane->waiting, lane->waiting + due, lane->count * sizeof *lane->waiting);
+        }
+        return lane->shows ? &lane->shown : nullptr;
+    }
+    // The friend still tells of this scene.
+    bool fresh(SceneKey key, uint32_t now) const { const Lane* lane = Find(key); return lane && lane->heard && now - lane->heardAt < kPictureFreshMs; }
+    uint32_t since(SceneKey key) const { const Lane* lane = Find(key); return lane ? lane->since : 0; }  // when At last changed
+    void Forget() { for (Lane& lane : lanes_) lane.heard = false; }  // no more to come from this friend
+    void Clear(SceneKey key) { if (Lane* lane = Find(key)) *lane = {}; }
+
+private:
+    static constexpr size_t kMax = 16;
+    struct Lane {
+        List waiting[kMax]{}, shown{};
+        size_t count = 0;
+        SceneKey key{};
+        bool used = false, shows = false, heard = false;
+        uint32_t heardAt = 0, since = 0;
+    } lanes_[2];
+    int latest_ = 0;
+    const Lane* Find(SceneKey key) const {
+        for (const Lane& lane : lanes_) if (lane.used && lane.key == key) return &lane;
+        return nullptr;
+    }
+    Lane* Find(SceneKey key) { return const_cast<Lane*>(const_cast<const SceneQueue*>(this)->Find(key)); }
+};
+using PictureQueue = SceneQueue<PictureEvent>;
+
+// Which plays of the acting player's script nodes are shown here by the mod. The own scripts follow the scene as well, so a
+// play is lent only when the own copy of the node stays idle.
+constexpr uint32_t kPlaySettleMs = 300;
+class PlayLoans {
+public:
+    // Once a frame with what counts now. own(play): the own node did it too. begin(place, play): false when it can't be shown
+    // here. end(place, play). first: the scene has only just begun to be followed, so own scripts have had their time.
+    template<class Own, class Begin, class End> void Update(const NodesEvent& theirs, bool first, uint32_t now, Own own, Begin begin, End end) {
+        for (int k = 0; k < int(kPlayMax); ++k) {
+            Loan& l = loans_[k];
+            if (l.state == State::free) continue;
+            bool listed = false;
+            for (uint32_t i = 0; i < theirs.count; ++i) listed |= Same(l.play, theirs.plays[i]);
+            if (listed) continue;
+            if (l.state == State::shown) end(k, l.play);
+            l.state = State::free;
+        }
+        for (uint32_t i = 0; i < theirs.count; ++i) {
+            const int k = PlaceOf(theirs.plays[i], now);
+            Loan& l = loans_[k];
+            if (l.state != State::waiting && l.state != State::shown) continue;
+            if (own(theirs.plays[i])) {
+                if (l.state == State::shown) end(k, l.play);
+                l.state = State::settled;
+            } else if (l.state == State::waiting && (first || now - l.since >= kPlaySettleMs))
+                l.state = begin(k, theirs.plays[i]) ? State::shown : State::settled;
+        }
+    }
+    template<class End> void EndAll(End end) {
+        for (int k = 0; k < int(kPlayMax); ++k) if (loans_[k].state == State::shown) end(k, loans_[k].play);
+        *this = {};
+    }
+    template<class Visit> void Each(Visit visit) const { for (int k = 0; k < int(kPlayMax); ++k) if (shown(k)) visit(k, loans_[k].play); }
+    bool shown(int k) const { return loans_[k].state == State::shown; }
+
+private:
+    enum class State : uint8_t { free, waiting, shown, settled };  // settled: done here by the own node, or not possible
+    struct Loan { NodePlay play; State state; uint32_t since; } loans_[kPlayMax]{};
+    static bool Same(const NodePlay& a, const NodePlay& b) { return !memcmp(&a.node, &b.node, sizeof a.node) && a.nth == b.nth; }
+    // Never without one: a list has no more plays than there are places, and those of earlier lists are free by now.
+    int PlaceOf(const NodePlay& play, uint32_t now) {
+        int free = 0;
+        for (int k = 0; k < int(kPlayMax); ++k) {
+            if (loans_[k].state == State::free) free = k;
+            else if (Same(loans_[k].play, play)) return k;
+        }
+        loans_[free] = {play, State::waiting, now};
+        return free;
+    }
 };
 
 struct Outfit {

@@ -99,6 +99,16 @@ def read_model(r):
     return bones, {index: bone for bone, index in pairs}
 
 
+# The later one wins in the game. Not listed: jcontent, which only a Japanese system loads, and patch3, whose object list
+# numbers objects differently from the levels.
+MOUNTED = ['bigfile', 'title', 'patch', 'patch2']
+
+
+def age(pattern):
+    name = os.path.basename(pattern).split('.')[0].split('_')[0]
+    return MOUNTED.index(name) if name in MOUNTED else -1
+
+
 class Archives:
     def __init__(self, game):
         self.files, self.by_id = {}, {}
@@ -115,10 +125,11 @@ class Archives:
         need(self.files, 'no archives in ' + game)
 
     def find(self, name):
+        """Every version of a file, the one the game loads first."""
         found = self.files.get(name_hash(name))
         if not found:
             raise Missing('no file named ' + name)
-        return found
+        return sorted(found, key=lambda entry: -age(entry[0]))
 
     def read(self, entry):
         pattern, _, size, packed = entry
@@ -159,7 +170,7 @@ class Archives:
         return Resource(unpack_blocks(self._bytes(pattern, packed, size)), flags >> 8)
 
     def object_names(self):
-        """{object number: name}. patch3 has a list too, with other numbers: the first list is the one levels use."""
+        """{object number: name}"""
         lines = self.read(self.find('pc-w\\objectlist.txt')[0]).decode('latin1').split()
         return {int(number): name for number, name in (line.split(',') for line in lines if ',' in line)}
 

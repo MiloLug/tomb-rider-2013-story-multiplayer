@@ -1,0 +1,29 @@
+# In the last fight a script gives actor 11020, a pistol, another mesh: node 210 of the level's script. In the friend's scene the
+# own pistol has it as well, and its own one afterwards.
+level qt_the_ritual
+note the level plays a scene of its own as Lara arrives
+until scene = 1 10000
+until scene = 0 120000
+until own-input = 1 10000
+friend-joins
+friend-at 0 0
+wait 1500
+mark
+friend-scene 5
+until scene = 1 40000
+until scene-frame > 20 20000
+friend-node 11020 210
+until lent-plays = 1 1500
+expect actor-mesh = 2
+wait 1500
+friend-nodes-over
+until lent-plays = 0 1000
+expect actor-mesh = 0
+friend-node 11020 210
+until actor-mesh = 2 1500
+friend-leaves
+until scene = 0 60000
+wait 200
+show actor-mesh
+expect lent-plays = 0
+expect alive = 1

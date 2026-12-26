@@ -1,0 +1,9 @@
+# After scene-extras-cut-off.txt, with run.ps1 -GoOn. picture-sum has to be the one that run shows first.
+wait 3000
+expect alive = 1
+expect hair-look = 1
+expect picture-block = 0
+expect lent-picture = 0
+show picture-sum
+picture-slot 1 3
+expect picture-block = 0

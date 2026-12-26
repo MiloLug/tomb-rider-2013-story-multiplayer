@@ -1,5 +1,6 @@
 #include "core/scene.h"
 
+#include <math.h>
 #include <string.h>
 
 namespace coop {
@@ -547,6 +548,47 @@ void SceneGate::Update(const SceneInput& in, SceneOrders& out) {
         }
         ++i;
     }
+}
+
+void PictureLoan::Take(const void* slot, size_t bytes) {
+    if (active() || bytes > sizeof own_) return;
+    memcpy(own_, slot, bytes);
+    bytes_ = bytes;
+}
+void PictureLoan::Lent(const void* slot) { memcpy(&lent_, slot, sizeof lent_); }
+bool PictureLoan::Overwritten(const void* slot) const {
+    PictureSlot now;
+    memcpy(&now, slot, sizeof now);
+    return active() && (now.block != lent_.block || now.source != lent_.source || now.target != lent_.target);
+}
+void PictureLoan::Swap(void* slot) {
+    if (!active()) return;
+    uint8_t* there = static_cast<uint8_t*>(slot);
+    for (size_t i = 0; i < bytes_; ++i) { const uint8_t kept = own_[i]; own_[i] = there[i]; there[i] = kept; }
+}
+void PictureLoan::Return(void* slot) {
+    if (active() && !Overwritten(slot)) memcpy(slot, own_, bytes_);
+    Drop();
+}
+void PictureLoan::Pass(float seconds) {
+    if (active() && own()->Fading()) own()->t = fminf(own()->t + own()->rate * seconds, 1.f);
+}
+bool SamePicture(const PictureEntry& a, const PictureEntry& b) {
+    return a.block == b.block && a.strength == b.strength && a.kind == b.kind && a.priority == b.priority && a.ease == b.ease;
+}
+bool SamePicture(const PictureEvent& a, const PictureEvent& b) {
+    bool same = a.unit == b.unit && a.cine == b.cine && a.count == b.count && a.hair == b.hair && !memcmp(a.focus, b.focus, sizeof a.focus);
+    for (uint32_t i = 0; same && i < a.count; ++i) same = SamePicture(a.entries[i], b.entries[i]);
+    return same;
+}
+bool SamePlays(const NodesEvent& a, const NodesEvent& b) {
+    if (a.unit != b.unit || a.cine != b.cine || a.count != b.count) return false;
+    for (uint32_t i = 0; i < a.count; ++i) {
+        NodePlay x = a.plays[i];
+        x.ageMs = b.plays[i].ageMs;
+        if (memcmp(&x, &b.plays[i], sizeof x)) return false;
+    }
+    return true;
 }
 
 }  // namespace coop

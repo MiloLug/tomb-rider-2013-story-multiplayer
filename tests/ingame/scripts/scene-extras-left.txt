@@ -1,0 +1,49 @@
+# The friend hangs up in the middle of a scene. It goes on with what was told last, and when it ends by itself the picture, the
+# look of hair and the effects go back. The blocks and the node: scene-extras-ends.txt.
+wait 1000
+picture-slot 0 1
+own-picture 1274 1
+expect picture-block = 1274
+own-hair 1 0
+expect hair-look = 2
+friend-joins
+friend-at 0 0
+wait 1500
+friend-scene 0
+friend-picture 41590 100 0
+friend-hair 4
+until scene = 1 20000
+until scene-frame > 60 10000
+until lent-picture > 6 2000
+until hair-look = 4 2000
+expect picture-block = 0
+note the scene's own script plays this node, too, which ends as many lent plays: three, so that some last to the end
+friend-node 10739 73
+friend-node 10739 73
+friend-node 10739 73
+until lent-emitters > 0 2500
+friend-leaves
+wait 1000
+expect scene = 1
+expect lent-picture > 6
+expect lent-hair = 1
+expect lent-plays > 0
+note an own script puts on 26586, which is not seen before the end
+picture-slot 1 3
+own-picture 26586 1
+expect picture-block = 41590
+wait 14000
+expect scene = 1
+expect lent-plays > 0
+show lent-plays
+until scene = 0 300000
+wait 500
+expect lent-plays = 0
+expect lent-picture = 0
+expect picture-block = 26586
+expect lent-hair = 0
+expect hair-look = 2
+note 1333704238 is the sum without a friend's picture, too; the level itself takes 1274 off meanwhile
+show picture-sum
+until own-input = 1 10000
+expect alive = 1

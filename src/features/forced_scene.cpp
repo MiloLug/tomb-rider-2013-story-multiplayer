@@ -3,8 +3,10 @@
 #include "engine/engine.h"
 #include "features/lara_clothes.h"
 #include "features/level_pieces.h"
+#include "features/scene_effects.h"
 #include "features/scene_looks.h"
 #include "features/scene_models.h"
+#include "features/scene_picture.h"
 #include "platform/log.h"
 
 namespace forced {
@@ -149,7 +151,7 @@ void Prepare(const coop::SceneKey* key, bool plays) {
 
 void HandToScript(coop::SceneKey key) {
     if (g_forced.HandToScript(key)) EndForced(true);
-    if (g_forced.owned()) scene_looks::GiveBack();
+    if (g_forced.owned()) { scene_looks::GiveBack(); scene_picture::GiveBack(); scene_effects::GiveBack(); }
 }
 
 void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::SceneKey* next) {
@@ -210,6 +212,7 @@ uintptr_t Current(coop::SceneKey key) {
     return handler;
 }
 uintptr_t Playing(coop::SceneKey key) { return g_forced.active() && !g_forced.owned() && key == g_key ? HandlerOf(g_forcedScene) : 0; }
+coop::SceneKey Key() { return g_key; }
 bool pending() { return g_forced.pending(); }
 
 #ifdef TRCOOP_AUTOTEST
