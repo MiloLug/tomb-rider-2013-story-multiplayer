@@ -21,6 +21,10 @@ coop::SceneKey g_key;
 uintptr_t g_forcedScene;
 uint32_t g_thread;  // the one that updates the game
 bool g_watching, g_friends;
+bool g_shown, g_completed;
+int g_framesLeft;
+uint32_t g_lastSeenAt;
+coop::SceneKey g_completedKey;
 uintptr_t g_prepared;  // a reference to the scene, or 0
 coop::SceneKey g_preparedKey;
 #ifdef TRCOOP_AUTOTEST
@@ -143,7 +147,7 @@ bool __fastcall OnReadyToPlay(void* self, void*) {
     return scene_models::Ready(handler, GetTickCount());
 }
 
-void Begin(coop::SceneKey key, uintptr_t scene, uint32_t now) {
+void Begin(coop::SceneKey key, uintptr_t scene, bool shown, uint32_t now) {
     if (g_forced.active()) EndForced(g_forced.pending());
     Log("scenes: scene %u:%u started without its own script", key.unit, key.cine);
     g_forcedScene = scene;
@@ -151,6 +155,8 @@ void Begin(coop::SceneKey key, uintptr_t scene, uint32_t now) {
     Read(scene, false);
     g_forced.Begin(key, now);
     g_key = key;
+    g_shown = shown;
+    g_framesLeft = 0x7fffffff;
 }
 
 void Prepare(const coop::SceneKey* key, bool plays) {
@@ -194,6 +200,7 @@ void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::
     f.ready = waits && CanPlay(handler, in.now);
     f.running = handler && ScenePlays(handler) && SceneFrame(handler) != -1;
     f.begun = f.running && !SceneIsOver(handler);
+    if (f.begun) { g_framesLeft = SceneLength(handler) - SceneFrame(handler); g_lastSeenAt = in.now; }
     switch (g_forced.Update(f)) {
     case coop::ForcedStart::Do::nothing: break;
     case coop::ForcedStart::Do::load: LoadActors(handler); break;
@@ -209,7 +216,15 @@ void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::
         g_gone = 0;
 #endif
         break;
-    case coop::ForcedStart::Do::finish: EndForced(false); break;
+    case coop::ForcedStart::Do::finish: {
+        // It is gone the moment it is over, and a stall leaves out frames, so the very last may never be seen.
+        constexpr uint32_t kFrameMs = 33, kMarginMs = 330;
+        const bool reachedEnd = g_framesLeft <= int((in.now - g_lastSeenAt + kMarginMs) / kFrameMs);
+        Log("scenes: the forced scene %s", reachedEnd ? "is over" : "was cut off");
+        if (g_shown && reachedEnd && in.playing && !in.dead && !g_forced.owned()) { g_completed = true; g_completedKey = g_key; }
+        EndForced(false);
+        break;
+    }
     case coop::ForcedStart::Do::stop: EndForced(true); break;
     }
 #ifdef TRCOOP_AUTOTEST
@@ -224,6 +239,13 @@ void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::
 }
 
 bool active() { return g_forced.active(); }
+const coop::SceneKey* Shown() { return g_shown && g_forced.active() && !g_forced.owned() ? &g_key : nullptr; }
+bool TakeCompleted(coop::SceneKey& key) {
+    const bool completed = g_completed;
+    g_completed = false;
+    if (completed) key = g_completedKey;
+    return completed;
+}
 uintptr_t Current(coop::SceneKey key) {
     const uintptr_t scene = fn::SceneReference(key.unit, key.cine);
     if (!scene) return 0;

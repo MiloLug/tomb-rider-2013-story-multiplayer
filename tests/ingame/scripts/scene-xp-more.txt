@@ -1,0 +1,65 @@
+# The objective after 5:0, and the bow of 2:0, which the friend gets because the acting player gains it. The save has the
+# objective completed, so the script reopens it (0: not begun). What the scene's end sets off is in node-out.
+level ac_forest
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+expect has-bow = 0
+note THE BOW
+friend-scene 0
+friend-holds 6 15
+until scene = 1 12000
+friend-gains 15 14
+until scene-frame > 60 20000
+expect has-bow = 0
+until scene = 0 90000
+friend-scene-ends
+until has-bow = 1 15000
+until own-input = 1 15000
+wait 3000
+level oceanvista
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+note AN OBJECTIVE, WHICH ONLY PAYS ONCE BEGUN
+objective 25706 1 0
+node-in 25706 1 0
+mark
+ask-scene 0
+until scene = 1 20000
+until scene = 0 90000
+node-out 25706 8 0
+until +xp = 300 5000
+until friend-seen-gift = 300 3000
+die
+wait 3000
+until alive = 1 60000
+wait 3000
+until scene = 0 60000
+until own-input = 1 20000
+friend-at 0 0
+note WATCHING IT, THEN THE OWN SCRIPT. A CHECKPOINT OF THE SCRIPT HAS SAVED THE MARK
+mark
+friend-gives
+until +gifts-heard = 1 3000
+expect gift-mark = -1
+gift-unmark
+friend-scene 0
+until scene = 1 20000
+friend-gives
+until scene = 0 90000
+until +xp = 300 3000
+friend-scene-ends
+expect gift-mark = 300
+until own-input = 1 15000
+objective 25706 1 0
+node-in 25706 1 0
+wait 500
+expect gift-mark = 300
+node-out 25706 8 0
+until gift-mark = -1 5000
+wait 1000
+expect +xp = 300

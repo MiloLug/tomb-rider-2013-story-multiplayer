@@ -68,4 +68,14 @@ bool Any(uint32_t slot, bool (*visit)(uintptr_t, void*), void* context) {
     return false;
 }
 
+#ifdef TRCOOP_AUTOTEST
+uintptr_t OfScript(uint32_t owner, uint32_t index) {
+    Graph g;
+    uint32_t at = Get<uint32_t>(Base() + at::kGraphs);
+    for (uint32_t i = 0; at && i < kGraphMax && Read(at, g); ++i, at = g.next)
+        if (g.owner == owner && (g.flags >> 16 & kOfLevel) && index < g.count) return Get<uint32_t>(g.nodes + index * 4);
+    return 0;
+}
+#endif
+
 }  // namespace script_nodes

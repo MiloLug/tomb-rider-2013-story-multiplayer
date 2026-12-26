@@ -1,0 +1,110 @@
+# The experience the level's script gives after scene 1:0, for the acting player and for a friend who is shown it, once each.
+# node-out 29 0 2 (output 2 of node 0 of script 29) is what the scene's end sets off in ac_bunker: 250 experience, and a
+# checkpoint some seconds later. A scene is shown once until she dies.
+level ac_bunker
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+expect xp = 0
+note THIS GAME ACTS
+ask-scene 0
+until scene = 1 20000
+until scene = 0 90000
+node-out 29 0 2
+until xp = 250 5000
+until friend-seen-gift = 250 3000
+note DYING TAKES BACK EXPERIENCE AND MARK
+die
+wait 3000
+until alive = 1 60000
+wait 3000
+until scene = 0 60000
+until own-input = 1 20000
+friend-at 0 0
+expect xp = 0
+note A GIFT WITHOUT A SCENE
+mark
+friend-gives
+until +gifts-heard = 1 3000
+wait 2000
+expect xp = 0
+expect gift-mark = 0
+note WATCHING, THE GIFT COMES BEFORE THE END
+mark
+friend-scene 0
+until scene = 1 20000
+friend-gives
+until +gifts-heard = 1 3000
+until scene-frame > 60 20000
+expect xp = 0
+until scene = 0 90000
+until xp = 250 3000
+expect gift-mark = 250
+friend-scene-ends
+expect +given-up = 0
+friend-gives
+until +gifts-heard = 2 3000
+wait 2000
+expect xp = 250
+note DYING TAKES BACK WHAT THE MOD GAVE, TOO
+die
+wait 3000
+until alive = 1 60000
+wait 3000
+until scene = 0 60000
+until own-input = 1 20000
+friend-at 0 0
+expect xp = 0
+expect gift-mark = 0
+note THE OWN SCRIPT TAKES THE SCENE OVER, AND WOULD GIVE IT ITSELF
+mark
+friend-scene 0
+until scene = 1 20000
+friend-gives
+until +gifts-heard = 1 3000
+ask-scene-now 0 1
+wait 1000
+friend-scene-ends
+until scene = 0 90000
+wait 3000
+expect xp = 0
+expect gift-mark = 0
+until own-input = 1 15000
+die
+wait 3000
+until alive = 1 60000
+wait 3000
+until scene = 0 60000
+until own-input = 1 20000
+friend-at 0 0
+note SHOWN AGAIN, THE GIFT COMES AFTER THE END
+mark
+friend-scene 0
+until scene = 1 20000
+until scene = 0 90000
+friend-scene-ends
+wait 2000
+expect xp = 0
+friend-gives
+until xp = 250 3000
+until own-input = 1 15000
+note THE OWN SCRIPT GIVES IT TOO
+mark
+node-out 29 0 2
+until gift-mark = -1 5000
+wait 1000
+expect xp = 250
+friend-gives
+until +gifts-heard = 1 3000
+until +checkpoints > 0 20000
+expect xp = 250
+note NOW BOTH ARE SAVED
+die
+wait 3000
+until alive = 1 60000
+wait 3000
+until own-input = 1 20000
+expect xp = 250
+expect gift-mark = -1

@@ -306,6 +306,18 @@ static void EventWire() {
     BAD(b.props.entries[1].thing = 7);
     BAD(b.props.entries[1].thing = 0);  // the same one twice
     BAD(b.props.entries[1].reserved[3] = 1);
+    m = {}; m.type = EventType::gift; m.gift = {1, 0, {1, 16, 52, 7, 9}, 250};
+    CHECK(Valid(m) && EventSize(m) == 8 + 24 && !Valid(m, -4) && !Valid(m, 4));
+    BAD(b.gift.unit = 0x10000);
+    BAD(b.gift.cine = 0x10000);
+    BAD(b.gift.amount = 0);
+    BAD(b.gift.amount = kGiftMost + 1);
+    BAD(b.gift.node.index = 52);
+    BAD(b.gift.node.owner = 0x80000000);
+    m.gift.node = {0x853144a1, kObjectiveFlags, 0, 0, 0};
+    CHECK(Valid(m));
+    BAD(b.gift.node.owner = 0);
+    BAD(b.gift.node.index = 1);
     m = {}; m.type = EventType::nodes; m.nodes = {49, 0, 0, 0, {}};
     CHECK(Valid(m) && EventSize(m) == 8 + 16);
     m.nodes.count = 2;

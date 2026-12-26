@@ -60,7 +60,7 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
                   const HitMark* marks, NpcMessage& out);  // marks: kMarks of them, or nullptr
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces, picture, skin, nodes, props };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces, picture, skin, nodes, props, gift };
 enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
 struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed, number; };  // id: the deciding game's; number: see HitMark
 struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy lives in the sender's game
@@ -144,6 +144,11 @@ struct NodesEvent { uint32_t unit, cine, count, frame; NodePlay plays[kPlayMax];
 struct PropEntry { uint64_t hidden; uint16_t object; uint8_t model, thing, reserved[4]; };
 constexpr size_t kPropMax = 7;
 struct PropsEvent { uint32_t unit, cine, count, reserved; PropEntry entries[kPropMax]; };
+// Experience that the acting player's script gave for a scene. The node of an objective is told by the objective instead:
+// owner is its number, flags kObjectiveFlags, the rest 0.
+constexpr uint16_t kObjectiveFlags = 0xffff;
+constexpr uint32_t kGiftMost = 100000;
+struct GiftEvent { uint32_t unit, cine; NodeKey node; uint32_t amount; };
 struct EventMessage {
     uint32_t magic;
     uint8_t protocol;
@@ -168,6 +173,7 @@ struct EventMessage {
         SkinEvent skin;
         NodesEvent nodes;
         PropsEvent props;
+        GiftEvent gift;
     };
 };
 constexpr size_t kEventHeader = 8;
@@ -180,6 +186,7 @@ static_assert(sizeof(UnitPieces) == 20 && sizeof(PiecesEvent) == kPiecesHeader +
 static_assert(sizeof(PictureEntry) == 16 && sizeof(PictureEvent) == kPictureHeader + 16 * kPictureMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(SkinEvent) == kSkinHeader + 2 * kSkinBones, "wire size; bump kProtocol on change");
 static_assert(sizeof(PropEntry) == 16 && sizeof(PropsEvent) == kPropsHeader + 16 * kPropMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(GiftEvent) == 24, "wire size; bump kProtocol on change");
 static_assert(sizeof(NodePlay) == 60 && sizeof(NodesEvent) == kNodesHeader + 60 * kPlayMax, "wire size; bump kProtocol on change");
 constexpr uint32_t kActionCount = 532, kTraitCount = 256, kStruggleStates = 11, kCostumeStates = 16;
 constexpr uint32_t kCostumeEveryMs = 500, kGearEveryMs = 100, kSkinEveryMs = 500;

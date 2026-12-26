@@ -51,6 +51,10 @@ Angles are degrees in the world (0 is +x, 90 is +y). Places are game units from 
 | `friend-node ACTOR INDEX [AGEMS] [1]`, `friend-nodes-over` | in its scene, the script node made for this actor, number INDEX in its script, plays its effects or shows its mesh, begun that long ago; with a 1 the friend's script is another version, with a -1 it plays on Lara instead. None does any more |
 | `friend-holds THING OBJECT [MODEL] [HIDDEN]` | in the scene the friend acts in, its Lara holds this object as thing 0 to 6: radio, axe, torch, machine gun, shotgun, pistol, bow. The radio is object 17, the bow 15 |
 | `give-item OBJECT` | Lara gets this item, as from her own story |
+| `friend-gains OBJECT TYPE` | the friend tells that it owns this story item from now on; the bow is object 15, type 14 |
+| `node-out SCRIPT NODE OUTPUT`, `node-in SCRIPT NODE INPUT` | in the level script made for the placed object SCRIPT, this node sends its output, as at the end of a scene; or does what that input asks |
+| `objective SCRIPT NODE STATE` | the objective this node names is not begun (0), begun (1) or completed (2) |
+| `friend-gives`, `gift-unmark` | the friend's script gives for its scene what this game's script gave last; what was heard last counts as never given |
 | `own-node ACTOR INDEX` | the own script plays that node |
 | `pad 1\|0`, `pad 2` | plugs in a pretended controller and turns vibration on; `pad-strength` is what the game hands to its motors, 0 to 100. 2: an own shake of 3 s |
 | `wear OUTFIT STATE` | Lara changes into this costume, as at a camp; the log lists the costumes with their objects at the start (`costumes: outfit`) |

@@ -93,6 +93,7 @@ size_t EventSize(const EventMessage& m) {
     case EventType::pieces: return m.pieces.count <= kUnitMax ? kEventHeader + kPiecesHeader + m.pieces.count * sizeof(UnitPieces) : 0;
     case EventType::skin: return m.skin.bones <= kSkinBones ? kEventHeader + kSkinHeader + m.skin.bones * sizeof *m.skin.skin : 0;
     case EventType::nodes: return m.nodes.count <= kPlayMax ? kEventHeader + kNodesHeader + m.nodes.count * sizeof(NodePlay) : 0;
+    case EventType::gift: return kEventHeader + sizeof m.gift;
     case EventType::props: return m.props.count <= kPropMax ? kEventHeader + kPropsHeader + m.props.count * sizeof(PropEntry) : 0;
     case EventType::picture: return m.picture.count <= kPictureMax ? kEventHeader + kPictureHeader + m.picture.count * sizeof(PictureEntry) : 0;
     }
@@ -186,6 +187,11 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
             for (size_t k = 0; k < i; ++k) if (out.props.entries[k].thing == e.thing) return false;
         }
         return out.props.unit <= 0xffff && out.props.cine <= 0xffff && !out.props.reserved;
+    case EventType::gift: {
+        const NodeKey& n = out.gift.node;
+        const bool known = n.flags == kObjectiveFlags ? n.owner && !n.nodes && !n.index && !n.print : n.owner <= INT_MAX && n.index < n.nodes;
+        return known && out.gift.unit <= 0xffff && out.gift.cine <= 0xffff && out.gift.amount && out.gift.amount <= kGiftMost;
+    }
     case EventType::picture: {
         bool there[kPictureKinds][kPicturePriorities]{};
         for (size_t i = 0; i < out.picture.count; ++i) {

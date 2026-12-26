@@ -254,9 +254,29 @@ How it works: [architecture](../dev-context/architecture.md#shared-world), from 
 
 The net's limit: [entry 55](../dev-context/cutscene-oddities.md).
 
-At the end of 2:0 the watcher's screen says that a bow was received, although she has none afterwards. What shows that line was not looked into.
+During 2:0 the watcher's screen says that a bow was received. The level's own script opens that line when a message comes, probably from Lara's animation (not proven). It should be right in a real game, where the acting player gains the bow: with a simulated friend that reports this gain, Lara has the bow 5 s after the scene (`scene-xp-more.txt`).
 
 Not tested: the axe, torch, machine gun, shotgun and pistol as stand-ins; a black with a real script of the story behind it; two real games.
+
+### Experience for a scene, protocol 16
+
+How it works: [architecture](../dev-context/architecture.md#shared-world), "Experience for a scene". In the level files five scenes are followed by experience from a level script: 1:0 and 2:0 250 each, 5:0 an objective worth 300, 52:0 and 59:2 100 each. 2:3 only gives an award, and awards are worth none. The script behind 17:1 has a giver without a player, which pays nothing. Signals that pass through placed objects were not followed, so there may be more; the mod does not use this list.
+
+Slot 2, simulated friend. The scene is started by the test, so the script's branch after it is set off by `node-out`.
+
+| Question | Result | Run | Broken copies that fail |
+|---|---|---|---|
+| 1:0, 250 from the script (`scene-xp.txt`): the acting player gets it and the friend is told; a gift without a scene pays nothing; the watcher is paid at the end and not before, once, however often it is told; dying takes experience and mark back, and the scene pays again; the own script takes the scene over; the own script gives it later | pass | `20261226-215354` | mark not written `20261226-205857`; own script not lowered `20261226-210302`; paid before the end `20261226-210809`; paid without a scene `20261226-211214`; both guards of a takeover removed `20261226-211605`; gift not sent `20261226-211859`; lowered amount taken for the gain `20261226-220359` |
+| 5:0, an objective (`scene-xp-more.txt`): paid to the watcher; beginning the objective leaves the mark; the own script then adds nothing. And the bow of 2:0 | pass | `20261226-215720` | mark written without a gain `20261226-212508`; total not lowered `20261226-212924` |
+
+Not tested: a save with these marks was never loaded in the game without the mod. The save of run `20261226-204214` holds both kinds of marks. To try it, with the game closed:
+
+1. Copy `save2.dat` from Steam's folder `userdata/<number>/203160/remote` and `faultrep.dll` from the game folder to a safe place.
+2. Put `local-tmp/campaign/t22/saves/marks-save2.dat` over that `save2.dat`, and delete `faultrep.dll` from the game folder.
+3. Start the game, choose Continue and then the second save, not the first. It should load in the bunker of the first level. Walk on to the next checkpoint, leave to the main menu and load the same save again.
+4. Close the game and put both files back.
+
+Also not tested: 52:0 and 59:2, which use the same node as 1:0; a real script's own way from the scene to the gift; two real games.
 
 ## What a scene costs
 
@@ -275,6 +295,11 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - A friend who is connected and in the area but never comes keeps the scene waiting. Hanging up (F8) ends it.
 - Scripted sequences of the "hosted" kind are not held, only the acting player's inputs are copied. No such sequence was tested.
 - Struggles with animals in open space stay with the attacked player.
+- Experience for a scene that was given before this version left no mark, so a friend with an older save can get it once more, at most once.
+- A friend gets nothing for a scene that was cut off or never shown, and loses a gift still on its way when she dies, reloads or changes the level. A gift already paid but not yet saved goes the same way when she dies or reloads, and nobody sends it again.
+- A gift names every scene of its unit from the last 5 s. When two follow each other and a friend joins during the first, she can get the first one's experience for watching the second.
+- What came with an objective shows the usual line with the whole amount, also when only a part is added.
+- An objective that completes its parent too is marked as one gift, and one that asks for a save of its own would write the whole amount into it. The only one known to follow a scene (5:0) asks for no such save.
 - What a level script sets for a scene and the watcher still does not see: [list with reasons](#not-carried-into-a-scene-the-mod-starts).
 - Hidden parts and swapped materials of Lara are shown only when both wear the same mesh, since they name parts of that mesh; otherwise the watcher keeps their own, and the log says so.
 - Lara's clothes get torn as in the friend's game only when her own costume has that state. With less than 400 MB of free address space they stay as they are, and everything else is still carried.

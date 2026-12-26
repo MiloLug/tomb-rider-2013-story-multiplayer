@@ -31,6 +31,10 @@ template<class R, class... A> struct Thiscall<R(A...)> {
     R operator()(A... a) const { return reinterpret_cast<R (__thiscall*)(A...)>(Base() + rva)(a...); }
 };
 
+// Under what the game keeps a number of its scripts in the save.
+struct LastingName { uint32_t owner, part; uint16_t name; int8_t kind; uint8_t unused[5]; };
+static_assert(sizeof(LastingName) == 16, "passed by value");
+
 namespace fn {
 
 // Instances and their parts; a part an instance lacks is 0.
@@ -110,7 +114,15 @@ constexpr Thiscall<void(void* self, int number, void* call)> BindScriptCall{0x2c
 // Nodes of the scripts.
 constexpr Thiscall<void(void* node, int message, void* data)> RunAddAbility{0x4aeb30}, RunTimedAction{0x4b5530}, RunAlternateAction{0x4b8870},
     RunMiscInput{0x4ba410}, RunPictureOn{0x4ce640}, RunPicturePart{0x4a7650}, RunPictureOff{0x4ab8d0}, RunEffect{0x4b3b90}, RunSwapMesh{0x4a8e80}, RunHairLook{0x4c7bd0},
-    RunPiece{0x4afb10};
+    RunPiece{0x4afb10}, RunGiveAmount{0x4bc120}, RunObjective{0x4bfd00};
+constexpr Thiscall<void(uintptr_t node, int output, const void* data, int type)> SendOutput{0x4a0810};
+
+// Lara's experience, and the numbers of the scripts in the save.
+constexpr Thiscall<void(uintptr_t growth, uint32_t amount, bool silent, const char* text, const char* source, bool, bool shownOnly, float, float, int)>
+    AddExperience{0x55a580};
+constexpr Thiscall<int(uintptr_t numbers, LastingName, int otherwise)> LastingNumber{0x18fdf0};
+constexpr Thiscall<void(uintptr_t numbers, LastingName, int value)> SetLastingNumber{0x198860};
+constexpr Thiscall<uintptr_t(uintptr_t all, uint32_t id)> ObjectiveOf{0x6abcb0};
 
 // The picture's colours, blur, fog and so on. A set has a record for every kind and priority.
 constexpr Cdecl<uintptr_t(uint32_t id)> ResourceData{0x28bce0};  // of a loaded block of values, else 0
@@ -207,6 +219,8 @@ constexpr uint32_t kObjects = 0x11e1ed8;
 constexpr uint32_t kRenderDevice = 0x130f4d0, kHairResetTimer = 0x1711400, kRenderDevices = 0x1712270, kRenderer = 0x1712664;
 constexpr uint32_t kMaterials = 0x1cdcde8, kMaterialsSize = 0x1cdcdf4;
 constexpr uint32_t kStorySave = 0x1cdd540;
+constexpr uint32_t kLastingValues = 0x11df97c;                            // of the scripts: numbers, flags, fractions
+constexpr uint32_t kObjectives = 0x20d0840;
 constexpr uint32_t kSceneStreams = 0x1ce06ac;
 constexpr uint32_t kPhysics = 0x1ddbaec;
 constexpr uint32_t kSaveWriter = 0x1ddbc2c;
@@ -246,6 +260,7 @@ constexpr uint32_t kPlayerRemoved = 0x97c524;
 constexpr uint32_t kAddAbility = 0x987afc, kTimedAction = 0x988344, kAlternateAction = 0x988fd8, kMiscInput = 0x989094;
 constexpr uint32_t kPicturePart = 0x9870c4, kPictureOff = 0x9875a4, kPictureOn = 0x98a6f4;
 constexpr uint32_t kHairLook = 0x989f80, kEffect = 0x988254, kSwapMesh = 0x987244;
+constexpr uint32_t kGiveAmount = 0x989330, kObjective = 0x989668;
 constexpr uint32_t kInitSceneType = 0x9a1c98;
 // For the self-test, down to the imports from user32.
 constexpr uint32_t kPadMotors = 0x967004, kPadMotorKind = 0x967008, kSetPadMotor = 0x96700c, kPiece = 0x987dc4;

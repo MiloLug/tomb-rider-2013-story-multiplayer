@@ -1,4 +1,4 @@
-# trcoop story co-op prototype (protocol v15)
+# trcoop story co-op prototype (protocol v16)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
@@ -20,7 +20,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 ## Shared enemies
 
 - In each area one connected game decides which enemies and animals exist, where they are and how much health they have. The others pair their own enemies with that list, move them to the same places, and create the missing ones. Panel: `Enemies: ...`.
-- Damage and deaths count for everyone. Each player gets their own experience and can loot every body once in their own game.
+- Damage and deaths count for everyone. Each player gets the experience for their own kills and can loot every body once in their own game.
 - Each game's enemies attack that game's Lara. Between corrections an enemy can be up to about 1 m away from its place in the other game.
 - After a checkpoint reload, enemies that are dead for a connected friend in the same area die again. When you play alone they come back as usual.
 
@@ -29,6 +29,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - A cutscene starts when all connected, living players of the area are close together (about 1.7 m from each other). Until then the panel shows `<name> is too far: N m`, the distance between you and that friend, you keep full control, and Lara cannot walk past the spot where the scene waits. There is no key and no time limit. Hanging up (`F8`) ends the wait.
 - The first player who reached the scene plays it. The others see the same scene with their own Lara in the role, and their buttons do nothing until it ends (`Watching <name>`).
 - Some events play around you while you can walk as usual. A friend's event of this kind leaves you where you are, with full control, unless the game keeps the acting player from walking; then you watch. A cutscene someone reaches meanwhile waits for the end of the event.
+- When the game gives experience for a cutscene, everyone who was shown it to the end gets it, each once. If you die or reload before your next save, it is gone again. If you reach the same place in your own story later, you do not get it again.
 - When a friend's scene cannot be shown in your game, your controls come back after at most 15 seconds.
 - If the acting player dies in the scene, the watching players die too, and everyone restarts from their checkpoint.
 - A scene starts at once when no friend can come, while a level loads, right after another scene, and when a friend has already played it.
@@ -37,7 +38,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 ## Shared story items
 
 - Weapons, climbing axe, rope and fire tools, and abilities given by the story go to every connected player, for as long as the friend who has them is connected.
-- Everything else stays separate: ammunition, salvage, relics, documents, weapon parts, experience and skills. Each player can take each of them once in their own game.
+- Everything else stays separate: ammunition, salvage, relics, documents, weapon parts, skills and experience, except the experience for a cutscene. Each player can take each of them once in their own game.
 
 ## Radar and player details
 

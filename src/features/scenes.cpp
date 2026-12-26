@@ -13,6 +13,7 @@
 #include "features/npcs.h"
 #include "features/scene_input.h"
 #include "features/scene_effects.h"
+#include "features/scene_gifts.h"
 #include "features/scene_hair.h"
 #include "features/scene_looks.h"
 #include "features/scene_materials.h"
@@ -93,6 +94,7 @@ void DropHeld() {
     for (size_t i = 0; i < g_callCount; ++i) forced::Release(g_calls[i].scene);
     g_callCount = 0;
     g_gate.Reset();
+    scene_gifts::Reset();
     pieces::ForgetFriends();  // the level may load before the next update
     g_haveHeading = false;
 }
@@ -105,6 +107,7 @@ void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
         const SceneKey key{Get<uint32_t>(scene + 8), Get<uint32_t>(scene)};
         const bool loading = Get<uint8_t>(Base() + at::kLoadingScreen) != 0, loadIfNeeded = args[0] != 0;
         forced::HandToScript(key);
+        if (!g_noScript) scene_gifts::OwnScript(key);
         const coop::SceneInput in = Input(GetTickCount());
         // Before looking for a held call: after a load the script asks again, and the old call is void.
         if (g_gap.Left(in.playing, in.now)) { DropHeld(); pieces::PlayStopped(); }
@@ -122,7 +125,7 @@ void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
         }
         if (g_noScript) {
             KeepReference(scene);
-            forced::Begin(key, scene, in.now);
+            forced::Begin(key, scene, false, in.now);
             *static_cast<bool*>(result) = true;
             return;
         }
@@ -193,14 +196,15 @@ bool Carry(const coop::SceneOrders& o, uint32_t now) {
             for (size_t k = c; k + 1 < g_callCount; ++k) g_calls[k] = g_calls[k + 1];
             --g_callCount;
             Log("scenes: scene %u:%u released", call.key.unit, call.key.cine);
-            if (call.noScript) { forced::Begin(call.key, call.scene, now); break; }
+            if (call.noScript) { forced::Begin(call.key, call.scene, false, now); break; }
             forced::HandToScript(call.key);
+            scene_gifts::OwnScript(call.key);
             Start(call.scene, call.loadIfNeeded);
             break;
         }
     if (o.direct) {
         const uintptr_t scene = fn::SceneReference(o.scene.unit, o.scene.cine);
-        if (scene) forced::Begin(o.scene, scene, now);
+        if (scene) forced::Begin(o.scene, scene, true, now);
     }
     bool told = false;
     for (size_t i = 0; i < o.sendCount; ++i) {
@@ -237,6 +241,9 @@ void __fastcall Update(Callback*, void*) {
     static SceneKey acted;
     if (g_gate.acting() && (forced::Current(scene) || !forced::Current(acted))) acted = scene;
     scene_looks::Update(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told, g_gate.follows());
+    SceneKey completed;
+    if (forced::TakeCompleted(completed)) scene_gifts::Completed(completed);
+    scene_gifts::Update(*g_world, *g_peers, {in.playing && !in.dead, in.playing && in.running && g_gate.acting() ? &acted : nullptr, forced::Shown()});
     const uintptr_t lent = in.playing ? forced::Playing(forced::Key()) : 0;
     if (lent && !forced::pending() && SceneTakesPlayer(lent)) {
         scene_picture::Show(forced::Key(), SceneFrame(lent));
@@ -337,7 +344,7 @@ bool Matches(const uint8_t* base) {
         {fn::RunTimedAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {fn::RunAlternateAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
-    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_props::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !SameBytes(base, signatures)) return false;
+    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_props::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !scene_gifts::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
         if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
     return true;
@@ -346,7 +353,7 @@ bool Matches(const uint8_t* base) {
 void Install() {
     g_supported = Matches(reinterpret_cast<const uint8_t*>(Base()));
     for (const auto& s : kSlots) if (g_supported) g_supported = SwapSlot(s.slot, s.original, s.replacement);
-    if (g_supported) g_supported = scene_picture::Install() && scene_effects::Install() && scene_hair::Install();
+    if (g_supported) g_supported = scene_picture::Install() && scene_effects::Install() && scene_hair::Install() && scene_gifts::Install();
     Log("scenes: %s", g_supported ? "known build, scene sharing on" : "unknown build, scene sharing off");
 }
 
@@ -385,6 +392,8 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     case EventType::props:
         if (from == g_gate.follows()) scene_props::Receive(e.props);
         break;
+    // Of any friend: it can come after this game has stopped following.
+    case EventType::gift: scene_gifts::Receive(e.gift); break;
     case EventType::nodes:
         if (from == g_gate.follows()) scene_effects::Receive(e.nodes);
         break;

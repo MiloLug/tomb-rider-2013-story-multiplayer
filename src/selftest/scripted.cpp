@@ -21,10 +21,12 @@
 #include "features/scene_materials.h"
 #include "features/scene_models.h"
 #include "features/scene_effects.h"
+#include "features/scene_gifts.h"
 #include "features/scene_hair.h"
 #include "features/scene_picture.h"
 #include "features/scene_props.h"
 #include "features/scenes.h"
+#include "features/script_nodes.h"
 #include "platform/log.h"
 #include "selftest/hands.h"
 #include "selftest/ledges.h"
@@ -232,6 +234,10 @@ const SeenValue kSeen[] = {
     {"caught", [] { return double(scenes::Caught()); }},
     {"has-radio", [] { return double(g_there && items::Has(kRadio)); }},
     {"radios", Radios},
+    {"xp", [] { return double(scene_gifts::Experience()); }},
+    {"gifts-heard", [] { return double(scene_gifts::Heard()); }},
+    {"gift-mark", [] { return double(g_there ? scene_gifts::Mark() : 0); }},
+    {"friend-seen-gift", [] { return double(simpeer::Gift().amount); }},
     {"stand-ins", [] { return double(scene_props::StandIns()); }},
     {"stand-ins-taken", [] { return double(scene_props::Taken()); }},
     {"friend-seen-props", [] { return double(simpeer::Props().count); }},
@@ -518,6 +524,40 @@ private:
             return true;
         }
         case Do::giveItem: engine::fn::AddItem(engine::Get<uint32_t>(engine::LaraPlayer() + 0x2310), int(a), 1, 0, true); return true;
+        case Do::nodeIn: case Do::nodeOut: {
+            const uintptr_t node = script_nodes::OfScript(uint32_t(a), uint32_t(b));
+            constexpr int kSignal = 1;
+            if (!node) *problem = "the level has no such script or node";
+            else if (what == Do::nodeOut) engine::fn::SendOutput(node, int(line.value[2]), nullptr, kSignal);
+            else {
+                using Run = void(__thiscall*)(uintptr_t node, int message, void* data);
+                constexpr int kFired = 2;
+                auto& inputs = *reinterpret_cast<uint32_t*>(node + 0x14);
+                const uint32_t before = inputs;
+                inputs = 1u << (int(line.value[2]) & 31);
+                (*reinterpret_cast<Run*>(engine::Get<uint32_t>(node) + 4))(node, kFired, nullptr);
+                inputs = before;
+            }
+            return true;
+        }
+        case Do::objective: {
+            const uintptr_t node = script_nodes::OfScript(uint32_t(a), uint32_t(b));
+            const uintptr_t all = engine::Get<uint32_t>(engine::Base() + engine::at::kObjectives);
+            const uintptr_t objective = node && all ? engine::fn::ObjectiveOf(all, engine::Get<uint32_t>(node + 0x1c)) : 0;
+            if (!objective) *problem = "the node names no objective";
+            else *reinterpret_cast<int*>(objective + 0x3c) = int(line.value[2]);
+            return true;
+        }
+        case Do::giftUnmark: scene_gifts::Unmark(); return true;
+        case Do::friendGives: {
+            if (!Friend(problem)) return true;
+            coop::EventMessage m{};
+            m.type = coop::EventType::gift;
+            m.gift = simpeer::Gift();
+            if (!m.gift.amount) *problem = "the friend has heard of no gift"; else simpeer::Tell(m);
+            return true;
+        }
+        case Do::friendGains: if (Friend(problem)) simpeer::Share({uint32_t(a), uint32_t(b)}); return true;
         case Do::pad:
             if (a == 2) { pad::Shake(); return true; }
             if (!pad::Plug(a != 0)) *problem = "the game's controller code is not as known"; return true;
