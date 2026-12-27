@@ -29,7 +29,7 @@ struct SkinLent {
     coop::SkinLoan loan;
 } g_skins[coop::kLookMax];
 struct ToldSkin { coop::SkinEvent skin; uint32_t at; };  // bones 0: free
-ToldSkin g_heardSkins[coop::kLookMax], g_sentSkins[coop::kLookMax];  // each of one scene
+ToldSkin g_heardSkins[coop::kLookMax], g_sentSkins[coop::kLookMax];
 coop::SkinLoan g_laraSkin;
 uint64_t g_lara;  // whose skin that is
 coop::CostumeEvent g_theirs;  // what the acting friend's Lara wears
@@ -67,15 +67,17 @@ bool EvenSkin(uintptr_t instance, uint8_t out[2]) {
         }
     return true;
 }
-// The entry of this actor, or a free one; nullptr when there is none.
 ToldSkin* SkinOf(ToldSkin (&list)[coop::kLookMax], uint32_t unit, uint32_t cine, uint32_t id) {
-    ToldSkin* free = nullptr;
-    for (ToldSkin& t : list) {
-        if (t.skin.bones && (t.skin.unit != unit || t.skin.cine != cine)) t.skin.bones = 0;
-        if (t.skin.bones && t.skin.id == id) return &t;
-        if (!t.skin.bones && !free) free = &t;
-    }
-    return free;
+    for (ToldSkin& t : list) if (t.skin.bones && t.skin.unit == unit && t.skin.cine == cine && t.skin.id == id) return &t;
+    return nullptr;
+}
+// That one, a free one, or one of another scene; the next scene is told while the one before still shows.
+ToldSkin* PlaceOf(ToldSkin (&list)[coop::kLookMax], uint32_t unit, uint32_t cine, uint32_t id) {
+    ToldSkin* use = SkinOf(list, unit, cine, id);
+    for (ToldSkin& t : list) if (!use && !t.skin.bones) use = &t;
+    for (ToldSkin& t : list) if (!use && !(t.skin.unit == unit && t.skin.cine == cine)) use = &t;
+    if (use && use->skin.bones && !(use->skin.unit == unit && use->skin.cine == cine)) use->skin.bones = 0;
+    return use;
 }
 bool ReadLook(uintptr_t instance, int id, LookEntry& out) {
     const uintptr_t mask = instance ? MaskOf(instance) : 0;
@@ -100,7 +102,7 @@ bool SavesMask(uintptr_t instance) {
 }
 // Called after ReadLook has found the skin uneven, so g_bones holds it.
 void SendSkin(coop::World& world, const coop::Peers& peers, coop::SceneKey key, uintptr_t instance, const LookEntry& look, bool again) {
-    ToldSkin* told = SkinOf(g_sentSkins, key.unit, key.cine, look.id);
+    ToldSkin* told = PlaceOf(g_sentSkins, key.unit, key.cine, look.id);
     const int bones = Bones(instance, g_bones);
     if (!told || !bones) return;
     static coop::EventMessage m;
@@ -270,7 +272,7 @@ void Receive(const coop::LooksEvent& looks) {
 }
 void Receive(const coop::SwapsEvent& swaps) { g_heardSwaps = swaps; }
 void Receive(const coop::SkinEvent& skin) {
-    if (ToldSkin* told = SkinOf(g_heardSkins, skin.unit, skin.cine, skin.id)) *told = {skin, 0};
+    if (ToldSkin* told = PlaceOf(g_heardSkins, skin.unit, skin.cine, skin.id)) *told = {skin, 0};
 }
 void ForgetFriends() { g_heard = {}; g_heardSwaps = {}; }
 bool LaraLends() { return g_laraSkin.active(); }
@@ -329,6 +331,11 @@ double Dirt(uintptr_t instance) {
     return bones ? sum * 100 / bones : 0;
 }
 uint64_t Hidden(uintptr_t instance) { return instance ? Get<uint64_t>(MaskOf(instance)) : 0; }
+bool Hide(uintptr_t instance, uint64_t groups) {
+    const uintptr_t mask = instance ? MaskOf(instance) : 0;
+    if (mask) *reinterpret_cast<uint64_t*>(mask) = groups;
+    return mask != 0;
+}
 #endif
 
 }  // namespace scene_looks

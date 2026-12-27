@@ -133,8 +133,8 @@ void PlaceFriend(float x, float y) {
 }
 
 void FriendScene(ScenePhase phase, coop::SceneKey key, const float* at, bool locked) {
-    simpeer::Tell(scenery::PiecesFor(key));
     Tell(phase, key, at ? at : lara, locked);
+    simpeer::Tell(scenery::PiecesFor(key));
 }
 
 }  // namespace stage

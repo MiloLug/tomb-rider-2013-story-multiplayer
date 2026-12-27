@@ -17,7 +17,9 @@ constexpr float kWallWidth = 1000.f, kWallHeight = 500.f;
 constexpr float kWallStep = 100.f;  // farther past the wall than one frame's walk: a teleport, or she came round
 constexpr uint32_t kForcedBeginMs = 10000;
 constexpr uint32_t kSceneNoShowMs = 14000;  // more than the gathering and kForcedBeginMs together
-constexpr size_t kHeldMax = 4, kPlayedMax = 64, kSceneSendMax = 8;
+constexpr size_t kHeldMax = 4, kPlayedMax = 64, kSceneSendMax = 8, kRowMax = 4;
+constexpr uint32_t kRowOwnMs = 500;  // the own script, which played the scene before, may be about to ask for the next
+constexpr uint32_t kRowGapMs = 600;  // from the end of a scene until the friend tells of the next
 
 struct SceneKey {
     uint32_t unit, cine;
@@ -444,8 +446,9 @@ public:
     SceneKey scene() const { return scene_; }  // while engaged
     uint64_t follows() const { return actor_; }  // the friend whose scene is or will be shown here, 0 for none
     bool started() const { return started_; }    // it was told to play here
-    // The friend has gone on to scene() without a break. Nobody starts it here, but what it takes from the player is still to be read.
-    bool turned() const { return turned_ && cast_ == Cast::unread; }
+    bool due() const { return playDue_; }        // it plays there, and will be told to here
+    // The friend's scene is over here, and the friend may be going on to another.
+    bool mayGoOn(uint32_t now) const { return actor_ && started_ && shown_ && !overDue_ && !elsewhere_ && !last_.running && now - runningAt_ < kRowGapMs; }
     uint64_t watching() const { return loose_ ? 0 : actor_; }  // the same while that takes the controls
     bool loose() const { return loose_; }  // the scene leaves the player free to walk
     // A friend's held request the local player should walk to.
@@ -456,6 +459,9 @@ private:
     struct Request { uint64_t peer; SceneKey key; bool active; uint32_t at; };
     struct Heard { uint64_t peer; uint32_t at; };  // told of a scene that plays there
     struct Played { uint64_t peer; SceneKey key; };
+    struct Missed { uint64_t peer; SceneKey key; };
+    // plays: begun there, no longer gathering. gather: the friend has walked since the scene before.
+    struct Next { SceneKey key; float to[3]; bool plays, gather, locked; };
     bool CanCome(const SceneFriend& who, SceneKey key) const;
     bool HasPlayed(uint64_t peer, SceneKey key) const;
     void MarkPlayed(uint64_t peer, SceneKey key);
@@ -464,13 +470,19 @@ private:
     bool Loose(const SceneInput& input) const;
     bool Open() const { return cast_ == Cast::open; }  // also while a script keeps the acting player from walking
     void Turn(SceneKey key) { scene_ = key; cast_ = Cast::unread; }
-    void GoOn(SceneKey key, uint32_t now) { Turn(key); followedAt_ = now; shown_ = false; }  // following
+    void GoOn(SceneKey key, uint32_t now) { Turn(key); followedAt_ = now; started_ = true; reads_ = playDue_ = moveDue_ = shown_ = false; }  // following
     bool InScene(uint64_t peer, uint32_t now) const;
     void HearScene(uint64_t peer, bool plays, uint32_t now);
-    void Follow(uint64_t from, const SceneEvent& event, uint32_t now);
+    void Follow(uint64_t from, const Next& scene, uint32_t now);
+    void Miss(uint64_t peer, SceneKey key);
+    void Forget(uint64_t peer);
+    void Forget(uint64_t peer, SceneKey key);
+    size_t InRow(SceneKey key) const;
+    Next TakeOut(size_t i);
+    void ShowNext(uint32_t now);
     Request* RequestOf(uint64_t peer, bool create);
     void Release(size_t i, SceneOrders& out);
-    void Began(SceneKey key, uint32_t now);
+    void Began(SceneKey key, bool gathered, uint32_t now);
     void Queue(SceneOrders& out, ScenePhase phase, SceneKey key, const float position[3]);
     void StopWatching();
     void TakeOver(uint64_t actor);
@@ -484,7 +496,7 @@ private:
     Played played_[kPlayedMax]{};
     size_t playedNext_ = 0;
     // Acting: from the start message until the sequence is over.
-    bool gathering_ = false, acting_ = false, ran_ = false;
+    bool gathering_ = false, acting_ = false, ran_ = false, startDue_ = false;
     SceneKey scene_{};
     Cast cast_ = Cast::unread;
     bool loose_ = false, sentLocked_ = false;
@@ -497,9 +509,14 @@ private:
     uint32_t heardAt_ = 0, followedAt_ = 0;
     float to_[3]{};
     bool moveDue_ = false, playDue_ = false, dieDue_ = false, overDue_ = false, started_ = false;
-    uint64_t missedFrom_ = 0;  // a start that came while another friend's scene was still on here
-    SceneKey missedKey_{};
-    bool turned_ = false, shown_ = false, theirsLocked_ = false;  // shown_: the own copy of scene_ has run
+    bool reads_ = false;      // it is played only once it has been read and she stands beside the friend
+    bool shown_ = false;      // the own copy of scene_ has run
+    bool ownScript_ = false;  // that has asked for scene_
+    bool elsewhere_ = false;  // the friend is in a scene that is not shown here
+    bool gone_ = false, theirsLocked_ = false;
+    Next row_[kRowMax]{};  // scenes the friend has gone on to; scene_ is still shown here
+    size_t rowCount_ = 0;
+    Missed missed_[kMaxPeers]{};  // starts that came while she could not follow
 };
 
 }  // namespace coop

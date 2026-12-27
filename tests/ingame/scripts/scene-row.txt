@@ -1,0 +1,43 @@
+# The friend goes from scene to scene, as the level's scripts do: the friend's game starts each as its own copy of the one
+# before is over, a little before Lara's copy has come to its end. She is shown all three and is not let go in between.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+level qt_the_ritual
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+wait 2500
+mark
+friend-asks 6
+until scene-number = 6 15000
+expect watching = 1
+until scene-frame > 325 30000
+friend-asks 7
+wait 100
+expect scene-number = 6
+until scene-number = 7 3000
+until scene-frame > 0 1000
+expect +controls-back = 0
+expect watching = 1
+until scene-frame > 760 40000
+friend-asks 8
+wait 100
+expect scene-number = 7
+until scene-number = 8 3000
+expect +controls-back = 0
+until scene-frame > 60 5000
+friend-scene-ends
+until scene = 0 90000
+until watching = 0 3000
+until own-pieces = 1 15000
+until own-input = 1 10000
+expect +controls-back = 1
+expect +given-up = 0
+expect +missing-actors = 0
+expect alive = 1
+wait 3000
+expect stands = 1

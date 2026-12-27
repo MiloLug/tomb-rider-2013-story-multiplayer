@@ -7,8 +7,8 @@
 namespace forced {
 
 // Reads a scene the player is about to watch, without playing it. Every frame; nullptr: no longer wanted.
-// plays: the scene before was not called off but goes on without this.
-void Prepare(const coop::SceneKey* key, bool plays);
+// begun: the one told to play instead, or nullptr. replaces: a scene on screen makes way for it.
+void Prepare(const coop::SceneKey* key, const coop::SceneKey* begun, bool replaces);
 // Takes over the reference to the scene and keeps it to the end: the game stops a scene nobody refers to.
 // shown: for a friend's scene, not one the self-test asks for.
 void Begin(coop::SceneKey key, uintptr_t scene, bool shown, uint32_t now);

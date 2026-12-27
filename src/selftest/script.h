@@ -15,8 +15,8 @@ enum class Do : uint8_t {
     walk, go, face, place, press, hold, release, look, lookAt, aim,
     // the friend, enemies and scenes
     chooseFriend, friendJoins, friendLeaves, friendAt, friendLate, friendHurts, friendKills, friendScene, friendSceneRaw, friendSceneEnds,
-    friendAsks, friendLooks, friendDies, friendReloads, friendQuiet, friendClimbs, friendWalks, friendLocks, friendFollows,
-    enemy, enemyAt, sameEnemy, hurt, askScene, askSceneNow, dropScene, lockWalking, wear, friendWears, friendWearsObject, friendDirt, friendPiece, friendSwap, friendActorDirt, friendBoneDirt, actorBoneDirt, ownSwap, friendSceneVersion, friendPicture, friendHair, ownHair, friendNode, friendNodesOver, friendHolds, giveItem, nodeIn, nodeOut, objective, friendGives, giftUnmark, friendGains, ownNode, pad, ownPicture, menuPicture, pictureSlot, denyCostume, simulatedHair, room, die, pause, save, savePart, level, mayLeave, ledges
+    friendAsks, friendLooks, friendDies, friendReloads, friendQuiet, friendClimbs, friendWalks, friendLocks, friendBusy, friendFollows,
+    enemy, enemyAt, sameEnemy, hurt, askScene, askSceneNow, dropScene, lockWalking, wear, friendWears, friendWearsObject, friendDirt, friendPiece, friendSwap, friendActorDirt, friendBoneDirt, actorBoneDirt, actorLooks, ownSwap, friendSceneVersion, friendPicture, friendHair, ownHair, friendNode, friendNodesOver, friendHolds, giveItem, nodeIn, nodeOut, objective, friendGives, giftUnmark, friendGains, ownNode, pad, ownPicture, menuPicture, pictureSlot, denyCostume, simulatedHair, room, die, pause, save, savePart, level, mayLeave, ledges
 };
 enum class Target : uint8_t { enemy, friendly, home };
 

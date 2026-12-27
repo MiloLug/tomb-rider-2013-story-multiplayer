@@ -21,7 +21,10 @@ note this game asks: the friend follows by the same rules; a scene within 2 s of
 wait 2500
 ask-scene 2
 until scene = 1 20000
+note the level's script would have shown his wound at the shot, which nobody fired here
+actor-looks 10831 0x01481001 0x310e
 until scene-frame > 30 15000
+expect actor-hidden = 21499905
 until friend-scene-word = 4 3000
 until scene = 0 300000
 until own-pieces = 1 15000

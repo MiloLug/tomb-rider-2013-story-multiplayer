@@ -24,6 +24,7 @@ double DirtOf(uintptr_t instance, int bone);  // of one bone
 void Soil(uintptr_t instance, int bone, float percent);  // as play does
 double Dirt(uintptr_t instance);  // of the first layer in the game's drawable, in percent, the mean of all bones
 uint64_t Hidden(uintptr_t instance);
+bool Hide(uintptr_t instance, uint64_t groups);  // as a level script does
 #endif
 
 }  // namespace scene_looks

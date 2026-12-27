@@ -7,8 +7,9 @@
 namespace pieces {
 
 void Send(coop::World& world, const coop::Peers& peers, bool again);  // again: also when nothing changed
+void Begins(uint64_t from, coop::SceneKey scene);  // what this friend tells from now on is for this scene
 void Receive(uint64_t from, const coop::PiecesEvent& theirs);
-void Follow(uint64_t peer);  // the friend whose pieces count now, 0 for none
+void Follow(uint64_t peer, coop::SceneKey scene);  // whose pieces count now, and of which scene; peer 0: nobody's
 void ForgetFriends();
 // The scene that is about to run. start: another number for each start. wanted: it moves Lara; without her the ground stays as it is.
 void Prepare(bool wanted, uint32_t start, uint32_t now);
@@ -18,7 +19,7 @@ bool Ready(uint32_t now);
 void PlayStopped();  // the level may be loaded again
 void PlayGoesOn(uint32_t now);
 void CorrectSave(bool playing);  // every frame, first
-struct State { bool forced, pending, watching; };  // forced: a borrowed scene is there; pending: and has not begun
+struct State { bool forced, pending, watching; };  // forced: a borrowed scene is there, or the next may follow; pending: and has not begun
 void Update(const coop::SceneInput& in, State state);
 
 // The level itself, for any unit that is loaded.

@@ -23,8 +23,10 @@ struct Loan {
 } g_loans[coop::kUnitMax];
 uint32_t g_start, g_wantedAt;  // the scene start that waits for pieces, and since when
 float g_loanStood[3];     // where Lara stood on her own ground
-struct Told { uint64_t peer; coop::PiecesEvent pieces; } g_told[coop::kMaxPeers];
+// The friend may be scenes ahead of this game. of[0] is of the latest.
+struct Told { uint64_t peer; struct { coop::SceneKey scene; coop::PiecesEvent pieces; } of[coop::kRowMax + 1]; } g_told[coop::kMaxPeers];
 uint64_t g_follows;
+coop::SceneKey g_followed;
 uint32_t g_markedAt;
 bool g_wanted, g_arrived, g_ordered;
 uint32_t g_borrowed[4096];  // objects standing in the added pieces
@@ -37,8 +39,20 @@ bool AnyLoan() {
     return false;
 }
 const coop::PiecesEvent* Theirs() {
-    for (const Told& t : g_told) if (g_follows && t.peer == g_follows && t.pieces.count) return &t.pieces;
+    for (const Told& t : g_told) {
+        if (!g_follows || t.peer != g_follows) continue;
+        for (const auto& o : t.of) if (o.scene == g_followed && o.pieces.count) return &o.pieces;
+        return t.of[0].pieces.count ? &t.of[0].pieces : nullptr;
+    }
     return nullptr;
+}
+Told& Of(uint64_t from) {
+    Told* use = nullptr;
+    for (Told& t : g_told) if (t.peer == from) use = &t;
+    for (Told& t : g_told) if (!use && !t.peer) use = &t;
+    if (!use) use = g_told[0].peer == g_follows ? &g_told[1] : &g_told[0];  // of friends who left
+    if (use->peer != from) { *use = {}; use->peer = from; }
+    return *use;
 }
 const coop::UnitPieces* Of(const coop::PiecesEvent& pieces, uint32_t unit) {
     for (uint32_t i = 0; i < pieces.count; ++i) if (pieces.units[i].unit == unit) return &pieces.units[i];
@@ -194,13 +208,15 @@ void Send(coop::World& world, const coop::Peers& peers, bool again) {
     world.SendToAll(peers, m);
 }
 void Receive(uint64_t from, const coop::PiecesEvent& theirs) {
-    Told* use = nullptr;
-    for (Told& t : g_told) if (t.peer == from) use = &t;
-    for (Told& t : g_told) if (!use && !t.peer) use = &t;
-    if (!use) use = g_told[0].peer == g_follows ? &g_told[1] : &g_told[0];  // of friends who left
-    *use = {from, theirs};
+    Of(from).of[0].pieces = theirs;
 }
-void Follow(uint64_t peer) { g_follows = peer; }
+void Begins(uint64_t from, coop::SceneKey scene) {
+    auto& of = Of(from).of;
+    if (of[0].scene == scene) return;
+    memmove(of + 1, of, sizeof of - sizeof *of);
+    of[0].scene = scene;
+}
+void Follow(uint64_t peer, coop::SceneKey scene) { g_follows = peer; g_followed = scene; }
 void ForgetFriends() { memset(g_told, 0, sizeof g_told); }
 
 void Prepare(bool wanted, uint32_t start, uint32_t now) {
@@ -210,7 +226,8 @@ void Prepare(bool wanted, uint32_t start, uint32_t now) {
         g_wantedAt = now;
         coop::Snapshot local;
         game::ReadSnapshot(reinterpret_cast<uint8_t*>(Base()), &local);
-        memcpy(g_loanStood, local.position, sizeof g_loanStood);
+        // In a row she may stand on borrowed ground by now.
+        if (!AnyLoan() || !coop::NearHome(g_loanStood, local.position)) memcpy(g_loanStood, local.position, sizeof g_loanStood);
     }
     if (wanted) FollowFriend(now); else ReturnAll(now);
 }

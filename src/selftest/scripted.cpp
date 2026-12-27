@@ -23,6 +23,7 @@
 #include "features/scene_effects.h"
 #include "features/scene_gifts.h"
 #include "features/scene_hair.h"
+#include "features/scene_input.h"
 #include "features/scene_picture.h"
 #include "features/scene_props.h"
 #include "features/scenes.h"
@@ -88,7 +89,7 @@ double FriendSeenUnits() {
     return same;
 }
 int g_dirtyBone;        // of friend-bone-dirt and actor-bone-dirt
-uint32_t g_dirtyActor;  // the last one of friend-looks but Lara
+uint32_t g_dirtyActor;  // the last one of friend-looks or actor-looks but Lara
 // Materials that stand in place of a mesh's own, on everybody.
 double Swapped() {
     static coop::SwapsEvent all;
@@ -149,6 +150,11 @@ double EnemyHealth() { return stage::target && engine::FindInstance(stage::targe
 double FriendEnemyHealth() { const auto* npc = simpeer::Npc(stage::kMirror); return npc ? npc->hp : double(NAN); }
 double EnemyDistance() { float at[3]; return stage::PlaceOf(stage::target, at) ? hands::Distance(at, stage::lara) : double(NAN); }
 double SceneFrame() { int frame, count; return sceneprobe::Frame(&frame, &count) ? frame : -1; }
+// Of this level's scenes, the one on screen.
+double SceneNumber() {
+    for (uint32_t i = 0; scenes::Playing() && i < stage::sceneCount; ++i) if (forced::Current({stage::unit, i})) return i;
+    return -1;
+}
 template<int Axis> double Offset() { float home[3]; stage::FromHome(0, 0, home); return stage::lara[Axis] - home[Axis]; }
 template<int Axis> double Camera() { float at[2]{}; hands::CameraLook(&at[0], &at[1]); return at[Axis]; }
 const SeenValue kSeen[] = {
@@ -201,6 +207,8 @@ const SeenValue kSeen[] = {
     {"scene-rest", [] { return double(stage::now - g_sceneAt); }},
     {"borrowed-scene", [] { return double(forced::active()); }},
     {"scene-frame", SceneFrame},
+    {"scene-number", SceneNumber},
+    {"controls-back", [] { return double(scene_input::Returned()); }},
     {"scenes", [] { return double(g_there && stage::PickScene() ? stage::sceneCount : 0); }},
     {"level-gone", [] { return double(stage::LevelGone()); }},
     {"scene-actors", [] { return double(sceneprobe::Actors()); }},
@@ -218,6 +226,7 @@ const SeenValue kSeen[] = {
     {"lara-dirt", [] { return scene_looks::Dirt(engine::LaraInstance()); }},
     {"lara-hidden", [] { return double(uint32_t(scene_looks::Hidden(engine::LaraInstance()))); }},
     {"actor-dirt", [] { return scene_looks::Dirt(scene_looks::Actor(g_dirtyActor)); }},
+    {"actor-hidden", [] { return double(uint32_t(scene_looks::Hidden(scene_looks::Actor(g_dirtyActor)))); }},
     {"actor-bone-dirt", [] { return DirtyBone(); }},
     {"friend-seen-bone-dirt", [] { return double(simpeer::Skin().skin[g_dirtyBone][0]) / 2.55; }},
     {"swapped", Swapped},
@@ -316,6 +325,7 @@ struct GameHost : script::Host {
         case Do::friendClimbs: if (Friend(problem)) simpeer::Climb(a != 0); return true;
         case Do::friendFollows: if (Friend(problem)) simpeer::FollowScenes(); return true;
         case Do::friendLocks: if (Friend(problem)) simpeer::Lock(a != 0); return true;
+        case Do::friendBusy: if (Friend(problem)) simpeer::Struggle(a != 0); return true;
         case Do::friendReloads: if (Friend(problem)) simpeer::Reload(); return true;
         case Do::friendDies:
             if (!Friend(problem)) return true;
@@ -424,16 +434,19 @@ private:
         case Do::actorBoneDirt: case Do::friendBoneDirt: {
             if (what == Do::actorBoneDirt && line.count > 2) g_dirtyActor = uint32_t(line.value[2]);
             const uintptr_t actor = scene_looks::Actor(g_dirtyActor);
-            const uint32_t bones = actor ? engine::Get<uint16_t>(engine::DrawableEntry(actor) + 0x38) : 0;
+            const bool notYet = what == Do::friendBoneDirt && line.count > 2;  // an actor of the friend's next scene
+            uint32_t object = actor ? engine::ObjectNumber(actor) : 0;
+            for (uint32_t i = 0; notYet && i < friendLooks_.count; ++i) if (friendLooks_.entries[i].id == g_dirtyActor) object = friendLooks_.entries[i].object;
+            const uint32_t bones = notYet ? uint32_t(line.value[2]) : actor ? engine::Get<uint16_t>(engine::DrawableEntry(actor) + 0x38) : 0;
             const bool clean = what == Do::actorBoneDirt && !bones;  // never had any dirt
-            if (!actor || a < 0 || uint32_t(a) >= (clean ? coop::kSkinBones : bones) || bones > coop::kSkinBones) { *problem = "no such actor or bone; friend-looks names the actor"; return true; }
+            if (!object || a < 0 || uint32_t(a) >= (clean ? coop::kSkinBones : bones) || bones > coop::kSkinBones) { *problem = "no such actor or bone; friend-looks names the actor"; return true; }
             g_dirtyBone = int(a);
             if (what == Do::actorBoneDirt) { scene_looks::Soil(actor, g_dirtyBone, b); return true; }
             if (!Friend(problem)) return true;
             // On top of the dirt of friend-actor-dirt.
             coop::EventMessage m{};
             m.type = coop::EventType::skin;
-            m.skin = {g_friendScene.unit, g_friendScene.cine, g_dirtyActor, uint16_t(engine::ObjectNumber(actor)), uint16_t(bones), {}};
+            m.skin = {g_friendScene.unit, g_friendScene.cine, g_dirtyActor, uint16_t(object), uint16_t(bones), {}};
             for (uint32_t i = 0; i < bones; ++i) m.skin.skin[i][0] = uint8_t(actorDirt_ * 2.55f);
             m.skin.skin[g_dirtyBone][0] = uint8_t(b * 2.55f);
             simpeer::Tell(m);
@@ -444,6 +457,10 @@ private:
             simpeer::Tell(m);
             return true;
         }
+        case Do::actorLooks:
+            g_dirtyActor = uint32_t(a);
+            if (!scene_looks::Hide(scene_looks::Actor(g_dirtyActor), uint64_t(line.value[1]) | uint64_t(line.value[2]) << 32)) *problem = "no such actor in the scene";
+            return true;
         case Do::pictureSlot:
             if (a < 0 || a >= coop::kPictureKinds || b < 0 || b >= coop::kPicturePriorities) *problem = "no such kind or priority";
             else { g_pictureKind = int(a); g_picturePriority = int(b); }

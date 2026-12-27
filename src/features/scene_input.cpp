@@ -14,7 +14,7 @@ using namespace engine;
 using coop::EventMessage;
 using coop::EventType;
 
-constexpr uint32_t kInputEveryMs = 33, kInputRefreshMs = 250;
+constexpr uint32_t kInputEveryMs = 33, kInputRefreshMs = 250, kStruggleSilentMs = 1000;
 constexpr uint32_t kResultStride = 0xd0, kTrackStride = 0x40;
 constexpr uint32_t kTracked = 1, kRequested = 2;  // InputEntry::down
 
@@ -23,9 +23,13 @@ bool g_pressed[coop::kActionCount];  // requested on the device since the last m
 struct Remote { bool down, requested, pulseDown, pulseRequested, applied; float analog; Vector direction; } g_remote[coop::kActionCount];
 uintptr_t g_controller;  // the controller taken over; 0 when the player has control
 coop::StruggleEvent g_struggle;
-bool g_haveStruggle;
+bool g_haveStruggle, g_struggleTold;
+uint32_t g_struggleAt;
 coop::InputEvent g_sent;
 uint32_t g_sentAt;
+#ifdef TRCOOP_AUTOTEST
+int g_returned;
+#endif
 
 void SetAction(uintptr_t controller, int action, bool down, float analog, Vector direction) {
     SetAnalog(controller, action, analog);
@@ -59,6 +63,9 @@ void GiveBack() {
         TakeControls(g_controller, false);
     }
     g_controller = 0;
+#ifdef TRCOOP_AUTOTEST
+    ++g_returned;
+#endif
     memset(g_remote, 0, sizeof g_remote);
     Log("scenes: own controls back");
 }
@@ -138,7 +145,7 @@ void __fastcall OnTimedAction(void* node, void*, int message, void* data) {
 }
 
 void Receive(const EventMessage& e) {
-    if (e.type == EventType::struggle) { g_struggle = e.struggle; g_haveStruggle = true; }
+    if (e.type == EventType::struggle) { g_struggle = e.struggle; g_haveStruggle = g_struggleTold = true; }
     if (e.type != EventType::input) return;
     for (auto& r : g_remote) { r.down = r.requested = false; r.analog = 0; r.direction = {}; }
     for (size_t i = 0; i < e.input.count; ++i) {
@@ -154,11 +161,19 @@ void Receive(const EventMessage& e) {
 
 void Update(coop::World& world, const coop::Peers& peers, uint32_t now, uintptr_t lara, bool watching, bool acting) {
     const uintptr_t controller = Controller();
+    // The friend's struggle ends without a word, and its last meter would hold hers in place.
+    if (g_struggleTold) g_struggleAt = now;
+    g_struggleTold = false;
+    if (now - g_struggleAt > kStruggleSilentMs) g_haveStruggle = false;
     if (watching && controller) { Follow(controller); FollowStruggle(lara); }
     else GiveBack();
     for (auto& r : g_remote) r.pulseRequested = false;
     if (acting && peers.connected() && controller) SendInputs(world, peers, now, controller, lara);
     else memset(g_pressed, 0, sizeof g_pressed);
 }
+
+#ifdef TRCOOP_AUTOTEST
+int Returned() { return g_returned; }
+#endif
 
 }  // namespace scene_input

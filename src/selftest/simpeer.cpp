@@ -64,7 +64,7 @@ struct Friend {
     coop::GiftEvent gift{};
     coop::SkinEvent skin{};
     coop::PiecesEvent pieces{};  // of the local player's level
-    bool asks = false, askDue = false, inScene = false, wasDead = false, locked = false;  // asks: the gate is in use
+    bool asks = false, askDue = false, inScene = false, wasDead = false, locked = false, busy = false;  // asks: the gate is in use
 };
 Friend* g_friends[kFriends];
 Friend* g_friend;  // the chosen one
@@ -117,6 +117,7 @@ coop::SceneInput SceneInput(const Friend& f, uint32_t now) {
     in.dead = in.playing && (f.own.flags & coop::Dead);
     in.running = f.inScene;
     in.locked = f.locked;
+    in.busy = f.busy;
     if (f.gate.engaged()) in.cast = scenes::Cast(f.gate.scene());
     memcpy(in.position, f.own.position, sizeof in.position);
     coop::SeeFriends(f.peers, f.own, in);
@@ -138,11 +139,11 @@ void StepScenes(Friend& f, uint32_t now) {
     if (o.move) { memcpy(f.position, o.to, sizeof f.position); f.placed = true; }
     for (size_t i = 0; i < o.sendCount; ++i) {
         coop::EventMessage m = o.send[i];
+        f.world.SendToAll(f.peers, m);
         if (m.type == coop::EventType::scene && (m.scene.phase == coop::ScenePhase::playing || m.scene.phase == coop::ScenePhase::start)) {
             coop::EventMessage pieces = scenery::PiecesFor({m.scene.unit, m.scene.cine});
             f.world.SendToAll(f.peers, pieces);
         }
-        f.world.SendToAll(f.peers, m);
     }
     const bool gone = in.dead || !in.playing;
     if (gone && !f.wasDead) { f.gate.Reset(); f.inScene = false; }
@@ -212,6 +213,7 @@ static const coop::CostumeEvent* Heard(const Friend& f) {
 void Wear(const coop::CostumeEvent& costume) { if (g_friend) g_friend->wears = costume; }
 const coop::CostumeEvent* LaraWears() { return g_friend ? Heard(*g_friend) : nullptr; }
 void Lock(bool on) { if (g_friend) g_friend->locked = on; }
+void Struggle(bool on) { if (g_friend) g_friend->busy = on; }
 bool Locked() { return g_friend && g_friend->locked; }
 bool Loose() { return g_friend && g_friend->gate.loose(); }
 uint64_t Id() { return g_friend ? g_friend->id : 0; }

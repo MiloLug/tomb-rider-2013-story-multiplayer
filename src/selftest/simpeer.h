@@ -39,6 +39,7 @@ void EndScene();  // the scene it acts in is over
 void Wear(const coop::CostumeEvent& costume);
 const coop::CostumeEvent* LaraWears();  // as it heard of her; nullptr before
 void Lock(bool on);  // its level script keeps it from walking
+void Struggle(bool on);  // as if it did: what it asks for then does not wait for the others
 bool Locked();
 bool Loose();     // the scene it acts in or follows by those rules leaves it free
 void Delay(uint32_t ms);  // of what all friends send to this game from now on; those that may get lost also change their order

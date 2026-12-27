@@ -62,8 +62,7 @@ until picture-block = 41590 1000
 friend-node 10739 73 0 -1
 until lent-plays = 1 1500
 friend-scene 3
-until scene-frame < 30 60000
-until scene = 1 20000
+until scene-number = 3 60000
 wait 1000
 expect lent-picture = 0
 expect lent-hair = 0

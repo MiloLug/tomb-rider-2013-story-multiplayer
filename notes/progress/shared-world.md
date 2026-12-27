@@ -278,6 +278,22 @@ Not tested: a save with these marks was never loaded in the game without the mod
 
 Also not tested: 52:0 and 59:2, which use the same node as 1:0; a real script's own way from the scene to the gift; two real games.
 
+### Scenes in a row, protocol 16
+
+A friend is shown every scene the acting player goes on to without a break, and is not let go in between. How it works: [architecture](../dev-context/architecture.md#shared-world), "Scenes in a row". Before, the watcher missed all but the first unless their own script asked for them (run `20261226-222446`: 33:7 after 33:6 was not shown). Rows in the level scripts: 2:4 2:5, 8:2 8:1, 11:1 11:0, 17:0 17:1, 26:1 26:2 26:0, 27:1 27:2, 27:4 27:5, 33:6 33:7 33:8, 51:0 51:1, 54:0 54:1, 61:0 61:1, 72:1 72:2, 74:3 74:4. The mod has no such list.
+
+| What was tested (build 20261226-2351) | Result | Run |
+|---|---|---|
+| 33:6, 33:7, 33:8 (`scene-row.txt`) | pass: all three in order, controls back once, after the last; 0.32 s from one to the next, twice | `20261227-000220` |
+| 5:0, then 5:1 before the own copy of 5:0 was over (`scene-row-xp.txt`) | pass: the 300 experience for 5:0 came, once | `20261226-235725` |
+| The own script asks for the next scene just after it began here; then the friend goes on to a scene already seen (`scene-row-own.txt`) | pass: once on screen, then controls back | `20261227-000624` |
+| The friend gets into a scene in a struggle; Lara stands 1000 units away, then hangs on a ledge (`scene-struggle.txt`) | pass: shown both times; off the ledge she stands and walks as usual afterwards | `20261227-000908` |
+| The looks of 49:3 are told while 49:2 still shows (`scene-row-looks.txt`, build 20261227-1124) | pass: hidden parts, dirt by bone and materials of each scene only in that scene | `20261227-113138` |
+| Two scenes and a level change (`scene-chain.txt`, now to the end of the first) | pass | `20261227-001146` |
+
+The run of `scene-row-xp.txt` and two earlier ones of `scene-row-own.txt` (`20261226-224218`, `20261226-230013`) ended with exit 1 because the bone check found 2 to 8 bones off by up to 6 units in a sample taken between two pictures (`tick`); the pictures themselves had none off. The same happened before this change (`20261223-232154`).
+Not tested: two real games in a row, a row with a real script's timing on both sides, and lag beyond what `scene_test` plays through.
+
 ## What a scene costs
 
 No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
@@ -308,7 +324,11 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - When the watcher's own script changes the clothes during the scene to exactly what is lent, the change is taken for the lent state and lost.
 - A level piece the watcher's own story switches on during such a scene is off again afterwards, if the friend showed it too. The two cannot be told apart.
 - In scenes without Lara, such as 49:4, the watcher sees their own level pieces, not the friend's.
-- A friend who walks freely during an event is not shown a cutscene the acting player gets into without waiting: in a struggle, or when a friend has seen it.
+- A friend misses a scene that began without waiting when they are in a struggle or in a scene of their own for longer than it lasts, when they are dead or loading while it runs, or when they connect in the middle of it. A friend who misses a scene gets no experience for it.
+- When a scene begins without waiting, a friend anywhere in the area is taken to the acting player and stays there afterwards.
+- A friend's event a player walks through is replaced by the cutscene the acting player goes on to.
+- When the acting player goes on to the next scene before the watcher's own copy of the first has begun, the first is shown without the wounds, blood, dirt and swapped materials of the acting player's game. The watcher has to be later than the first scene is long; the shortest known one, 27:4, lasts 2.5 s.
+- When the acting player begins the third scene of a row while the watcher still sees the first, the first loses its picture, effects and new things in Lara's hands, and the second its looks. No known row has a middle scene short enough.
 - The same friend gets the acting player's lock with the network's delay, so for a moment they can walk on.
 - A player who is free during a friend's event and dies reloads alone. When the acting player dies, everyone restarts.
 - In 17 of the 146 scenes no single state of the level holds all actors. An actor standing in one of the watcher's own pieces could then vanish when that piece goes off. Not seen in a run.

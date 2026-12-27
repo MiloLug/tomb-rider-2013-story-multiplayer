@@ -206,14 +206,15 @@ bool Carry(const coop::SceneOrders& o, uint32_t now) {
         const uintptr_t scene = fn::SceneReference(o.scene.unit, o.scene.cine);
         if (scene) forced::Begin(o.scene, scene, true, now);
     }
-    bool told = false;
+    bool told = false, begins = false;
     for (size_t i = 0; i < o.sendCount; ++i) {
         EventMessage m = o.send[i];
         const bool playing = m.type == EventType::scene && m.scene.phase == coop::ScenePhase::playing;
         told |= playing;
-        if (playing || (m.type == EventType::scene && m.scene.phase == coop::ScenePhase::start)) pieces::Send(*g_world, *g_peers, true);
+        begins |= playing || (m.type == EventType::scene && m.scene.phase == coop::ScenePhase::start);
         g_world->SendToAll(*g_peers, m);
     }
+    if (begins) pieces::Send(*g_world, *g_peers, true);  // after the scene they are for
     return told;
 }
 
@@ -228,15 +229,17 @@ void __fastcall Update(Callback*, void*) {
     g_gate.Update(in, orders);
     const bool told = Carry(orders, now);
     if (in.playing && g_gate.acting() && !told) pieces::Send(*g_world, *g_peers, false);
-    pieces::Follow(g_gate.follows());
+    pieces::Follow(g_gate.follows(), g_gate.scene());
     pieces::CorrectSave(in.playing);
     clothes::CorrectSave(in.playing);
     const SceneKey scene = g_gate.scene();
     const SceneKey* next = in.playing && g_gate.follows() && !g_gate.started() ? &scene : nullptr;
-    forced::Prepare(next || (in.playing && g_gate.turned()) ? &scene : nullptr, g_gate.started());
+    forced::Prepare(next, g_gate.started() ? &scene : nullptr, g_gate.due());
     scene_props::Update(forced::Key(), in.playing ? forced::Lacking() : 0, now);
     forced::Update(in, g_gate.follows(), g_gate.acting(), next);
-    pieces::Update(in, {forced::active(), forced::pending(), g_gate.follows() != 0});
+    // Between two scenes of the friend the ground stays as it is.
+    const bool between = !in.running && g_gate.mayGoOn(now);
+    pieces::Update(in, {forced::active() || between, forced::pending(), g_gate.follows() != 0});
     // The script can ask for the next scene before this one is gone.
     static SceneKey acted;
     if (g_gate.acting() && (forced::Current(scene) || !forced::Current(acted))) acted = scene;
@@ -372,10 +375,17 @@ void Publish(coop::World& world, const coop::Peers& peers, uint64_t self, const 
 void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     switch (e.type) {
     case EventType::scene:
+        if (e.scene.phase == coop::ScenePhase::start || e.scene.phase == coop::ScenePhase::playing) pieces::Begins(from, {e.scene.unit, e.scene.cine});
+        // It sends no more inputs, and what was pressed last would stay pressed while this game still shows its scenes.
+        if (from == g_gate.watching() && e.scene.phase == coop::ScenePhase::ended) {
+            EventMessage none{};
+            none.type = EventType::input;
+            scene_input::Receive(none);
+        }
         g_gate.Receive(from, e.scene, now);
         break;
     case EventType::reloaded: g_gate.PeerReloaded(from); break;
-    // Of any friend: for a scene missed here, the message that makes this game follow comes after them.
+    // Of any friend: a scene missed here may be joined later.
     case EventType::pieces: pieces::Receive(from, e.pieces); break;
     case EventType::looks:
         if (from == g_gate.follows()) scene_looks::Receive(e.looks);

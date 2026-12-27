@@ -127,6 +127,15 @@ void EndForced(bool stop) {
 
 }  // namespace
 
+// After the game has let go of the scene, or as another takes its place.
+static void NoteEnd(uint32_t now, bool lives) {
+    // It is gone the moment it is over, and a stall leaves out frames, so the very last may never be seen.
+    constexpr uint32_t kFrameMs = 33, kMarginMs = 330;
+    const bool reachedEnd = g_framesLeft <= int((now - g_lastSeenAt + kMarginMs) / kFrameMs);
+    Log("scenes: the forced scene %s", reachedEnd ? "is over" : "was cut off");
+    if (g_shown && reachedEnd && lives && !g_forced.owned()) { g_completed = true; g_completedKey = g_key; }
+}
+
 uintptr_t Lacking() { return g_forced.active() && !g_forced.owned() ? g_forcedScene : 0; }
 void Release(uintptr_t scene) { fn::DropScene(scene); }
 
@@ -148,7 +157,10 @@ bool __fastcall OnReadyToPlay(void* self, void*) {
 }
 
 void Begin(coop::SceneKey key, uintptr_t scene, bool shown, uint32_t now) {
-    if (g_forced.active()) EndForced(g_forced.pending());
+    if (g_forced.active()) {
+        if (!g_forced.pending()) NoteEnd(now, true);
+        EndForced(g_forced.pending());
+    }
     Log("scenes: scene %u:%u started without its own script", key.unit, key.cine);
     g_forcedScene = scene;
     ++g_starts;
@@ -159,11 +171,11 @@ void Begin(coop::SceneKey key, uintptr_t scene, bool shown, uint32_t now) {
     g_framesLeft = 0x7fffffff;
 }
 
-void Prepare(const coop::SceneKey* key, bool plays) {
+void Prepare(const coop::SceneKey* key, const coop::SceneKey* begun, bool replaces) {
     if (g_prepared && !(key && *key == g_preparedKey)) {
         // Released before its file has been read, the scene would leave a stream behind that later takes over by itself.
         const bool last = Get<uint8_t>(g_prepared + 0xc) == 1;
-        if (!plays && last && StreamOf(g_prepared)) fn::StopScene(Get<uint32_t>(g_prepared + 4));
+        if (!(begun && *begun == g_preparedKey) && last && StreamOf(g_prepared)) fn::StopScene(Get<uint32_t>(g_prepared + 4));
         Release(g_prepared);
         g_prepared = 0;
     }
@@ -172,7 +184,7 @@ void Prepare(const coop::SceneKey* key, bool plays) {
         g_prepared = fn::SceneReference(key->unit, key->cine);
         g_preparedKey = *key;
     }
-    if (g_prepared && !OtherWaits()) Read(g_prepared, true);
+    if (g_prepared && !OtherWaits()) Read(g_prepared, !replaces);
 }
 
 void HandToScript(coop::SceneKey key) {
@@ -216,15 +228,10 @@ void Update(const coop::SceneInput& in, bool watching, bool acting, const coop::
         g_gone = 0;
 #endif
         break;
-    case coop::ForcedStart::Do::finish: {
-        // It is gone the moment it is over, and a stall leaves out frames, so the very last may never be seen.
-        constexpr uint32_t kFrameMs = 33, kMarginMs = 330;
-        const bool reachedEnd = g_framesLeft <= int((in.now - g_lastSeenAt + kMarginMs) / kFrameMs);
-        Log("scenes: the forced scene %s", reachedEnd ? "is over" : "was cut off");
-        if (g_shown && reachedEnd && in.playing && !in.dead && !g_forced.owned()) { g_completed = true; g_completedKey = g_key; }
+    case coop::ForcedStart::Do::finish:
+        NoteEnd(in.now, in.playing && !in.dead);
         EndForced(false);
         break;
-    }
     case coop::ForcedStart::Do::stop: EndForced(true); break;
     }
 #ifdef TRCOOP_AUTOTEST

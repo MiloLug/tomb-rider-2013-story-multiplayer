@@ -1,0 +1,25 @@
+# The level's own script asks for the next scene of a row itself: just before the friend's word, and just after it. It is on
+# screen once each time. Then the friend goes on to a scene she has seen, and she is let go.
+wait 1000
+friend-joins
+friend-at 0 0
+wait 2500
+mark
+friend-asks 3
+until scene-number = 3 15000
+until scene-frame > 370 20000
+friend-asks 0
+until scene-number = 0 5000
+ask-scene-now 0 1
+wait 1500
+expect scene-number = 0
+expect watching = 1
+until scene-frame > 600 30000
+friend-asks 3
+until scene = 0 5000
+until watching = 0 3000
+until own-input = 1 5000
+wait 2000
+expect scene = 0
+expect +controls-back = 1
+expect alive = 1

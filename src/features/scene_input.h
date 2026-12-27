@@ -15,4 +15,8 @@ void __fastcall OnMiscInput(void* node, void*, int message, void* data);
 void __fastcall OnAlternateAction(void* node, void*, int message, void* data);
 void __fastcall OnTimedAction(void* node, void*, int message, void* data);
 
+#ifdef TRCOOP_AUTOTEST
+int Returned();  // so many times the own controls came back
+#endif
+
 }  // namespace scene_input

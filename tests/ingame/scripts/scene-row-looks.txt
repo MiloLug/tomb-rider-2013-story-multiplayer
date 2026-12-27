@@ -1,0 +1,46 @@
+# The friend goes on to the next scene, and its looks are told while the one before still shows here: each scene has its own.
+wait 1000
+mark
+friend-joins
+friend-at 0 0
+wait 1500
+friend-scene 2
+friend-actor-dirt 10
+friend-looks 10831 271 0x01481001 0x310e
+friend-looks -1 0 0xf7f7c013 0
+until scene-number = 2 20000
+until lara-hidden = 4160208915 2000
+until actor-hidden = 21499905 2000
+friend-bone-dirt 20 80
+until actor-bone-dirt > 79 2000
+friend-swap -1 2 1
+until +swapped = 1 2000
+until scene-frame > 60 15000
+note the looks of the next one
+friend-scene 3
+friend-looks 10741 985 2 0
+friend-bone-dirt 20 60 148
+friend-looks -1 0 0xf7f7c023 0
+wait 1000
+expect scene-number = 2
+expect lara-hidden = 4160208915
+expect +swapped = 1
+note play dirties the man here: what the friend told of him still counts
+actor-bone-dirt 20 30 10831
+until actor-bone-dirt > 79 1000
+expect actor-hidden = 21499905
+until scene-number = 3 60000
+until lara-hidden = 4160208931 2000
+until +swapped = 0 2000
+actor-bone-dirt 20 0 10741
+until actor-bone-dirt > 59 1000
+expect actor-bone-dirt < 61
+friend-scene-ends
+friend-leaves
+until scene = 0 300000
+until +lara-hidden = 0 5000
+until lent-looks = 0 5000
+expect +swapped = 0
+until own-pieces = 1 20000
+until own-input = 1 10000
+expect alive = 1

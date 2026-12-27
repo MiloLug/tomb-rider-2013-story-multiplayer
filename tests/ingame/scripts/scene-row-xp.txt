@@ -1,0 +1,56 @@
+# The friend goes on from scene 5:0, which gives 300 experience, to 5:1 before Lara's copy has come to its end. The first
+# counts as seen all the same: she gets its experience, once. What is given and how: scene-xp.txt and scene-xp-more.txt.
+wait 8000
+until scene = 0 200000
+until own-input = 1 15000
+friend-joins
+friend-at 0 0
+level oceanvista
+wait 10000
+until scene = 0 200000
+until own-input = 1 15000
+friend-at 0 0
+objective 25706 1 0
+node-in 25706 1 0
+mark
+ask-scene 0
+until scene = 1 20000
+until scene = 0 90000
+node-out 25706 8 0
+until +xp = 300 5000
+until friend-seen-gift = 300 3000
+die
+wait 3000
+until alive = 1 60000
+wait 3000
+until scene = 0 60000
+until own-input = 1 20000
+friend-at 0 0
+note a checkpoint of the script has saved the mark of what she got herself
+mark
+friend-gives
+until +gifts-heard = 1 3000
+expect gift-mark = -1
+gift-unmark
+note 5:1 needs the radio
+give-item 17
+until has-radio = 1 5000
+mark
+friend-asks 0
+until scene-number = 0 15000
+friend-gives
+until +gifts-heard = 1 3000
+until scene-frame > 1255 60000
+expect +xp = 0
+friend-asks 1
+until scene-number = 1 5000
+until +xp = 300 3000
+expect gift-mark = 300
+expect +controls-back = 0
+friend-scene-ends
+until scene = 0 90000
+until own-input = 1 15000
+wait 1000
+expect +xp = 300
+expect +controls-back = 1
+expect +given-up = 0

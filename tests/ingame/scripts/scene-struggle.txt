@@ -1,0 +1,52 @@
+# The friend gets into a scene in the middle of a struggle, so nobody was waited for. Lara, who is elsewhere and follows
+# nobody, is taken there and shown it. The second time she hangs on a ledge.
+wait 1000
+friend-joins
+friend-at 0 0
+place 380 990 -100
+wait 2500
+mark
+friend-busy 1
+friend-asks 3
+wait 300
+friend-busy 0
+until watching = 1 3000
+until scene-number = 3 10000
+until scene = 0 30000
+friend-scene-ends
+until watching = 0 3000
+until own-input = 1 5000
+wait 1000
+expect alive = 1
+expect stands = 1
+expect +controls-back = 1
+expect +given-up = 0
+note she hangs on the eave of the pagoda (as in climb.txt) when it happens again
+look 0 -5
+place 380 990 -100
+wait 1000
+walk 0 500
+hold jump
+walk 0 250
+release jump
+until attached = 1 1500
+mark
+friend-busy 1
+friend-asks 0
+wait 300
+friend-busy 0
+until watching = 1 3000
+until scene-number = 0 10000
+until scene = 0 60000
+friend-scene-ends
+until watching = 0 3000
+until own-input = 1 5000
+wait 2000
+expect alive = 1
+expect attached = 0
+expect stands = 1
+expect +controls-back = 1
+mark
+go 0 -200 4000
+expect y < -100
+expect alive = 1

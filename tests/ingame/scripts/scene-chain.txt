@@ -16,8 +16,9 @@ friend-wears 0 2
 until outfit-state = 2 5000
 until scene-frame > 60 15000
 friend-scene 3
-until scene-frame < 30 20000
-until scene = 1 20000
+wait 300
+expect scene-number = 2
+until scene-number = 3 60000
 wait 1500
 expect alive = 1
 friend-scene-ends
