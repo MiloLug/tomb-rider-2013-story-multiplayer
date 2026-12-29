@@ -10,7 +10,7 @@
 namespace shots {
 namespace {
 
-constexpr uint32_t kEveryMs = 2000, kWidth = 1280;
+constexpr uint32_t kEveryMs = 2000, kEveryFrames = 60, kWidth = 1280;
 
 uint32_t Pixel(uint32_t v, DXGI_FORMAT format) {
     switch (format) {
@@ -55,7 +55,14 @@ void AfterDraw(IDXGISwapChain* chain) {
     static uint32_t last = GetTickCount();
     static const bool wanted = (selftest::Option("shots", dir, sizeof dir), dir[0] != 0);
     const uint32_t now = GetTickCount();
-    if (!wanted || now - last < kEveryMs) return;
+    if (!wanted) return;
+    // In a scene by its own frames, so that two plays of it are pictured at the same moments.
+    static int part = -1;
+    int frame = 0, count = 0;
+    const bool scene = sceneprobe::Frame(&frame, &count);
+    const int is = scene ? frame / int(kEveryFrames) : -1;
+    if (scene ? is == part : now - last < kEveryMs) return;
+    part = is;
     last = now;
     ID3D11Texture2D *target = nullptr, *copy = nullptr;
     ID3D11Device* device = nullptr;
@@ -75,9 +82,7 @@ void AfterDraw(IDXGISwapChain* chain) {
             if (SUCCEEDED(context->Map(copy, 0, D3D11_MAP_READ, 0, &mapped))) {
                 SYSTEMTIME t;
                 GetLocalTime(&t);
-                int frame = 0, count = 0;
                 char path[360];
-                const bool scene = sceneprobe::Frame(&frame, &count);
                 snprintf(path, sizeof path, scene ? "%s\\%02d%02d%02d-scene-%04d.bmp" : "%s\\%02d%02d%02d.bmp", dir, t.wHour, t.wMinute, t.wSecond, frame);
                 Save(path, mapped, desc);
                 context->Unmap(copy, 0);

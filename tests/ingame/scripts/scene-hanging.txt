@@ -1,0 +1,60 @@
+# In a friend's scene the same things hang on Lara as on the friend's, and the level shows the friend's ropes. Her own are back
+# when it ends, when the friend leaves in the middle, and after she has saved and died in it.
+wait 1000
+mark
+show gear-drawn
+show ropes-drawn
+friend-joins
+friend-at 0 0
+wait 1500
+note one that she does not own, and none of hers
+friend-scene 2
+friend-hangs 69 12
+friend-rope 100 100 200
+until scene = 1 20000
+until gear-lent > 0 3000
+expect ropes-lent > 0
+expect ropes-drawn = 1
+friend-scene-ends
+until scene = 0 120000
+wait 50
+expect gear-lent = 0
+expect ropes-lent = 0
+expect +gear-drawn = 0
+until +ropes-drawn = 0 8000
+wait 3000
+note she saves and dies in it
+friend-scene 0
+friend-hangs 69 12
+friend-rope 100 100 200
+until scene = 1 20000
+until gear-lent > 0 3000
+save
+wait 1500
+die
+until alive = 0 5000
+wait 100
+expect gear-lent = 0
+expect ropes-lent = 0
+friend-scene-ends
+until alive = 1 40000
+wait 3000
+expect gear-lent = 0
+expect ropes-lent = 0
+expect +gear-drawn = 0
+until +ropes-drawn = 0 8000
+note the friend leaves in the middle
+until friend = 1 5000
+until model = 1 8000
+friend-scene 0
+friend-hangs 69 12
+friend-rope 100 100 200
+until scene = 1 20000
+until gear-lent > 0 3000
+friend-leaves
+until scene = 0 300000
+wait 50
+expect gear-lent = 0
+expect ropes-lent = 0
+expect +gear-drawn = 0
+until +ropes-drawn = 0 8000

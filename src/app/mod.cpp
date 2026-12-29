@@ -12,6 +12,7 @@
 #include "core/model_state.h"
 #include "features/models.h"
 #include "features/npcs.h"
+#include "features/scene_libraries.h"
 #include "platform/overlay.h"
 #include "features/scenes.h"
 #include "platform/steam.h"
@@ -39,9 +40,9 @@ void SendPacket(void*, uint64_t to, const coop::Packet& packet) {
     steam::Send(steam::Channel::control, to, &packet, sizeof packet, packet.type == coop::Msg::hangup);
 }
 
-void SendWorld(void*, uint64_t to, bool reliable, const void* data, size_t size) {
-    const auto channel = reliable ? steam::Channel::event : steam::Channel::npcs;
-    if (!ToSimulated(to, int(channel), data, size)) steam::Send(channel, to, data, uint32_t(size), reliable);
+void SendWorld(void*, uint64_t to, coop::Lane lane, const void* data, size_t size) {
+    const auto channel = lane == coop::Lane::npcs ? steam::Channel::npcs : steam::Channel::event;
+    if (!ToSimulated(to, int(channel), data, size)) steam::Send(channel, to, data, uint32_t(size), lane == coop::Lane::sure);
 }
 
 coop::Peers g_peers(SendPacket, nullptr);
@@ -143,7 +144,7 @@ void ReceiveSimulated(uint32_t now) {
     static animation::Frame pose;
     if (models::LocalPose(now, pose)) simpeer::Pose(now, pose);
     while (const uint64_t id = simpeer::TakeCall()) g_peers.Call(id, now);
-    unsigned char buffer[sizeof(coop::NpcMessage)];
+    unsigned char buffer[sizeof(coop::NpcMessage) > sizeof(coop::EventMessage) ? sizeof(coop::NpcMessage) : sizeof(coop::EventMessage)];
     uint32_t size = 0;
     uint64_t from = 0;
     while (simpeer::Take(7, buffer, sizeof buffer, &size, &from)) g_peers.Receive(from, buffer, size, now);
@@ -342,6 +343,7 @@ void Tick() {
     }
     bool shooting = false;
     if (KnownBuild()) {
+        scene_libraries::Tick();
         SampleLocal(now);
         LogRenderer();
         shooting = Shooting(now);

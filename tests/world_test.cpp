@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "core/gear_loan.h"
 #include "core/world.h"
 
 using namespace coop;
@@ -114,9 +115,9 @@ static void SendLink(void* ctx, uint64_t to, const Packet& packet) {
     auto* m = static_cast<Machine*>(ctx);
     m->net->Push(m->index, to, 7, &packet, sizeof packet);
 }
-static void SendWorld(void* ctx, uint64_t to, bool reliable, const void* data, size_t size) {
+static void SendWorld(void* ctx, uint64_t to, Lane lane, const void* data, size_t size) {
     auto* m = static_cast<Machine*>(ctx);
-    m->net->Push(m->index, to, reliable ? 9 : 10, data, size);
+    m->net->Push(m->index, to, lane == Lane::npcs ? 10 : 9, data, size);
 }
 Machine::Machine(Net* n, int i) : net(n), index(i), peers(SendLink, this), world(SendWorld, this), nextId(1000 * (i + 1)) {}
 void Machine::Engine(uint32_t now) {
@@ -201,7 +202,7 @@ static void EventWire() {
       CHECK(DecodeEvent(&b, n, out)); CHECK(!DecodeEvent(nullptr, n, out)); }
 #define BAD(change) do { EventMessage b = m; change; CHECK(!Valid(b)); } while (0)
     BAD(b.type = EventType(0));
-    BAD(b.type = EventType(13));
+    BAD(b.type = EventType(200));
     BAD(b.damage.id = 0);
     BAD(b.damage.id = 0x80000000u);
     BAD(b.damage.amount = -1);
@@ -247,19 +248,21 @@ static void EventWire() {
     BAD(b.input.entries[1].direction[2] = 1e6f);
     m.input.count = 0;
     CHECK(Valid(m));
-    m = {}; m.type = EventType::looks; m.looks = {49, 2, 2, 0, {{10831, 271, 0, 0x310e01481001, {9, 0}, 1, {}}, {kLaraLook, 5, 1, 0, {}, 0, {}}}};
-    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 24 && !Valid(m, 16) && !Valid(m, -16));
+    m = {}; m.type = EventType::looks; m.looks = {49, 2, 2, 0, 812, {{10831, 271, 0, 0x310e01481001, {9, 0}, 1, 1, {}, {{4096, 0, 65535}}}, {kLaraLook, 5, 1, 0, {}, 0, 0, {}, {}}}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 48 && !Valid(m, 16) && !Valid(m, -16));
     BAD(b.looks.count = 0);
     BAD(b.looks.count = kLookMax + 1);
     BAD(b.looks.unit = 0x10000);
     BAD(b.looks.cine = 0x10000);
     BAD(b.looks.sceneVersion = 2);
-    BAD(b.looks.entries[1].reserved[4] = 1);
+    BAD(b.looks.frame = 0x80000000);
+    BAD(b.looks.entries[1].reserved[3] = 1);
     BAD(b.looks.entries[1].evenSkin = 2);
+    BAD(b.looks.entries[1].coloured = 2);
     BAD(b.looks.entries[1].id = 0x80000000);
     BAD(b.looks.entries[1].object = 0);
     m.looks.count = kLookMax;
-    for (auto& e : m.looks.entries) e = {1, 1, 0, ~0ull, {}, 0, {}};
+    for (auto& e : m.looks.entries) e = {1, 1, 0, ~0ull, {}, 0, 0, {}, {}};
     CHECK(Valid(m));
     m = {}; m.type = EventType::swaps; m.swaps = {49, 2, 0, 0, {}};
     CHECK(Valid(m) && EventSize(m) == 8 + 16);
@@ -268,19 +271,113 @@ static void EventWire() {
     BAD(b.swaps.count = kSwapMax + 1);
     BAD(b.swaps.unit = 0x10000);
     BAD(b.swaps.cine = 0x10000);
-    BAD(b.swaps.reserved = 1);
+    BAD(b.swaps.frame = 0x80000000);
     BAD(b.swaps.entries[1].id = 0x80000000);
     BAD(b.swaps.entries[1].from = 0);
     BAD(b.swaps.entries[1].to = 0);
     BAD(b.swaps.entries[1].to = 7);  // no change
     BAD((b.swaps.entries[1] = {10831, 2376, 9}));  // the same one twice
     m = {}; m.type = EventType::pieces;
-    CHECK(Valid(m) && EventSize(m) == 8 + 4);
-    m.pieces.count = 2; m.pieces.units[0] = {49, {{1, 2, 3, 4}}}; m.pieces.units[1] = {113, {}};
-    CHECK(Valid(m) && EventSize(m) == 8 + 4 + 2 * 20 && !Valid(m, -20));
+    CHECK(Valid(m) && EventSize(m) == 8 + 16);
+    m.pieces.unit = 52; m.pieces.frame = 24; m.pieces.count = 2; m.pieces.units[0] = {49, {{1, 2, 3, 4}}}; m.pieces.units[1] = {113, {}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 20 && !Valid(m, -20));
+    BAD(b.pieces.unit = 0x10000);
+    BAD(b.pieces.cine = 0x10000);
+    BAD(b.pieces.frame = 0x80000000);
     BAD(b.pieces.count = kUnitMax + 1);
     BAD(b.pieces.units[1].unit = 0x10000);
     BAD(b.pieces.units[1].unit = 49);  // twice
+    m = {}; m.type = EventType::things; m.things = {67, 0, 2, 24, {{67, 669, 40, 0}, {68, 32, 0, 0}}, {5}};
+    CHECK(WordsOf(m.things) == 21 + 2 + 1);
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 8 * kUnitMax + 24 * 4 && !Valid(m, -4) && !Valid(m, 4));
+    BAD(b.things.count = 0);
+    BAD(b.things.count = 1);  // more units than it says
+    BAD(b.things.count = kUnitMax + 1);
+    BAD(b.things.count = 0x7fffffff; for (uint32_t i = 2; i < kUnitMax; ++i) b.things.units[i].unit = uint16_t(100 + i));  // every place is taken
+    BAD(b.things.unit = 0x10000);
+    BAD(b.things.cine = 0x10000);
+    BAD(b.things.frame = 0x80000000);
+    BAD(b.things.units[1].unit = 67);  // twice
+    BAD(b.things.units[1].reserved = 1);
+    m.things.units[0].placed = 32 * (kThingWords - 3); m.things.units[0].groups = 64;
+    CHECK(Valid(m) && EventSize(m) == sizeof(ThingsEvent) + 8);
+    BAD(b.things.units[1].groups = 1);  // no room
+    m = {}; m.type = EventType::crowd; m.crowd = {9, 1, 2, 0, 24, {{526, 0, {1, 2, 3}}, {526, 1, {4, 5, 6}}}};
+    CHECK(EventSize(m) == 8 + 16 + 2 * 10);
+    CHECK(Valid(m));
+    BAD(b.crowd.count = kCrowdMax + 1);
+    BAD(b.crowd.people[0].object = 0);
+    BAD(b.crowd.tooMany = 1);
+    BAD(b.crowd.people[1].dead = 2);
+    BAD(b.crowd.unit = 0x10000);
+    BAD(b.crowd.frame = 0x80000000);
+    m = {}; m.type = EventType::figure; m.figure = {9, 1, 24, 77, 526, 90, 0, 2, 0, 0, {4, 0}, {}, {1, 2, 3}, {{{8192}}}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 68 + 10 * 24 && !Valid(m, -1));
+    BAD(b.figure.part = 3);
+    BAD(b.figure.bones = 1);
+    BAD(b.figure.bones = kSkinBones + 1);
+    BAD(b.figure.id = 0);
+    BAD(b.figure.object = 0);
+    BAD(b.figure.dead = 2);
+    BAD(b.figure.coloured = 2);
+    BAD(b.figure.root[1] = NAN);
+    BAD(b.figure.unit = 0x10000);
+    BAD(b.figure.frame = 0x80000000);
+    m.figure.bones = 0; m.figure.part = 0;
+    CHECK(Valid(m) && EventSize(m) == 8 + 68);
+    m = {}; m.type = EventType::ropes; m.ropes = {74, 4, 2, 24, {{{1, 2, 3}, {4, 5, 6}, 2.5f, 100, 7}, {{9, 9, 9}, {8, 8, 8}, 3, 50, 0}}};
+    CHECK(Valid(m) && EventSize(m) == 24 + 2 * 36 && !Valid(m, -1));
+    BAD(b.ropes.count = kRopeMax + 1);
+    BAD(b.ropes.ropes[0].from[1] = NAN);
+    BAD(b.ropes.ropes[1].to[2] = INFINITY);
+    BAD(b.ropes.ropes[1].thick = 0);
+    BAD(b.ropes.ropes[1].length = -1);
+    BAD(b.ropes.unit = 0x10000);
+    BAD(b.ropes.frame = 0x80000000);
+    m = {}; m.type = EventType::pose; m.pose = {74, 4, 9, 24, 3, {{{8192, 0, 0, 0, 8192, 0, 0, 0, 8192, 1, 2, 3}}}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 20 + 3 * 24 && !Valid(m, -1));
+    BAD(b.pose.count = kJointMax + 1);
+    BAD(b.pose.count = 1);
+    BAD(b.pose.id = 0);
+    BAD(b.pose.unit = 0x10000);
+    BAD(b.pose.frame = 0x80000000);
+    m = {}; m.type = EventType::places; m.places = {74, 4, 2, 24, {{36011, {1, 2, 3}, {0, 0, 1}, 0}, {7, {}, {}, 1}}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 32 && !Valid(m, -4) && !Valid(m, 4));
+    BAD(b.places.count = kPlaceMax + 1);
+    BAD(b.places.places[1].id = 0);
+    BAD(b.places.places[1].id = 36011);  // twice
+    BAD(b.places.places[1].roams = 3);
+    BAD(b.places.places[0].at[2] = NAN);
+    BAD(b.places.places[0].turn[0] = INFINITY);
+    BAD(b.places.unit = 0x10000);
+    BAD(b.places.cine = 0x10000);
+    BAD(b.places.frame = 0x80000000);
+    m = {}; m.type = EventType::links; m.links = {74, 4, 2, 24, {{14333, 10809, 1, 0, {}, {}, {}, {{8192, 0, 0, 0, 8192, 0, 0, 0, 8192, 536, -904, 448}}}, {14334, 10809, 1, 0xffff, {}, {}, {}, {}}}};
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 40 && !Valid(m, -4) && !Valid(m, 4));
+    BAD(b.links.count = kLinkMax + 1);
+    BAD(b.links.things[1].id = 0);
+    BAD(b.links.things[1].id = 14333);  // twice
+    BAD(b.links.things[1].reserved[1] = 1);
+    BAD(b.links.things[1].holder = 0);
+    BAD(b.links.things[1].at = 0xffff);
+    BAD(b.links.things[1].by = 0xfffe);
+    BAD(b.links.things[1].atKind = LinkKind(3));
+    BAD(b.links.things[1].byKind = LinkKind(3));
+    BAD(b.links.unit = 0x10000);
+    BAD(b.links.cine = 0x10000);
+    BAD(b.links.frame = 0x80000000);
+    m = {}; m.type = EventType::parts; m.parts = {74, 4, 0, 0, 24, {}, {}};
+    Hides(m.parts, 36011, 1ull << 32); Hides(m.parts, 7, 0x100f); Hides(m.parts, 7, 1); Hides(m.parts, 8, 0);
+    CHECK(Valid(m) && EventSize(m) == 8 + 16 + 64 * 8 + 2 * 4 && !Valid(m, -4) && !Valid(m, 4));
+    BAD(b.parts.count = kPartsMax + 1);
+    BAD(b.parts.things[1] = 1u << kPartsIdBits);
+    BAD(b.parts.things[1] = 1u << kPartsIdBits | 36011);  // twice
+    BAD(b.parts.things[1] = 64u << kPartsIdBits | 7);
+    BAD(b.parts.masks[1][0] = 0);
+    BAD(b.parts.more = 2);
+    BAD(b.parts.unit = 0x10000);
+    BAD(b.parts.cine = 0x10000);
+    BAD(b.parts.frame = 0x80000000);
     m = {}; m.type = EventType::skin; m.skin = {49, 2, 10831, 271, 148, {{1, 2}}};
     m.skin.skin[147][1] = 255;
     CHECK(Valid(m) && EventSize(m) == 8 + 16 + 2 * 148 && !Valid(m, -2) && !Valid(m, 2));
@@ -373,16 +470,17 @@ static void EventWire() {
     for (size_t i = 0; i < kPictureMax; ++i) m.picture.entries[i] = {1, 1.f, 0, uint8_t(i / kPicturePriorities), uint8_t(i % kPicturePriorities), 0, 0, {}};
     CHECK(Valid(m) && EventSize(m) <= 1012);  // the simulated friend's limit
     m = {}; m.type = EventType::costume; m.costume.object = 0xffff; m.costume.state = kCostumeStates - 1;
-    CHECK(Valid(m) && EventSize(m) == 8 + 528 && !Valid(m, -1));
+    CHECK(Valid(m) && EventSize(m) == 8 + 536 && !Valid(m, -1));
     BAD(b.costume.object = 0);
     BAD(b.costume.object = 0x10000);
     BAD(b.costume.state = kCostumeStates);
+    BAD(b.costume.frame = 0x80000000);
     m = {}; m.type = EventType::gear;
-    CHECK(Valid(m) && EventSize(m) == 16);
+    CHECK(Valid(m) && EventSize(m) == 24);
     m.gear.count = kGearMax;
     for (GearEntry& e : m.gear.entries) e.object = 247;
     m.gear.entries[1].on = 1;
-    CHECK(Valid(m) && EventSize(m) == 16 + 24 * kGearMax && !Valid(m, -1));
+    CHECK(Valid(m) && EventSize(m) == 24 + 24 * kGearMax && !Valid(m, -1));
     BAD(b.gear.count = kGearMax + 1);
     BAD(b.gear.entries[kGearMax - 1].object = 0);
     BAD(b.gear.entries[0].on = 1);  // on itself
@@ -392,8 +490,10 @@ static void EventWire() {
     BAD(b.gear.entries[2].at = 0x8000);
     BAD(b.gear.entries[2].by = 0x8000);
     BAD(b.gear.entries[2].model = 128);
-    BAD(b.gear.entries[2].reserved[5] = 1);
-    BAD(b.gear.reserved = 1);
+    BAD(b.gear.entries[2].reserved[4] = 1);
+    BAD(b.gear.actor = 1);  // of no scene
+    { EventMessage b = m; b.gear.unit = 49; b.gear.actor = 10977; CHECK(Valid(b)); b.gear.actor = 0x80000000; CHECK(!Valid(b)); }
+    BAD(b.gear.frame = 0x80000000);
     m = {}; m.type = EventType::struggle; m.struggle = {.5f, 3};
     CHECK(Valid(m));
     BAD(b.struggle.meter = NAN);
@@ -867,6 +967,31 @@ static void CostumesAreTold() {
     wear(0, 1864, 200);
     n.Run(200);
     CHECK(n.machines[1].world.costume(0).skin[9][1] == 200 || n.machines[1].world.costume(1).skin[9][1] == 200 || n.machines[1].world.costume(2).skin[9][1] == 200);
+    {
+        CostumeEvent c{}, later;
+        c.object = 1864; c.unit = 3; c.cine = 2; c.frame = 10;
+        later = c; later.frame = 11;
+        CHECK(SameList(c, later));  // the frame alone is nothing new
+        later.unit = 0;
+        CHECK(!SameList(c, later));  // the end of the scene is
+    }
+    // In a scene the blood must show with the shot.
+    const auto acts = [&](uint8_t dirt) {
+        CostumeEvent c{};
+        c.object = 1864; c.unit = 3; c.cine = 2; c.skin[9][1] = dirt;
+        n.machines[0].world.ShareCostume(n.machines[0].peers, c, n.now);
+    };
+    const auto soiled = [&](uint8_t dirt) {
+        for (int i = 0; i < kMaxPeers; ++i) if (n.machines[1].peers.at(i).peer() == 1) return n.machines[1].world.costume(i).skin[9][1] == dirt;
+        return false;
+    };
+    acts(1);
+    n.Run(kCostumeSceneMs);
+    acts(2);
+    n.Run(100);
+    CHECK(soiled(2));
+    n.Run(kCostumeEveryMs);
+    wear(0, 1864, 200);
     // One who left is forgotten, and told again after the next call.
     n.machines[1].peers.HangUp(n.now);
     n.Run(300);
@@ -913,6 +1038,56 @@ static void GearIsTold() {
     take(0, 0);
     n.Run(60);
     CHECK(Holds(n.machines[1], 1, 0) == 0);
+}
+
+// A level with hundreds of crates, each with parts drawn by lot.
+static void PartsOfHundredsOfThings() {
+    static PartsEvent p;
+    p = {};
+    p.unit = 38;
+    for (uint32_t i = 0; i < 400; ++i) Hides(p, 9000 + i, 1ull << (i % 40));
+    uint64_t hidden = 0;
+    CHECK(p.count == 400 && HiddenOf(p, 9399, hidden) && hidden == 1ull << 39);
+    CHECK(HiddenOf(p, 8999, hidden) && !hidden);  // hides none
+    for (uint32_t i = 400; i < 500; ++i) Hides(p, 9000 + i, 1);
+    CHECK(p.count == kPartsMax && HiddenOf(p, 9000, hidden) && !HiddenOf(p, 9499, hidden));
+    p = {};
+    p.unit = 38;
+    for (uint32_t i = 0; i < 70; ++i) Hides(p, 9000 + i, i + 1);
+    CHECK(p.count == 64 && p.more && !HiddenOf(p, 9069, hidden));
+}
+static void GearAsTheActingPlayers() {
+    const auto entry = [](uint16_t object, uint16_t at, uint8_t on = 0, uint64_t hidden = 0) { GearEntry e{}; e.object = object; e.at = at; e.on = on; e.hidden = hidden; return e; };
+    const auto list = [](std::initializer_list<GearEntry> entries) { GearEvent g{}; for (const GearEntry& e : entries) g.entries[g.count++] = e; return g; };
+    const GearEvent none{}, bow = list({entry(144, 12), entry(247, 13), entry(16, 10, 2), entry(66, 16)});
+    GearPlan p = PlanGear(bow, bow);
+    CHECK(!p.lend.count && !p.hide);
+    p = PlanGear(bow, none);
+    CHECK(SameList(p.lend, bow) && !p.hide);
+    p = PlanGear(none, bow);
+    CHECK(!p.lend.count && p.hide == 0xf);
+    // The arrow on the bow is missing: the bow goes and comes with it, and names its new number.
+    p = PlanGear(bow, list({entry(66, 16), entry(247, 13), entry(144, 12)}));
+    CHECK(p.hide == 2 && p.lend.count == 2 && p.lend.entries[0].object == 247 && p.lend.entries[1].object == 16 && p.lend.entries[1].on == 1);
+    p = PlanGear(list({entry(247, 13)}), list({entry(247, 13), entry(16, 10, 1)}));  // one arrow too many
+    CHECK(p.hide == 3 && p.lend.count == 1);
+    p = PlanGear(list({entry(247, 13)}), list({entry(247, 7)}));  // in the hand, not on the back
+    CHECK(p.hide == 1 && p.lend.count == 1);
+    p = PlanGear(list({entry(66, 16, 0, 1)}), list({entry(66, 16, 0, 3)}));  // fewer arrows in the quiver
+    CHECK(p.hide == 1 && p.lend.count == 1);
+    p = PlanGear(list({entry(10, 1), entry(10, 1)}), list({entry(10, 1)}));  // a pair, and only one here
+    CHECK(!p.hide && p.lend.count == 1);
+
+    GearLoan loan;
+    const GearPlan lends = PlanGear(bow, none), nothing{};
+    CHECK(loan.Step(lends, 1000));  // from the first frame of the scene
+    CHECK(!loan.Step(nothing, 1010) && loan.Step(lends, 1010 + GearLoan::kWaitMs + 40) == false);
+    CHECK(loan.Step(lends, 1050 + 2 * GearLoan::kWaitMs));
+    CHECK(!loan.Step(nothing, 2000) && loan.Step(nothing, 2000 + GearLoan::kWaitMs));
+    // A wreck that sheds a part every few frames: the wait is for what hangs there, not for what shows of it.
+    const auto wreck = [&](uint64_t hidden) { return PlanGear(list({entry(349, 1, 0, hidden)}), list({entry(349, 1, 0, 0xffff0000 | hidden)})); };
+    CHECK(!loan.Step(wreck(1), 3000) && !loan.Step(wreck(3), 3000 + GearLoan::kWaitMs / 2));
+    CHECK(loan.Step(wreck(7), 3000 + GearLoan::kWaitMs) && loan.Step(wreck(15), 3010 + GearLoan::kWaitMs));
 }
 
 static void LateJoiner() {
@@ -2077,7 +2252,7 @@ int main() {
     ALongFrameIsNoGap(); AToldDeathIsSpent(); FriendElsewhereForgetsToo(); DropsWhatItReopened(); KilledBeforeTheyMetDiesAgain(); OldDeathsStayDeadElsewhere(); ThirdOneHearsOfTheDrop(); OfferedAnotherWithTheSameId(); DeathsOfAGapAreTold(); TwoOffersOfOneEnemy();
     APausedGameDoesNotDecide(); ReloadDuringAGap(); HitsDuringAPauseCount(); ADeathToldDuringAPauseIsSpent(); OneOfThreeWasCutOff(); KillsEarlyInAPauseCount(); AKillDuringAPauseTakesOne(); ADeathToldByTwoTakesOne(); TwoDeathsStayTwo(); DeciderChangesDuringAPause();
     TheLivingNeighbourOfADeadOneLives(); TwoReloadsDoNotUndoTheThirdOnesKill(); WhatLivedWithTheLastDeciderLives(); HitsAtAHandoverCountOnce(); AHitJustBeforeAFriendTakesOverCounts(); HitsOfALostConnectionCountOnce();
-    CostumesAreTold(); GearIsTold(); EveryHitCountsOnce(); ASecondSaveAtOneCampCounts(); AHitThatComesLateCountsOnce(); APausedGameOfASilentFriendDecidesForGood(); KilledTwiceApartTakesOne(); EachKillsAnotherApart(); AKillerMakesNoCopyOfTheDead(); ACopyGoesWithTheDecidersReload(); ADeathStillToComeIsNoOtherEnemys(); AWaitingHitOutlastsAFire(); AReloadedDeciderHearsOfOldHits(); HitsOutliveTheDecidersReload(); MarksOfThoseWhoLeftGoFirst();
+    CostumesAreTold(); GearIsTold(); GearAsTheActingPlayers(); PartsOfHundredsOfThings(); EveryHitCountsOnce(); ASecondSaveAtOneCampCounts(); AHitThatComesLateCountsOnce(); APausedGameOfASilentFriendDecidesForGood(); KilledTwiceApartTakesOne(); EachKillsAnotherApart(); AKillerMakesNoCopyOfTheDead(); ACopyGoesWithTheDecidersReload(); ADeathStillToComeIsNoOtherEnemys(); AWaitingHitOutlastsAFire(); AReloadedDeciderHearsOfOldHits(); HitsOutliveTheDecidersReload(); MarksOfThoseWhoLeftGoFirst();
     KillsAfterTheOwnReloadStay(); AReloadElsewhereUndoesNothingHere(); AReloadToldAgainAfterACall(); AReloadIsHeardOnce(); ACopyBornDeadKillsNobody();
     ALostKillIsToldAgain(); OffersFromBeforeTheListMakeNoTwin(); AloneAfterAReload(); FriendElsewhereDoesNotCount(); AFailedReadIsNoReload(); LapsedBirth(); SceneActorsAreNotCopied(); KilledBeforeItsCopyWasListed();
     KilledBeforePairing(); AnOldKillIsNotTold(); OldOriginsAreForgotten(); OriginNeedsTypeAndPlace(); ItemsBelongToSomeone();

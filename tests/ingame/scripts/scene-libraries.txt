@@ -1,0 +1,8 @@
+# The file of scene 52:0 holds materials without their shader libraries. The level goes right after the scene, five times;
+# with `hold-libraries 0` a material outlives its library within the first two rounds.
+wait 3000
+hold-libraries 1
+repeat 5
+story cliffs_of_insanity 0
+end
+expect ref-faults = 0

@@ -21,6 +21,18 @@ void Unpack(const Bone& bone, const float* origin, float* matrix) {
         matrix[c*4+3] = c == 3 ? 1.f : 0.f;
     }
 }
+void Relative(const float* first, const float* matrix, float* out) {
+    for (int c = 0; c < 4; ++c) {
+        const float* from = matrix + c * 4;
+        const float v[3]{from[0] - (c == 3 ? first[12] : 0), from[1] - (c == 3 ? first[13] : 0), from[2] - (c == 3 ? first[14] : 0)};
+        for (int r = 0; r < 3; ++r) {
+            const float* axis = first + r * 4;
+            const float length = axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2];
+            out[c*4+r] = length > 0 ? (v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2]) / length : 0;
+        }
+        out[c*4+3] = c == 3 ? 1.f : 0.f;
+    }
+}
 namespace {
 struct Quat { float x, y, z, w; };
 Quat Times(Quat a, Quat b) {

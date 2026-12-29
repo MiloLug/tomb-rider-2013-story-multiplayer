@@ -7,6 +7,7 @@
 
 #include "core/peers.h"
 #include "engine/engine.h"
+#include "engine/game.h"
 #include "features/visual.h"
 #include "platform/log.h"
 
@@ -34,11 +35,14 @@ struct { Simulation simulation; uint32_t at; } g_old[8];  // a frame still under
 uint32_t Count(uint32_t mesh) { return Get<uint16_t>(mesh + 0x1c); }
 
 // Not with the engine's destructor: that also destroys buffers which all hair shares and the render thread uses.
-void Free(Simulation& s) {
-    for (uint32_t i = 0; i < s.count; ++i) {
-        auto** const buffers = reinterpret_cast<IUnknown**>(s.data + i * kDataSize);
+void ReleaseParts(uint8_t* data, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i) {
+        auto** const buffers = reinterpret_cast<IUnknown**>(data + i * kDataSize);
         for (uint32_t at = 0; at < 0x68; at += 4) if (at != 0x48 && at != 0x4c && buffers[at / 4]) buffers[at / 4]->Release();
     }
+}
+void Free(Simulation& s) {
+    ReleaseParts(s.data, s.count);
     _aligned_free(s.data);
     s = {};
 }
@@ -101,7 +105,67 @@ void Collide(Simulation& s, uintptr_t holder) {
     }
 }
 
+// The engine's own parts of meshes that are gone.
+constexpr uint32_t kCookie = 0x10;  // before the first part: their number
+struct { uint8_t* data; uint32_t at; } g_left[32];
+SRWLOCK g_leftLock = SRWLOCK_INIT;
+#ifdef TRCOOP_AUTOTEST
+int g_sharedLost;
+#endif
+
+void TakeParts(uintptr_t mesh) {
+    auto& parts = *reinterpret_cast<uint8_t**>(mesh + 0x20);
+    if (!parts) return;
+    AcquireSRWLockExclusive(&g_leftLock);
+    for (auto& left : g_left) if (!left.data) { left = {parts, GetTickCount()}; break; }
+    ReleaseSRWLockExclusive(&g_leftLock);
+    parts = nullptr;  // with no place left they stay in memory
+}
+void FreeLeft(uint32_t now) {
+    AcquireSRWLockExclusive(&g_leftLock);
+    for (auto& left : g_left) if (left.data && now - left.at > kFreeAfterMs) {
+        ReleaseParts(left.data, *reinterpret_cast<uint32_t*>(left.data - kCookie));
+        fn::Delete(left.data - kCookie);
+        left = {};
+    }
+    ReleaseSRWLockExclusive(&g_leftLock);
+}
+template<class Original> void* DeleteMesh(uintptr_t mesh, uintptr_t self, uint32_t how, Original original) {
+    TakeParts(mesh);
+#ifdef TRCOOP_AUTOTEST
+    const uint32_t before = Get<uint32_t>(Base() + at::kHairShared) & 3;
+    void* const gone = original(self, how);
+    g_sharedLost += before && !(Get<uint32_t>(Base() + at::kHairShared) & 3);
+    return gone;
+#else
+    return original(self, how);
+#endif
+}
+void* __fastcall OnDelete(uintptr_t mesh, void*, uint32_t how) { return DeleteMesh(mesh, mesh, how, fn::DeleteDrawnMesh); }
+void* __fastcall OnDeleteFromBase(uintptr_t base, void*, uint32_t how) { return DeleteMesh(base - 4, base, how, fn::DeleteDrawnMeshFromBase); }
+const struct { uint32_t slot, original; void* replacement; } kSlots[] = {
+    {slot::kDeleteDrawnMesh, fn::DeleteDrawnMesh.rva, reinterpret_cast<void*>(&OnDelete)},
+    {slot::kDeleteDrawnMeshFromBase, fn::DeleteDrawnMeshFromBase.rva, reinterpret_cast<void*>(&OnDeleteFromBase)},
+};
+
 }  // namespace
+
+bool MatchesDelete(const uint8_t* base) {
+    const Signature signatures[] = {
+        {fn::DeleteDrawnMesh.rva, "\x55\x8b\xec\x56\x8b\xf1\xe8\x55\xe8\xff\xff\x8b\x45\x08\xa8\x01", 16},
+        {fn::DeleteDrawnMeshFromBase.rva, "\x83\xe9\x04\xe9\x52\x0c\x00\x00", 8},
+        {fn::Delete.rva, "\x55\x8b\xec\x80\x3d", 5},
+    };
+    if (!game::Matches(base) || !SameBytes(base, signatures)) return false;
+    for (const auto& s : kSlots)
+        if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
+    return true;
+}
+void Install() {
+    bool on = MatchesDelete(reinterpret_cast<const uint8_t*>(Base()));
+    for (const auto& s : kSlots) if (on) on = SwapSlot(s.slot, s.original, s.replacement);
+    Log("hair: %s", on ? "known build, the buffers all hair shares stay" : "unknown build, a mesh of hair that goes takes the shared buffers along");
+}
 
 bool Matches(const uint8_t* base) {
     const Signature signatures[] = {
@@ -130,6 +194,7 @@ void Prepare(int slot, uint32_t object, uint32_t mesh, uint32_t now) {
 }
 bool Has(int slot, uint32_t mesh) { return g_own[slot].data && g_own[slot].mesh == mesh; }
 void Tick(uint32_t now) {
+    FreeLeft(now);
     for (Simulation& own : g_own) if (own.object && now - own.wantedAt > kKeepMs) Retire(own, now);
     for (auto& old : g_old) if (old.simulation.data && now - old.at > kFreeAfterMs) {
         Log("hair: the simulation of object %u is freed", old.simulation.object);
@@ -159,6 +224,7 @@ bool Draw(int slot, uint32_t mesh, uintptr_t holder, const Vector& place, void* 
 
 #ifdef TRCOOP_AUTOTEST
 void Simulate(bool on) { *reinterpret_cast<int*>(uintptr_t(Get<uint32_t>(Base() + at::kRenderDevices)) + 0x44 + 0x58) = on; }
+int SharedLost() { return g_sharedLost; }
 int Held() {
     int count = 0;
     for (const Simulation& own : g_own) count += own.data != nullptr;

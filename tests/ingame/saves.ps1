@@ -24,7 +24,18 @@ function Test-RunWrote($save, $unfinished) {
     if (-not (Test-Path $unfinished)) { return $false }
     if (-not (Test-Path $save)) { return $true }
     $written = (Get-Item $save).LastWriteTime
-    $written -ge (Get-Item $unfinished).LastWriteTime -and $written -le [datetime](Get-Content $unfinished)
+    $written -ge (Get-Item $unfinished).LastWriteTime -and $written -le [datetime](Get-Content $unfinished -TotalCount 1)
+}
+
+# The files beside the saves, such as profile.dat, go back from the run's own backup when the run wrote them.
+function Restore-Others($backup, $live, $unfinished) {
+    foreach ($copy in Get-ChildItem $backup -Filter '*.dat' -ErrorAction SilentlyContinue | Where-Object Name -notlike 'save*') {
+        $target = Join-Path $live $copy.Name
+        if ((Test-Path $target) -and (Get-FileHash $target).Hash -eq (Get-FileHash $copy.FullName).Hash) { continue }
+        if (-not (Test-RunWrote $target $unfinished)) { continue }
+        [IO.File]::WriteAllBytes($target, [IO.File]::ReadAllBytes($copy.FullName))
+        $copy.Name
+    }
 }
 
 # Puts the player's kept save1.dat into slot 2 for one run; Restore-Saves $testKept puts slot 2 back.

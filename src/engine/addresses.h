@@ -61,6 +61,9 @@ constexpr Thiscall<void(Callback*)> AddUpdateCallback{0x13ff90};
 constexpr Cdecl<uintptr_t(int id)> LoadedObject{0x1c8f80};
 constexpr Cdecl<bool(int id)> RequestObject{0x1cfae0};
 constexpr Cdecl<void(int id)> DropObject{0x1d55e0};
+constexpr Thiscall<bool(uint32_t unused, uint32_t library)> CountLibrary{0x28d180};
+constexpr Cdecl<uint32_t(uint32_t resource)> CountResource{0x291870};
+constexpr Cdecl<bool(uint32_t resource, uint32_t listener)> DropResource{0x293490};
 
 // What hangs on an instance.
 constexpr Thiscall<void(uintptr_t link, uintptr_t holder, int atKind, int at, int byKind, int by)> HangOn{0x2f9140};
@@ -70,13 +73,22 @@ constexpr Cdecl<void(uintptr_t link, uintptr_t instance, uintptr_t matrices, uin
 // Drawing.
 constexpr Thiscall<bool(void* drawable, void* matrix, void* info)> PrepareDraw{0x2ecce0};
 constexpr Thiscall<void(void* drawable, void* matrix, void* info)> DrawModel{0x2efc40};
+constexpr Thiscall<void(uintptr_t rope)> RopeGoes{0x30db60};
+constexpr Thiscall<void(uintptr_t rope, const Vector* from, const Vector* to, const void* look)> StretchRope{0x61cb20};
+constexpr Cdecl<uintptr_t(uintptr_t instance)> CreateRope{0x16bbb0};  // an entity of the drawn world; no instance: of no unit
+constexpr Thiscall<void(uintptr_t entity, bool)> SwitchEntity{0x2af7b0};
+constexpr Thiscall<void(uintptr_t entity)> UpdateEntity{0x2b63f0}, ReleaseEntity{0x2ad160};
+constexpr Thiscall<void(uintptr_t rope, void* matrix, void* info)> DrawRope{0x617cc0};
 constexpr Thiscall<void(uintptr_t drawable)> ChoosePasses{0x2fe2a0};
 constexpr Thiscall<void(uintptr_t drawable, float (*values)[4], uint32_t channels, uint32_t bones)> SetBoneValues{0x2fd910};
 constexpr Thiscall<uintptr_t(uintptr_t device, uintptr_t mesh)> NewMeshInstance{0x2200d0};
 constexpr Thiscall<void(uintptr_t meshInstance, uintptr_t own, uintptr_t shown)> SwapMaterial{0x1ffde0};
+constexpr Thiscall<void(uintptr_t drawable, bool on, uint64_t hiddenGroups, const float (*colours)[4])> SetClothes{0x2f0e10};
 constexpr Thiscall<uintptr_t(uintptr_t unused, uint32_t id)> MaterialWithId{0x28bb60};
 constexpr Thiscall<void*(void*)> InitHairPart{0x23b040};
 constexpr Cdecl<void(uint32_t batch, void* part, uint32_t group, uint32_t header)> FillHairPart{0x22afc0};
+constexpr Thiscall<void*(uintptr_t mesh, uint32_t how)> DeleteDrawnMesh{0x219810}, DeleteDrawnMeshFromBase{0x218bb6};  // the second for the base at +4
+constexpr Cdecl<void(void*)> Delete{0x2e61e0};
 constexpr Cdecl<int(uintptr_t instance, uint32_t bone, float* matrix, bool)> PlaceOfBone{0x1223c0};
 
 // Collision.
@@ -141,6 +153,8 @@ constexpr Thiscall<void(uintptr_t sound, int how)> EndSound{0x2d2da0};
 
 // Level pieces and saves.
 constexpr Cdecl<uintptr_t(uint32_t id)> UnitWithId{0x316ad0};
+constexpr Cdecl<bool(uint32_t id)> UnitLoads{0x319320};  // or is loaded
+constexpr Cdecl<void(uintptr_t name)> LoadNeighbour{0x3178f0};  // of the unit Lara is in; any other name is ignored
 constexpr Cdecl<uintptr_t()> PieceManager{0x322e90};
 constexpr Thiscall<void(uintptr_t manager, int unit, int piece)> ShowPiece{0x322790}, DropPiece{0x322ba0}, HidePiece{0x323060};
 constexpr Thiscall<uintptr_t(uintptr_t save, int id)> SavedActor{0x2962b0};
@@ -182,6 +196,7 @@ constexpr Thiscall<Vector*(uintptr_t markup, Vector* out, int segment)> MarkupFa
 constexpr Thiscall<bool(uintptr_t markup, int segment, Vector* from, Vector* to)> MarkupSegment{0x309f00};
 constexpr Thiscall<bool(uintptr_t markup)> MarkupIsOn{0x30be60};
 constexpr Cdecl<void(char* name, uintptr_t levelState, int how, bool)> LeaveForLevel{0x33fa70};
+constexpr Cdecl<void(int checkpoint)> StartAtCheckpoint{0x318b10};  // the next level only; one it does not have is ignored
 constexpr Thiscall<int(uintptr_t inventory)> WeaponInHand{0x43e780};
 constexpr Thiscall<uint32_t*(uintptr_t inventory, uint32_t* out)> AmmoKind{0x442620};
 constexpr Thiscall<uint16_t(uintptr_t inventory, const uint32_t* kind)> AmmoLeft{0x43d2f0};
@@ -192,6 +207,8 @@ constexpr Thiscall<void(uintptr_t camera, float angle, float, int)> SetAimPitch{
 constexpr Thiscall<void(uintptr_t control)> LockInput{0x5663d0}, UnlockInput{0x567e60};
 constexpr Thiscall<bool(uintptr_t saves, int slot)> SlotIsUsed{0x63e060};
 constexpr Thiscall<void(uintptr_t menu, signed char)> MainMenuChosen{0x67a8b0}, SaveListChosen{0x67b0e0};
+constexpr Cdecl<bool()> FilmPlays{0x185b50};
+constexpr Cdecl<void()> StopFilm{0x186b10};  // as a player who skips it
 
 }  // namespace fn
 
@@ -218,6 +235,7 @@ constexpr uint32_t kInput = 0x107fa14, kActionLimits = 0x107fa38;
 constexpr uint32_t kObjects = 0x11e1ed8;
 constexpr uint32_t kRenderDevice = 0x130f4d0, kHairResetTimer = 0x1711400, kRenderDevices = 0x1712270, kRenderer = 0x1712664;
 constexpr uint32_t kMaterials = 0x1cdcde8, kMaterialsSize = 0x1cdcdf4;
+constexpr uint32_t kLibraries = 0x1cdce80, kFiles = 0x1cdce30, kSections = 0x1cdd020;  // tables of shader libraries, of loaded files and of their resources, laid out as the one of the materials
 constexpr uint32_t kStorySave = 0x1cdd540;
 constexpr uint32_t kLastingValues = 0x11df97c;                            // of the scripts: numbers, flags, fractions
 constexpr uint32_t kObjectives = 0x20d0840;
@@ -230,6 +248,7 @@ constexpr uint32_t kOutfits = 0x1ddca40;
 constexpr uint32_t kDlc = 0x1e96f60;
 constexpr uint32_t kPicture = 0x20ccdc0;
 constexpr uint32_t kVibration = 0xb022f4;                               // the player's setting
+constexpr uint32_t kHairShared = 0x1711a5c;  // bit 0 and 1: the buffers all simulated hair shares are there
 constexpr uint32_t kHairLook = 0x1711744;                               // of all simulated hair
 constexpr uint32_t kGraphs = 0x1183870;                                 // the first script graph of those that live
 constexpr uint32_t kEffects = 0x1b15190, kEffectFrames = 0x1b15194;     // kEffectFrames: passed since the last update
@@ -245,7 +264,7 @@ constexpr uint32_t kCameras = 0xed5a10, kWindow = 0x107cd58, kSceneReferences = 
 // Tables of virtual functions.
 namespace table {
 
-constexpr uint32_t kRenderMesh = 0x96f804, kMeshInstance = 0x96f854, kDrawable = 0x97b1b8;
+constexpr uint32_t kRenderMesh = 0x96f804, kMeshInstance = 0x96f854, kDrawable = 0x97b1b8, kRope = 0x992fb4;
 constexpr uint32_t kMainMenu = 0x99925c, kSaveList = 0x9992e0;
 
 }  // namespace table
@@ -257,8 +276,10 @@ constexpr uint32_t kSceneCanPlay = 0x9646a8, kSceneFramesOver = 0x9646ac;
 constexpr uint32_t kSceneThing = 0xed5bc0;  // set by the game at its start
 constexpr uint32_t kBeginMesh = 0x9762f4, kUnloadMesh = 0x976304, kCancelMesh = 0x976314;
 constexpr uint32_t kPlayerRemoved = 0x97c524;
+constexpr uint32_t kRopeGoes = 0x992fb4, kDrawRope = 0x992fe8, kSwitchEntity = 0x977584;
 constexpr uint32_t kAddAbility = 0x987afc, kTimedAction = 0x988344, kAlternateAction = 0x988fd8, kMiscInput = 0x989094;
 constexpr uint32_t kPicturePart = 0x9870c4, kPictureOff = 0x9875a4, kPictureOn = 0x98a6f4;
+constexpr uint32_t kDeleteDrawnMesh = 0x96f818, kDeleteDrawnMeshFromBase = 0x96f84c;
 constexpr uint32_t kHairLook = 0x989f80, kEffect = 0x988254, kSwapMesh = 0x987244;
 constexpr uint32_t kGiveAmount = 0x989330, kObjective = 0x989668;
 constexpr uint32_t kInitSceneType = 0x9a1c98;

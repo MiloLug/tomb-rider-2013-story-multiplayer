@@ -55,6 +55,15 @@ bool SceneTakesPlayer(uintptr_t handler) {
 
 void CallEveryUpdate(Callback& callback) { fn::AddUpdateCallback(&callback); }
 
+uintptr_t CameraComponent() {
+    const uintptr_t manager = Get<uint32_t>(Base() + at::kCameras);
+    return manager ? fn::CameraPart(manager, 0) : 0;
+}
+// A raised weapon and scenes have a camera of their own; the other one stands still meanwhile.
+uintptr_t DrawnCamera() {
+    const uintptr_t component = CameraComponent();
+    return component ? component + (Get<uint8_t>(component + 0xc91) ? 0x4c0 : 0x10) : 0;
+}
 bool KnownObject(uint32_t id) {
     const uintptr_t manager = Get<uint32_t>(Base() + at::kObjects);
     const uintptr_t list = Get<uint32_t>(manager ? manager + 0x14 : 0);

@@ -7,19 +7,22 @@
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/scenery.h"
+#include "selftest/witness.h"
 
 namespace simpeer {
 namespace {
 
 constexpr int kFirstChannel = 7, kLastChannel = 10, kReliable = 9;
 constexpr uint32_t kReloadMs = 1500;
-struct Message { int channel; uint32_t due; size_t size; uint64_t from; uint8_t data[1200]; };
+struct Message { int channel; uint32_t due; size_t size; uint64_t from; uint8_t data[sizeof(coop::EventMessage) > 1200 ? sizeof(coop::EventMessage) : 1200]; };
 uint32_t g_now, g_delay, g_spread = 1;
 struct Queue {
-    Message items[256];
+    static constexpr size_t kMax = 1024;
+    Message items[kMax];
     size_t count = 0;
     void Push(uint64_t from, int channel, const void* data, size_t size, uint32_t delay = 0) {
-        if (count == 256 || size > sizeof items[0].data || channel < kFirstChannel || channel > kLastChannel) return;
+        if (count == kMax || size > sizeof items[0].data) { Log("simpeer: FAULT, a message of %u bytes on channel %d is lost", unsigned(size), channel); return; }
+        if (channel < kFirstChannel || channel > kLastChannel) return;
         items[count].channel = channel;
         items[count].from = from;
         g_spread = g_spread * 1664525u + 1013904223u;
@@ -32,7 +35,7 @@ struct Queue {
 Queue g_toMod;
 
 void SendLink(void* sender, uint64_t to, const coop::Packet& packet);
-void SendWorld(void* sender, uint64_t to, bool reliable, const void* data, size_t size);
+void SendWorld(void* sender, uint64_t to, coop::Lane lane, const void* data, size_t size);
 
 struct Friend {
     uint64_t id = 0;
@@ -48,6 +51,7 @@ struct Friend {
     coop::ScenePhase phase{};
     int looks = 0;
     coop::CostumeEvent wears{};
+    coop::GearEvent holds{};
     coop::Snapshot own{};
     uint32_t posedAt = 0, poses = 0;
     uint32_t quietUntil = 0, playsAt = 0;  // playsAt: end of its reload
@@ -84,7 +88,7 @@ void Send(void* sender, uint64_t to, int channel, const void* data, size_t size)
     else if (Friend* f = Find(to)) f->inbox.Push(from, channel, data, size, stalled);
 }
 void SendLink(void* sender, uint64_t to, const coop::Packet& packet) { Send(sender, to, 7, &packet, sizeof packet); }
-void SendWorld(void* sender, uint64_t to, bool reliable, const void* data, size_t size) { Send(sender, to, reliable ? kReliable : 10, data, size); }
+void SendWorld(void* sender, uint64_t to, coop::Lane lane, const void* data, size_t size) { Send(sender, to, lane == coop::Lane::npcs ? 10 : kReliable, data, size); }
 
 coop::LocalNpc* NpcOf(Friend& f, uint32_t id) {
     for (size_t i = 0; i < f.count; ++i) if (f.npcs[i].id == id) return &f.npcs[i];
@@ -211,6 +215,7 @@ static const coop::CostumeEvent* Heard(const Friend& f) {
     return nullptr;
 }
 void Wear(const coop::CostumeEvent& costume) { if (g_friend) g_friend->wears = costume; }
+void Hold(const coop::GearEvent& gear) { if (g_friend) g_friend->holds = gear; }
 const coop::CostumeEvent* LaraWears() { return g_friend ? Heard(*g_friend) : nullptr; }
 void Lock(bool on) { if (g_friend) g_friend->locked = on; }
 void Struggle(bool on) { if (g_friend) g_friend->busy = on; }
@@ -221,6 +226,7 @@ uint64_t Id() { return g_friend ? g_friend->id : 0; }
 bool Deliver(uint64_t to, int channel, const void* data, size_t size) {
     Friend* f = Find(to);
     if (f) f->inbox.Push(g_self, channel, data, size);
+    if (f && f == g_friend && channel == kReliable) witness::Heard(data, size);
     return f || to <= kFriends || to >= ~uint64_t(kFriends);  // one that just left, too
 }
 bool Take(int channel, void* out, size_t capacity, uint32_t* size, uint64_t* from) {
@@ -310,7 +316,7 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
     f.world.Tick(now, f.peers, own, 0);
     const coop::CostumeEvent* costume = f.wears.object ? &f.wears : Heard(f);
     if (costume) f.world.ShareCostume(f.peers, *costume, now);
-    for (int i = 0; i < coop::kMaxPeers; ++i) if (f.peers.at(i).peer() == g_self) f.world.ShareGear(f.peers, f.world.gear(i), now);
+    for (int i = 0; i < coop::kMaxPeers; ++i) if (f.peers.at(i).peer() == g_self) f.world.ShareGear(f.peers, f.holds.unit ? f.holds : f.world.gear(i), now);
     if (own.flags & coop::Playing) Step(f, now, own.position);
     if (f.asks) StepScenes(f, now);
 }

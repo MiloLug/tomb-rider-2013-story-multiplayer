@@ -37,6 +37,7 @@ void FollowScenes();  // from now on it holds, starts and watches scenes by the 
 void EndScene();  // the scene it acts in is over
 // What it wears; without this the same as Lara. object 0: the same again.
 void Wear(const coop::CostumeEvent& costume);
+void Hold(const coop::GearEvent& gear);  // what hangs on it in a scene; unit 0: the same as on Lara again
 const coop::CostumeEvent* LaraWears();  // as it heard of her; nullptr before
 void Lock(bool on);  // its level script keeps it from walking
 void Struggle(bool on);  // as if it did: what it asks for then does not wait for the others

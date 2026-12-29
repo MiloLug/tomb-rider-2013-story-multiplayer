@@ -3,7 +3,7 @@ wait 1000
 show lara-dirt
 show lara-hidden
 mark
-note a material her own script swapped before the scene stays hers
+note a material her own script swapped before the scene is hers again after it; in it she shows what the friend shows
 own-swap 22 24
 expect +swapped = 1
 friend-joins
@@ -24,28 +24,30 @@ expect lara-hidden = 4160208915
 until actor-dirt > 39 1000
 expect +swapped = 1
 friend-swap 10831 0 1
-until +swapped = 2 2000
+wait 500
+expect +swapped = 1
 friend-swap 10831 0 0
-until +swapped = 1 2000
+until +swapped = 0 2000
 friend-swap -1 2 1
-until +swapped = 2 2000
+until +swapped = 1 2000
 note the friend's part 22 shows another one than her own script put there
 friend-swap -1 22 51
 wait 300
 expect +swapped = 1
 note another one that is not loaded here: her own shows meanwhile
 friend-swap -1 2 1
-until +swapped = 2 2000
+wait 500
+expect +swapped = 1
 friend-swap -1 2 -1
-until +swapped = 1 2000
+until +swapped = 0 2000
 note her clothes change while a material is lent: it must not be taken for hers
 friend-swap -1 2 1
-until +swapped = 2 2000
+until +swapped = 1 2000
 friend-scene-version 1
 until outfit-scene-version = 1 5000
 friend-scene-version 0
 until outfit-scene-version = 0 5000
-until +swapped = 2 2000
+until +swapped = 1 2000
 wait 2000
 note the friend falls silent: the looks stay to the end of the scene
 friend-leaves

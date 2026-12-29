@@ -1,0 +1,25 @@
+# Hair of another kind is loaded for a friend's scene and goes again, while Lara's and the friend's hair is drawn. The buffers
+# all simulated hair shares stay: without them the game crashes when it draws hair in that moment.
+wait 1000
+keep-loaded 1000
+friend-joins
+friend-at 60 0
+wait 1500
+friend-scene 2
+friend-hangs 3200 12
+until scene = 1 20000
+until gear-lent > 0 3000
+wait 1000
+friend-scene-ends
+until scene = 0 120000
+wait 6000
+friend-scene 0
+friend-hangs 3200 12
+until scene = 1 20000
+until gear-lent > 0 3000
+wait 1000
+friend-scene-ends
+until scene = 0 120000
+wait 6000
+expect hair-shared-lost = 0
+expect alive = 1

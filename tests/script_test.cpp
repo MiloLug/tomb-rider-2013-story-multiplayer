@@ -58,7 +58,9 @@ static void WrongScripts() {
     Refuses("level", "missing");
     Refuses("level AC_Forest", "not a level name");
     Refuses("level ac_forest.drm", "not a level name");
-    Refuses("level ac_forest 2", "too much");
+    Refuses("level ac_forest 2 3", "too much");
+    Refuses("level ac_forest there", "not a number");
+    Refuses("story ac_forest", "something is missing");
     char longest[120] = "level ";
     memset(longest + 6, 'a', kNoteLength);
     Refuses(longest, "not a level name");

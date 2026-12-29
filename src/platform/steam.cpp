@@ -149,7 +149,10 @@ int ListFriends(Friend* out, int max) {
 bool IsFriend(uint64_t id) { return SteamAPI_ISteamFriends_HasFriend(g_friends, id, kFriendFlagImmediate); }
 
 void Send(Channel channel, uint64_t to, const void* data, uint32_t size, bool reliable) {
-    SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, reliable ? kSendReliable : kSendUnreliable, int(channel));
+    static bool refused;
+    const bool sent = SteamAPI_ISteamNetworking_SendP2PPacket(g_networking, to, data, size, reliable ? kSendReliable : kSendUnreliable, int(channel));
+    if (reliable && sent == refused) Log(sent ? "steam: messages go out again" : "steam: a message that has to arrive was refused, %u bytes on channel %d", size, int(channel));
+    if (reliable) refused = !sent;
 }
 
 bool Read(Channel channel, uint64_t* from, void* buffer, uint32_t capacity, uint32_t* size) {

@@ -49,9 +49,24 @@ bool DropLeftover(uintptr_t scene) {
     fn::StopScene(Get<uint32_t>(scene + 4));
     return true;
 }
+// While eight streams run, sounds included, the engine stops one of them and puts the new one to sleep, for good.
+void DropAsleep(uintptr_t scene) {
+    constexpr uint32_t kAsleepMs = 500;
+    static uintptr_t asleep;
+    static uint32_t since;
+    const uintptr_t stream = StreamOf(scene);
+    if (!stream || StreamState(stream) != kStreamAsleep) { asleep = 0; return; }
+    const uint32_t now = GetTickCount();
+    if (stream != asleep) { asleep = stream; since = now; }
+    if (now - since < kAsleepMs) return;
+    Log("scenes: scene %u:%u found no free stream and is asked for again", Get<uint32_t>(scene + 8), Get<uint32_t>(scene));
+    fn::StopScene(Get<uint32_t>(scene + 4));
+    asleep = 0;
+}
 // Without `waits` it takes the place of a scene that plays or is about to.
 void Read(uintptr_t scene, bool waits) {
     DropLeftover(scene);
+    DropAsleep(scene);
     if (!StreamOf(scene)) fn::LoadScene(scene, waits);
 }
 // Another scene is loaded and not yet played, by a script that would find it gone.
@@ -64,7 +79,7 @@ bool OtherWaits() {
 bool CanPlay(uintptr_t handler, uint32_t now) {
     const scene_props::Question asks(Get<uint32_t>(g_forcedScene + 4));
     return SceneIsRead(handler) && StreamState(StreamOf(g_forcedScene)) == kStreamReady && fn::SceneCanPlay(handler) &&
-           scene_models::Ready(handler, now) && pieces::Ready(now) && clothes::Ready(now);
+           scene_models::Ready(handler, now) && pieces::Ready(now) && clothes::Ready(now) && scene_props::Ready(g_key, now);
 }
 // Except Lara and what she holds.
 template<class Visit> void EachActor(uintptr_t handler, Visit visit) {
@@ -76,11 +91,10 @@ template<class Visit> void EachActor(uintptr_t handler, Visit visit) {
 template<class Visit> void EachMissingActor(uintptr_t handler, Visit visit) {
     EachActor(handler, [&](int id, int i) { if (!FindInstance(uint32_t(id))) visit(id, i); });
 }
-// In a scene without her Lara stays where she is, and so does the ground around her.
+// Where a scene leaves the player free to walk, the ground stays as well.
 void PreparePieces(uintptr_t handler, uint32_t now) {
     if (!SceneIsRead(handler) || !g_watching) return;
-    const bool movesLara = fn::SceneMovesLara(handler);
-    pieces::Prepare(movesLara, g_starts, now);
+    pieces::Prepare(SceneTakesPlayer(handler), g_starts, now);
 }
 // The first frame creates the actors itself, but only from objects that are loaded.
 void LoadActors(uintptr_t handler) {
@@ -111,7 +125,9 @@ void AddSavedActors(uintptr_t handler) {
 }
 void EndForced(bool stop) {
     if (stop) {
-        Log("scenes: the forced start is given up");
+        const uintptr_t stream = StreamOf(g_forcedScene), current = SceneHandler(), other = current ? Get<uint32_t>(current + 4) : 0;
+        Log("scenes: the forced start is given up: stream %x state %d, current scene's stream %x state %d, its file read %d", unsigned(stream),
+            stream ? StreamState(stream) : -1, unsigned(other), other ? StreamState(other) : -1, SceneIsRead(current));
 #ifdef TRCOOP_AUTOTEST
         ++g_forcedStopped;
 #endif

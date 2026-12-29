@@ -1,0 +1,13 @@
+# The level's script removes its own bell as this scene brings another, and the friend's game never runs that script.
+wait 1000
+friend-joins
+story ma_puzzle 0
+expect story-ran = 1
+expect state-faults = 0
+watch 1
+expect mod-seen > 200
+expect mod-faults = 0
+watch 2
+expect mod-seen > 200
+expect mod-faults = 0
+friend-leaves

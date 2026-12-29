@@ -5,6 +5,7 @@
 #include <wchar.h>
 #include <windows.h>
 
+#include "features/hair.h"
 #include "features/items.h"
 #include "features/mesh_repair.h"
 #include "platform/log.h"
@@ -12,6 +13,7 @@
 #include "features/scenes.h"
 #ifdef TRCOOP_AUTOTEST
 #include "selftest/background.h"
+#include "selftest/crash.h"
 #include "selftest/selftest.h"
 #endif
 
@@ -102,11 +104,13 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
         LoadReal();
         LogOpen(module);
         mesh_repair::Install();
+        hair::Install();
         scenes::Install();
         items::Install();
 #ifdef TRCOOP_AUTOTEST
         selftest::Open(module);
         background::Install();
+        crash::Install();
 #endif
         const bool hooked = HookImport("steam_api.dll", "SteamAPI_RunCallbacks",
                                        reinterpret_cast<void*>(&TickedRunCallbacks),

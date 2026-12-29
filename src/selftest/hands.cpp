@@ -24,17 +24,6 @@ void TakeOrGive() {
     if (wanted != g_taken) TakeControls(Controller(), wanted);
     g_taken = wanted;
 }
-uintptr_t CameraComponent() {
-    const uintptr_t manager = Get<uint32_t>(Base() + at::kCameras);
-    return manager ? fn::CameraPart(manager, 0) : 0;
-}
-
-// A raised weapon and scenes have a camera of their own; the other one stands still meanwhile.
-uintptr_t DrawnCamera() {
-    const uintptr_t component = CameraComponent();
-    return component ? component + (Get<uint8_t>(component + 0xc91) ? 0x4c0 : 0x10) : 0;
-}
-
 }  // namespace
 
 float Wrap(float degrees) { return degrees - 360.f * floorf((degrees + 180.f) / 360.f); }

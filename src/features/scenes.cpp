@@ -7,9 +7,14 @@
 #include "engine/game.h"
 #include "engine/input.h"
 #include "platform/log.h"
+#include "features/attachments.h"
 #include "features/forced_scene.h"
 #include "features/lara_clothes.h"
 #include "features/level_pieces.h"
+#include "features/bystanders.h"
+#include "features/level_links.h"
+#include "features/level_ropes.h"
+#include "features/level_things.h"
 #include "features/npcs.h"
 #include "features/scene_input.h"
 #include "features/scene_effects.h"
@@ -101,6 +106,10 @@ void DropHeld() {
 
 void KeepReference(uintptr_t scene) { ++*reinterpret_cast<uint8_t*>(scene + 0xc); }
 
+#ifdef TRCOOP_AUTOTEST
+AskedFor g_asked;
+#endif
+
 void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
     const uintptr_t scene = Get<uint32_t>(reinterpret_cast<uintptr_t>(self));
     if (scene && g_registered && GetCurrentThreadId() == g_tickThread) {
@@ -115,6 +124,9 @@ void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
         if (!g_noScript) forced::MakeRoom(scene, loadIfNeeded);
         // Such a call fails at once when the scene is not loaded, and the script has to be told.
         const bool canFail = !loadIfNeeded && !fn::SceneStream(Get<uint32_t>(scene + 4));
+#ifdef TRCOOP_AUTOTEST
+        g_asked = {key, g_asked.times + 1, canFail};
+#endif
         const bool held = !canFail && g_callCount < coop::kHeldMax && g_gate.Ask(key, loading, in);
         Log("scenes: scene %u:%u asked for, %s", key.unit, key.cine, held ? "held" : "started");
         if (held) {
@@ -187,6 +199,11 @@ void CatchFall(const coop::SceneInput& in, bool taken, uintptr_t player) {
 #endif
 }
 
+int FrameOf(SceneKey scene) {
+    const uintptr_t handler = forced::Current(scene);
+    return handler && ScenePlays(handler) ? SceneFrame(handler) : 0;
+}
+
 // True when the friends were told that a scene plays.
 bool Carry(const coop::SceneOrders& o, uint32_t now) {
     for (size_t i = 0; i < o.releaseCount; ++i)
@@ -206,15 +223,18 @@ bool Carry(const coop::SceneOrders& o, uint32_t now) {
         const uintptr_t scene = fn::SceneReference(o.scene.unit, o.scene.cine);
         if (scene) forced::Begin(o.scene, scene, true, now);
     }
-    bool told = false, begins = false;
+    bool told = false, begins = false, fresh = false;
+    SceneKey begun;
     for (size_t i = 0; i < o.sendCount; ++i) {
         EventMessage m = o.send[i];
         const bool playing = m.type == EventType::scene && m.scene.phase == coop::ScenePhase::playing;
         told |= playing;
-        begins |= playing || (m.type == EventType::scene && m.scene.phase == coop::ScenePhase::start);
+        const bool starts = m.type == EventType::scene && m.scene.phase == coop::ScenePhase::start;
+        fresh |= starts;
+        if (playing || starts) { begins = true; begun = {m.scene.unit, m.scene.cine}; }
         g_world->SendToAll(*g_peers, m);
     }
-    if (begins) pieces::Send(*g_world, *g_peers, true);  // after the scene they are for
+    if (begins) pieces::Send(*g_world, *g_peers, begun, FrameOf(begun), true, fresh);
     return told;
 }
 
@@ -224,12 +244,11 @@ void __fastcall Update(Callback*, void*) {
     const coop::SceneInput in = Input(now);
     if (g_gap.Left(in.playing, now)) { DropHeld(); pieces::PlayStopped(); }
     if (in.playing) pieces::PlayGoesOn(now);
-    if (!g_gate.follows()) { scene_looks::ForgetFriends(); scene_picture::ForgetFriends(); scene_props::ForgetFriends(); scene_effects::ForgetFriends(); }
+    if (!g_gate.Hears()) { scene_looks::ForgetFriends(); scene_picture::ForgetFriends(); scene_props::ForgetFriends(); scene_effects::ForgetFriends(); level_things::ForgetFriends(); attachments::ForgetFriends(); level_ropes::ForgetFriends(); level_links::ForgetFriends(); bystanders::ForgetFriends(); }
     static coop::SceneOrders orders;
     g_gate.Update(in, orders);
     const bool told = Carry(orders, now);
-    if (in.playing && g_gate.acting() && !told) pieces::Send(*g_world, *g_peers, false);
-    pieces::Follow(g_gate.follows(), g_gate.scene());
+    pieces::Follow(g_gate.follows(), g_gate.scene(), g_gate.follows() ? FrameOf(g_gate.scene()) : 0);
     pieces::CorrectSave(in.playing);
     clothes::CorrectSave(in.playing);
     const SceneKey scene = g_gate.scene();
@@ -239,15 +258,30 @@ void __fastcall Update(Callback*, void*) {
     forced::Update(in, g_gate.follows(), g_gate.acting(), next);
     // Between two scenes of the friend the ground stays as it is.
     const bool between = !in.running && g_gate.mayGoOn(now);
-    pieces::Update(in, {forced::active() || between, forced::pending(), g_gate.follows() != 0});
+    const uintptr_t lent = in.playing ? forced::Playing(forced::Key()) : 0;
+    pieces::Update(in, {forced::active() || between, forced::pending(), g_gate.follows() != 0, lent && !fn::SceneMovesLara(lent)});
     // The script can ask for the next scene before this one is gone.
     static SceneKey acted;
     if (g_gate.acting() && (forced::Current(scene) || !forced::Current(acted))) acted = scene;
+    if (in.playing && g_gate.acting() && !told) pieces::Send(*g_world, *g_peers, acted, FrameOf(acted), false, false);
     scene_looks::Update(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told, g_gate.follows());
     SceneKey completed;
     if (forced::TakeCompleted(completed)) scene_gifts::Completed(completed);
     scene_gifts::Update(*g_world, *g_peers, {in.playing && !in.dead, in.playing && in.running && g_gate.acting() ? &acted : nullptr, forced::Shown()});
-    const uintptr_t lent = in.playing ? forced::Playing(forced::Key()) : 0;
+    level_links::Send(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
+    level_things::Send(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
+    level_ropes::Send(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
+    bystanders::Send(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
+    attachments::SendActors(*g_world, *g_peers, in.playing && g_gate.acting() ? &acted : nullptr, told);
+    // A friend whom the scene lets walk on stays in the own level.
+    const uintptr_t level = lent && !forced::pending() && SceneTakesPlayer(lent) ? lent : 0;
+    if (in.playing && g_gate.follows() && !level) level_things::Watch();
+    level_links::Update(level, forced::Key(), between);
+    level_things::Update(level, forced::Key(), g_gate.follows(), between);
+    for (int i = 0; i < coop::kMaxPeers; ++i) if (g_gate.follows() && g_peers->at(i).peer() == g_gate.follows()) attachments::Receive(g_world->gear(i));
+    level_ropes::Update(level, forced::Key(), between);
+    bystanders::Update(level, forced::Key(), g_gate.follows(), between);
+    attachments::AsTheirs(forced::pending() ? 0 : lent, forced::Key(), g_gate.follows(), between);
     if (lent && !forced::pending() && SceneTakesPlayer(lent)) {
         scene_picture::Show(forced::Key(), SceneFrame(lent));
         scene_effects::Show(forced::Key(), lent, in.paused);
@@ -286,7 +320,8 @@ void __fastcall Update(Callback*, void*) {
     }
     // in.position is from before a move.
     if (!orders.move) CatchFall(in, lent && SceneTakesPlayer(lent), player);
-    scene_input::Update(*g_world, *g_peers, now, lara, g_gate.watching() != 0, g_gate.acting());
+    // A tutorial that has stopped the world waits for her own key.
+    scene_input::Update(*g_world, *g_peers, now, lara, g_gate.watching() && !in.paused, g_gate.acting());
     // Watching, she goes where the acting player goes; in.position is from before a move.
     if (g_gate.watching() || orders.move || (in.running && !g_gate.loose())) g_wall.Reset();
     else if (!in.dead) HoldBack(lara, in.position);
@@ -320,6 +355,8 @@ bool Matches(const uint8_t* base) {
         {fn::SavedActor.rva, "\x55\x8b\xec\x56\x57\x8d\xb9\x4c\x21", 9},
         {fn::DropObject.rva, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b", 9},
         {fn::UnitWithId.rva, "\x55\x8b\xec\x56\x8b\x75\x08\xb8", 8},
+        {fn::UnitLoads.rva, "\x55\x8b\xec\xff\x75\x08\xe8\x55", 8},
+        {fn::LoadNeighbour.rva, "\x55\x8b\xec\x56\x8b\x35", 6},
         {fn::PieceManager.rva, "\xa1\x30", 2},
         {fn::ShowPiece.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x30\x43", 14},
         {fn::DropPiece.rva, "\x55\x8b\xec\x56\x8b\x75\x08\x57\x56\x8b\xf9\xe8\x20\x3f", 14},
@@ -347,7 +384,7 @@ bool Matches(const uint8_t* base) {
         {fn::RunTimedAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {fn::RunAlternateAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
-    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_props::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !scene_gifts::Matches(base) || !SameBytes(base, signatures)) return false;
+    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_props::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !scene_gifts::Matches(base) || !level_ropes::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
         if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
     return true;
@@ -355,8 +392,9 @@ bool Matches(const uint8_t* base) {
 
 void Install() {
     g_supported = Matches(reinterpret_cast<const uint8_t*>(Base()));
+    if (g_supported) g_supported = level_ropes::Install();
     for (const auto& s : kSlots) if (g_supported) g_supported = SwapSlot(s.slot, s.original, s.replacement);
-    if (g_supported) g_supported = scene_picture::Install() && scene_effects::Install() && scene_hair::Install() && scene_gifts::Install();
+    if (g_supported) g_supported = scene_picture::Install() && scene_effects::Install() && scene_hair::Install() && scene_gifts::Install() && pieces::Install();
     Log("scenes: %s", g_supported ? "known build, scene sharing on" : "unknown build, scene sharing off");
 }
 
@@ -375,7 +413,10 @@ void Publish(coop::World& world, const coop::Peers& peers, uint64_t self, const 
 void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     switch (e.type) {
     case EventType::scene:
-        if (e.scene.phase == coop::ScenePhase::start || e.scene.phase == coop::ScenePhase::playing) pieces::Begins(from, {e.scene.unit, e.scene.cine});
+        if (e.scene.phase == coop::ScenePhase::start) {
+            level_things::Begins(from, {e.scene.unit, e.scene.cine});
+            bystanders::Begins(from, {e.scene.unit, e.scene.cine});
+        }
         // It sends no more inputs, and what was pressed last would stay pressed while this game still shows its scenes.
         if (from == g_gate.watching() && e.scene.phase == coop::ScenePhase::ended) {
             EventMessage none{};
@@ -388,24 +429,52 @@ void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
     // Of any friend: a scene missed here may be joined later.
     case EventType::pieces: pieces::Receive(from, e.pieces); break;
     case EventType::looks:
-        if (from == g_gate.follows()) scene_looks::Receive(e.looks);
+        if (g_gate.Hears(from)) scene_looks::Receive(e.looks);
         break;
     case EventType::swaps:
-        if (from == g_gate.follows()) scene_looks::Receive(e.swaps);
+        if (g_gate.Hears(from)) scene_looks::Receive(e.swaps);
+        break;
+    case EventType::things:
+        if (g_gate.Hears(from)) level_things::Receive(e.things);
+        break;
+    case EventType::places:
+        if (g_gate.Hears(from)) level_things::Receive(e.places);
+        return;
+    case EventType::parts:
+        if (g_gate.Hears(from)) level_things::Receive(e.parts);
+        break;
+    case EventType::pose:
+        if (e.pose.id & coop::kGearPose) { attachments::Receive(from, e.pose); break; }
+        level_things::Receive(from, e.pose);  // said once, and who comes to the scene later needs it too
+        break;
+    case EventType::gear:
+        if (g_gate.Hears(from)) attachments::Receive(e.gear);
+        break;
+    case EventType::ropes:
+        if (g_gate.Hears(from)) level_ropes::Receive(e.ropes);
+        break;
+    case EventType::links:
+        if (g_gate.Hears(from)) level_links::Receive(e.links);
+        break;
+    case EventType::figure:
+        bystanders::Receive(from, e.figure);  // told as it goes, and who comes to the scene later needs it too
+        break;
+    case EventType::crowd:
+        if (g_gate.Hears(from)) bystanders::Receive(e.crowd);
         break;
     case EventType::skin:
-        if (from == g_gate.follows()) scene_looks::Receive(e.skin);
+        if (g_gate.Hears(from)) scene_looks::Receive(e.skin);
         break;
     case EventType::picture:
-        if (from == g_gate.follows()) scene_picture::Receive(e.picture);
+        if (g_gate.Hears(from)) scene_picture::Receive(e.picture);
         break;
     case EventType::props:
-        if (from == g_gate.follows()) scene_props::Receive(e.props);
+        if (g_gate.Hears(from)) scene_props::Receive(e.props);
         break;
     // Of any friend: it can come after this game has stopped following.
     case EventType::gift: scene_gifts::Receive(e.gift); break;
     case EventType::nodes:
-        if (from == g_gate.follows()) scene_effects::Receive(e.nodes);
+        if (g_gate.Hears(from)) scene_effects::Receive(e.nodes);
         break;
     case EventType::struggle:
     case EventType::input:
@@ -422,6 +491,7 @@ bool Busy() { return g_supported && InMove(LaraInstance()); }
 #ifdef TRCOOP_AUTOTEST
 coop::Cast Cast(coop::SceneKey key) { return CastOf(forced::Current(key)); }
 void Drop() { DropHeld(); }
+AskedFor Asked() { return g_asked; }
 int Caught() { return g_caught; }
 void Ask(uint32_t unit, uint32_t cine, How how) {
     uintptr_t scene = fn::SceneReference(unit, cine);

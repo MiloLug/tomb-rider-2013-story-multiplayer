@@ -101,7 +101,7 @@ The place is in the parent's own axes. The model's segment places are not turned
 
 ## How the game applies it (analysis)
 
-1. The script object starts the stream. Nothing moves until every actor has an instance or a loaded object (`0x117550`).
+1. The script object starts the stream. Nothing moves until every actor has an instance or a loaded object (`0x117550`). While eight streams run, sounds included, the game stops the least important one and leaves the new one in state 1 (`+0x88`), out of which nothing takes it (`0x2D6DD0`); it has to be stopped and asked for again (local: 49:1 right after 49:0).
 2. On the first frame (`0x118670`) missing actors are created, and for each actor a table is built from model segment to scene bone, by bone id (`0x1153a0`).
 3. Every frame (`0x113ef0`), for every segment: the scene's scale, rotation and place replace the model's own. A segment without a scene bone is not written: what it shows then was not looked at in the game. Segments past the animated count follow their parent.
 
@@ -162,6 +162,7 @@ A scene file moves actors only. Walls, crates and grass come from the level, and
 | Layers on, ready, in memory | unit `+0xd0`, `+0xd4`, `+0xd8`: pointers to 128 bits, bit = layer + 1, bit 0 is the part that is always there |
 | Unit data (level `+0x2c`; in the file the data resource with pointers at `0xdac` and `0xdbc`) | scenes: count `+0x74`, names `+0x80`. Layers: list `+0xdac` of `0x18` bytes (name, on by default `+4`), count `+0xdb4`. States: list `+0xdbc` of 8 bytes (state it builds on, action graph), count `+0xdc0` |
 | Placed data (level `+0x30`) | objects: count `+0x14`, list `+0x18`; place `+0x10`, object id `+0x50`, unique id `+0x58`, layer `+0xb8`. Meshes: count `+0xb0`, list `+0xb4`; matrix at 0, mesh id `+0x4c`, layer `+0xb0` |
+| Action graph in a file | counts of nodes and edges, then pointers to both. Node, 16 bytes: kind (`u16`), pointer to its values `+4`, made at all `+8` (0: switched off by the developers, the game leaves it out). Edge, 8 bytes: from, to, output, input |
 | Layer switch in an action graph | node type 425: unit (`u16`), layer (`+4`); input 0 on, 1 off, 3 load, 4 unload, 5 hide |
 | The same node in memory | run by `0x4afb10`: fired inputs `+0x14` as bits in that order, unit `+0x1c`, layer `+0x20` |
 | Engine calls on `0x322e90` | on `0x322790`, off `0x322ba0`, hide (stays in memory) `0x323060`; done in the next frame |
@@ -172,7 +173,20 @@ A checkpoint names a state, and the state's graph sets the layers for that point
 
 Scripts also switch layers of neighbouring units, and bit 0 of them.
 
+What is on in a level that began at a checkpoint (measured, runs of 2026-12-27): the layers that are on by default, then every switch a script made since, the state's graph among them. Nothing else changes them. So the pieces of the story can be checked without knowing a scene: `src/selftest/story.cpp` hears every switch and compares all loaded units.
+
+A level that is left for a checkpoint (`0x318b10` names it, then the level change of kind 2) begins in its state. A level change of kind 4 keeps the pieces of the story before it, which is how 5:0 came to miss a rock.
+
+An event of a script can have several outputs that lead to the same scene. In 49:2 output 0 of the man (he is there) and output 22 (he is shot) both do, and only 22 swaps his head for the wounded one. `tools/scene_story.py` takes the output that also changes looks.
+
 The mod does not use the states. The player who starts a scene sends the layers that are on in their game, of all loaded units, and the others show the same ones until the scene is over. The states stand in for that player in the self-test.
+
+Placed objects and what is drawn of them (local, runs of 2026-12-27 and 28):
+
+- The order of a unit's placed objects is that of its file, so a bit per object means the same in every game. Scripts remove, hide, make and move them.
+- Draw groups: `mesh component +0x20`, 64 bits, set = hidden. An object with a set of variants draws lots when it is made (`0x433c00`, `0x433c50`), so two games show different variants of the same crate until one is told.
+- Ropes and cables belong to no object: they are drawn from one point to another, with a thickness and a material.
+- 13 of 151 scene files name materials without naming all shader libraries those use. When the level that brought the library is dropped first, such a material keeps a pointer to freed memory, and the game crashes at `+0x234bc6`, `+0x234bc9` or `+0x229da3` as soon as it is drawn. See [the crash of 52:0](../progress/scene-library-crash.md).
 
 ### Actors that are placed nowhere (local)
 

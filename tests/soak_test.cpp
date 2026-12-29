@@ -105,9 +105,9 @@ struct Net {
     void Link2(int a, int b) { cut[a][b] = cut[b][a] = false; m[a].peers.Call(uint64_t(b + 1), now); }
 };
 static void SendLink(void* ctx, uint64_t to, const Packet& p) { auto* a = static_cast<Machine*>(ctx); a->net->Push(a->index, to, 7, &p, sizeof p); }
-static void SendWorld(void* ctx, uint64_t to, bool reliable, const void* data, size_t size) {
+static void SendWorld(void* ctx, uint64_t to, Lane lane, const void* data, size_t size) {
     auto* a = static_cast<Machine*>(ctx);
-    a->net->Push(a->index, to, reliable ? 9 : 10, data, size);
+    a->net->Push(a->index, to, lane == Lane::npcs ? 10 : 9, data, size);
 }
 Machine::Machine(Net* n, int i) : net(n), index(i), peers(SendLink, this), world(SendWorld, this), nextId(1000 * uint32_t(i + 1)) {
     world.SetSelf(uint64_t(i + 1));
@@ -177,8 +177,8 @@ void Machine::Scenes() {
     CHECK(net->now - aloneSince <= 2000);
     CHECK(net->now - watchedAlone <= 1000);
     const uint64_t actorId = gate.follows();
-    if (!actorId || net->m[actorId - 1].gate.follows() != uint64_t(index + 1)) facingSince = net->now;
-    CHECK(net->now - facingSince <= 1000);  // two who watch each other
+    if (!actorId || net->m[actorId - 1].gate.follows() != uint64_t(index + 1) || in.running) facingSince = net->now;
+    CHECK(net->now - facingSince <= 1000);  // two who wait for each other; each may be shown the scene of the other that it missed
 }
 
 static void Session(int players) {

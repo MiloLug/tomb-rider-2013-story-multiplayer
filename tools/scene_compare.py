@@ -137,7 +137,7 @@ def compare(archives, run):
     data = scene_dump.cine_stream(archives.read(archives.find('pc-w\\cinstream\\%s.mul' % run['name'])[0]))
     scene = scene_dump.read_header(data)
     # The frames of a sample's pose: around its own number, and around the one drawn before.
-    around = {(where, f): [range(f - LAG, f + 2)] + [range(b - 1, b + 2) for b in [run['before'].get((where, f), -1)] if 0 <= b < f - LAG]
+    around = {(where, f): [range(f - LAG, f + 2)] + [range(b - 1, b + 2) for b in [run['before'].get((where, f), -1)] if 0 <= b <= f - LAG]
               for where, f, _ in run['samples']}
     wanted = {0} | {f for spans in around.values() for span in spans for f in span}
     rows = {i: list(v) for i, v in enumerate(scene_dump.packets(scene, data)) if i in wanted}

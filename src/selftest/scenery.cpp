@@ -11,6 +11,7 @@
 #include "selftest/sceneprobe.h"
 #include "selftest/selftest.h"
 #include "selftest/stage.h"
+#include "selftest/story.h"
 
 namespace scenery {
 namespace {
@@ -20,7 +21,6 @@ using coop::LayerSet;
 using coop::SceneKey;
 using pieces::Kind;
 
-constexpr uint32_t kFired = 2;  // the message that runs a script node
 constexpr uint32_t kLoadMs = 10000, kOverMs = 1000, kSwitchMs = 500, kSpareMs = 30000;
 
 struct Entry { SceneKey key; LayerSet layers; bool hasLara; } g_list[200];
@@ -56,17 +56,12 @@ const char* g_problem;
 struct Ask { uint32_t unit; int layer; bool on; } g_asks[512];
 size_t g_askCount;
 
-void __fastcall OnPieceNode(void* node, void*, int message, void* data) {
-    struct { uint8_t inputs[8]; uint32_t unit; int layer; } n{};
-    if (message == int(kFired) && engine::Read(reinterpret_cast<uintptr_t>(node) + 0x14, n)) {
-        constexpr uint8_t kOnOffHide[] = {1, 2, 0x20};
-        for (const uint8_t bit : kOnOffHide) {
-            if (!(n.inputs[0] & bit) || g_askCount > sizeof g_asks / sizeof *g_asks) continue;
-            if (g_askCount < sizeof g_asks / sizeof *g_asks) g_asks[g_askCount] = {n.unit, n.layer, bit == 1};
-            ++g_askCount;
-        }
-    }
-    engine::fn::RunPiece(node, message, data);
+void Heard(uint32_t unit, int layer, bool on) {
+    story::Switched(unit, layer, on);
+    if (g_ownFixed && unit == g_ownUnit && layer < coop::kLayerMax) g_own.Set(layer, on);  // during a friend's scene too
+    if (g_askCount > sizeof g_asks / sizeof *g_asks) return;
+    if (g_askCount < sizeof g_asks / sizeof *g_asks) g_asks[g_askCount] = {unit, layer, on};
+    ++g_askCount;
 }
 
 void LoadList() {
@@ -207,7 +202,8 @@ void TakeAsks() {
         if (scene) {
             if (!a.on) g_shown.askedAt[a.layer + 1] = 0;
             else if (!g_shown.goal.Has(a.layer)) g_shown.askedAt[a.layer + 1] = stage::now | 1;
-            g_shown.goal.Set(a.layer, a.on);
+            const Entry* told = forced::active() ? Find(g_shown.key) : nullptr;
+            if (!told || !told->layers.bits[0]) g_shown.goal.Set(a.layer, a.on);  // else the pieces are those the friend told
         }
         if (a.unit == g_ownUnit && g_ownFixed && !(scene && g_shown.lent.Has(a.layer))) g_own.Set(a.layer, a.on);
     }
@@ -224,6 +220,7 @@ void Began(int frame) {
     const bool asked = g_part == Part::asked && g_shown.key == g_key;
     g_shown.ours = asked || forced::active();
     if (!g_shown.ours) { g_ownFixed = false; return; }
+    if (story::Clean() && !asked) return;  // the acting play was recorded, and witness.h compares with it
     g_ownFixed = true;
     if (g_early && g_shown.key == g_key) { g_early = false; return; }
     const Entry* e = Find(g_shown.key);
@@ -284,6 +281,8 @@ coop::EventMessage PiecesFor(SceneKey key) {
     coop::EventMessage m{};
     m.type = coop::EventType::pieces;
     const LayerSet scene = LayersOf(key);
+    m.pieces.unit = key.unit;
+    m.pieces.cine = key.cine;
     if (scene.bits[0]) m.pieces.units[m.pieces.count++] = {key.unit, scene};
     if (g_neighbour.unit != ~0u && g_neighbour.unit != key.unit) m.pieces.units[m.pieces.count++] = {g_neighbour.unit, g_neighbour.theirs};
     return m;
@@ -315,8 +314,7 @@ void Play(SceneKey key) { g_nextKey = key; g_next = true; g_again = g_early = fa
 bool Asked(uint32_t ms) { return (g_again || (!g_next && g_part != Part::loading)) && stage::now - g_askedAt >= ms; }
 
 void Tick() {
-    static const bool hears = engine::SwapSlot(engine::slot::kPiece, engine::fn::RunPiece.rva, reinterpret_cast<void*>(&OnPieceNode));
-    if (!hears) Broken("the game's code that switches level pieces is not as known");
+    pieces::heard = &Heard;
     static LayerSet before;
     LayerSet now{};
     if (pieces::ReadLayers(g_neighbour.unit, Kind::shown, now)) {

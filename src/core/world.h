@@ -60,7 +60,7 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
                   const HitMark* marks, NpcMessage& out);  // marks: kMarks of them, or nullptr
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces, picture, skin, nodes, props, gift };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces, picture, skin, nodes, props, gift, things, places, ropes, pose, crowd, parts, figure, links };
 enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
 struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed, number; };  // id: the deciding game's; number: see HitMark
 struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy lives in the sender's game
@@ -83,9 +83,9 @@ struct LayerSet {
 constexpr int kLayerMax = 127;
 // locked: the level's script keeps the sender from walking.
 struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; uint32_t locked; };
-// All units loaded in the sender's game. Replaces what it told before; sent ahead of the scene messages it belongs to.
+// The level pieces in all units loaded in the sender's game, at this frame of the scene; frame 0: as it begins.
 struct UnitPieces { uint32_t unit; LayerSet layers; };
-struct PiecesEvent { uint32_t count; UnitPieces units[kUnitMax]; };
+struct PiecesEvent { uint32_t unit, cine, count, frame; UnitPieces units[kUnitMax]; };
 // down: bit 0 held in the game controller, bit 1 requested on the device
 struct InputEntry { uint16_t action; uint16_t down; float analog; float direction[3]; };
 struct InputEvent { uint32_t count; InputEntry entries[kInputMax]; };
@@ -96,23 +96,28 @@ struct ReloadedEvent { uint32_t area, dropAge, age; };
 // The look of a scene's actor in the acting player's game. hidden: bit per draw group of the mesh; the bits mean the same
 // only on the same model of the same object.
 // skin: only valid with evenSkin, all bones alike. For Lara (kLaraLook) object is her costume's; her skin is in CostumeEvent.
-struct LookEntry { uint32_t id; uint16_t object, model; uint64_t hidden; uint8_t skin[2], evenSkin, reserved[5]; };
+// coloured: the game gave the actor's clothes colours by chance, 1/4096 each; else they are 0.
+struct LookEntry { uint32_t id; uint16_t object, model; uint64_t hidden; uint8_t skin[2], evenSkin, coloured, reserved[4]; uint16_t colours[4][3]; };
 constexpr uint32_t kLaraLook = INT32_MAX;
 // sceneVersion: the sender's Lara wears the version of her costume for scenes.
-struct LooksEvent { uint32_t unit, cine, count, sceneVersion; LookEntry entries[kLookMax]; };
+struct LooksEvent { uint32_t unit, cine; uint16_t count, sceneVersion; uint32_t frame; LookEntry entries[kLookMax]; };
 // Materials scripts have put in place of a mesh's own, by resource id, equal on every machine. count 0: none any more.
 struct SwapEntry { uint32_t id, from, to; };
-struct SwapsEvent { uint32_t unit, cine, count, reserved; SwapEntry entries[kSwapMax]; };
+struct SwapsEvent { uint32_t unit, cine, count, frame; SwapEntry entries[kSwapMax]; };
 // What the sender's Lara wears in play, also while a script has her in the version of it for scenes.
 // object: holds the mesh, equal on every machine, unlike the number of the outfit. state: how worn it is.
-// hidden: see LookEntry. skin: dirt, blood and water per bone, in two layers.
-struct CostumeEvent { uint32_t object, state; uint64_t hidden; uint8_t skin[kSkinBones][2]; };
+// hidden: see LookEntry. skin: dirt, blood and water per bone, in two layers. unit, cine, frame: of the scene she acts in, unit 0: none.
+struct CostumeEvent { uint32_t object, state; uint64_t hidden; uint16_t unit, cine; uint32_t frame; uint8_t skin[kSkinBones][2]; };
+bool SameList(const CostumeEvent& a, const CostumeEvent& b);  // but for the frame
 // A thing that hangs on the sender's Lara: a weapon, a tool, her hair. object, model, hidden: see LookEntry.
 // on: 0 for herself, else the number, from 1, of the earlier entry it hangs on, as an arrow on the bow.
+// nth: of the same object in the sender's list, from 0.
 // at: where on that, by: where on the thing. A link of kind bone goes by index, of kind marker by number or by place in the model's list.
+// unit, cine, frame: as in CostumeEvent. actor: of that scene, when it hangs on one instead of on Lara; without hair.
 enum class LinkKind : uint8_t { bone, marker, markerPlace };
-struct GearEntry { uint64_t hidden; uint16_t object, at, by; uint8_t model; LinkKind atKind, byKind; uint8_t on, reserved[6]; };
-struct GearEvent { uint32_t count, reserved; GearEntry entries[kGearMax]; };
+struct GearEntry { uint64_t hidden; uint16_t object, at, by; uint8_t model; LinkKind atKind, byKind; uint8_t on, nth, reserved[5]; };
+struct GearEvent { uint32_t count; uint16_t unit, cine; uint32_t frame, actor; GearEntry entries[kGearMax]; };
+bool SameList(const GearEvent& a, const GearEvent& b);  // but for the frame
 // Dirt and blood of a scene's actor per bone, when they differ from bone to bone. Bones mean the same only on the same object.
 struct SkinEvent { uint32_t unit, cine, id; uint16_t object, bones; uint8_t skin[kSkinBones][2]; };
 // How the sender's picture differs from the game's own: colour, blur, fog and the like. The engine keeps one block of values
@@ -149,6 +154,63 @@ struct PropsEvent { uint32_t unit, cine, count, reserved; PropEntry entries[kPro
 constexpr uint16_t kObjectiveFlags = 0xffff;
 constexpr uint32_t kGiftMost = 100000;
 struct GiftEvent { uint32_t unit, cine; NodeKey node; uint32_t amount; };
+// What the sender sees of the level itself: a bit per placed object of each loaded unit, then one per group of its ground, both in
+// the order of the level's file. Every unit begins a new word. People and the scene's actors are left to other messages.
+constexpr size_t kThingWords = 256;
+struct UnitThings { uint16_t unit, placed, groups, reserved; };
+constexpr uint32_t ThingWords(const UnitThings& u) { return (u.placed + 31u) / 32 + (u.groups + 31u) / 32; }
+struct ThingsEvent { uint32_t unit, cine, count, frame; UnitThings units[kUnitMax]; uint32_t seen[kThingWords]; };
+uint32_t WordsOf(const ThingsEvent& things);  // of `seen` that are used
+// Placed objects that are elsewhere than the level's file puts them.
+// roams 1: it goes where it likes, as a bird does; every game keeps its own. 2: it swings far on its place; its pose is not told on.
+struct ThingPlace { uint32_t id; float at[3], turn[3]; uint32_t roams; };
+constexpr size_t kPlaceMax = 96;
+struct PlacesEvent { uint32_t unit, cine, count, frame; ThingPlace places[kPlaceMax]; };
+// The draw groups their meshes hide, for those that hide any. Each game draws lots for them, so hundreds do, with few masks.
+// things: the id, and in the upper bits which of the masks. more: there were others that did not fit.
+constexpr size_t kPartsMax = 448, kPartsMasks = 64;
+constexpr uint32_t kPartsIdBits = 24;
+struct PartsEvent { uint32_t unit, cine; uint16_t count, more; uint32_t frame, masks[kPartsMasks][2], things[kPartsMax]; };
+void Hides(PartsEvent& parts, uint32_t id, uint64_t hidden);         // adds one
+bool HiddenOf(const PartsEvent& parts, uint32_t id, uint64_t& hidden);  // false when that is not known
+// How one of them holds its joints, each like animation::Bone, from where the level's file puts the thing.
+struct JointPlace { int16_t values[12]; };
+// How things sit on the bones of the scene's actors they hang on, where the engine keeps that from the moment of hanging.
+// holder: the actor, as the scene numbers them. at, by, kinds: as in GearEntry; by 0xffff: its own middle.
+struct HungThing { uint32_t id, holder; uint16_t at, by; LinkKind atKind, byKind; uint8_t reserved[2]; JointPlace place; };
+constexpr size_t kLinkMax = 96;
+struct LinksEvent { uint32_t unit, cine, count, frame; HungThing things[kLinkMax]; };
+constexpr size_t kJointMax = 40;
+struct PoseEvent { uint32_t unit, cine, id, frame, count; JointPlace joints[kJointMax]; };
+// The same event tells how a thing that hangs on somebody holds its joints, each from where its first one is: a pistol in its holster.
+// unit, cine and frame are 0 then. actor: 0 for Lara. nth: of the same object on the same body, from 0. 0: cannot be told.
+constexpr uint32_t kGearPose = 0x40000000;
+constexpr uint32_t GearPoseId(uint32_t actor, uint32_t object, uint32_t nth) { return actor < 1u << 17 && object < 1u << 12 && nth < 2 ? kGearPose | nth << 29 | actor << 12 | object : 0; }
+// The ropes and cables the sender's level shows. They are drawn from one point to another and are part of no object.
+// material: its resource id. length: of one turn of its texture.
+struct RopeEntry { float from[3], to[3], thick, length; uint32_t material; };
+constexpr size_t kRopeMax = 64;
+struct RopesEvent { uint32_t unit, cine, count, frame; RopeEntry ropes[kRopeMax]; };
+// The people and animals beside the actors that the acting player sees.
+// at: in steps of 4 units. tooMany: there were more than fit, and the list is empty.
+constexpr size_t kCrowdMax = 64, kCrowdHeader = 16;
+struct CrowdOne { uint16_t object, dead; int16_t at[3]; };
+struct CrowdEvent { uint32_t unit, cine; uint16_t count, tooMany; uint32_t frame; CrowdOne people[kCrowdMax]; };
+// One of them, near and in view, as the acting player sees him: 40 bones a message, like animation::Bone, from root.
+// id: of the instance in the sender's game. bones 0: he is not told of any longer. hidden: draw groups.
+constexpr int kFigureParts = 7;
+constexpr size_t kFigureHeader = 68;
+struct FigureEvent {
+    uint32_t unit, cine, frame, id;
+    uint16_t object, bones;
+    uint8_t model, part, dead, coloured;  // coloured: as of a LookEntry
+    uint32_t hidden[2];
+    uint16_t colours[4][3];
+    float root[3];
+    JointPlace joints[kJointMax];
+};
+constexpr int FigureParts(uint32_t bones) { return bones ? int((bones + kJointMax - 1) / kJointMax) : 1; }
+constexpr uint32_t JointsIn(const FigureEvent& f) { return f.part * kJointMax >= f.bones ? 0 : f.bones - f.part * kJointMax < kJointMax ? f.bones - f.part * uint32_t(kJointMax) : uint32_t(kJointMax); }
 struct EventMessage {
     uint32_t magic;
     uint8_t protocol;
@@ -174,13 +236,21 @@ struct EventMessage {
         NodesEvent nodes;
         PropsEvent props;
         GiftEvent gift;
+        ThingsEvent things;
+        PlacesEvent places;
+        RopesEvent ropes;
+        CrowdEvent crowd;
+        PoseEvent pose;
+        PartsEvent parts;
+        FigureEvent figure;
+        LinksEvent links;
     };
 };
 constexpr size_t kEventHeader = 8;
-constexpr size_t kLooksHeader = 16, kGearHeader = 8, kSwapsHeader = 16, kPiecesHeader = 4, kPictureHeader = 52, kSkinHeader = 16, kNodesHeader = 16, kPropsHeader = 16;
-static_assert(sizeof(CostumeEvent) == 16 + 2 * kSkinBones, "wire size; bump kProtocol on change");
+constexpr size_t kLooksHeader = 16, kGearHeader = 16, kSwapsHeader = 16, kPiecesHeader = 16, kPictureHeader = 52, kSkinHeader = 16, kNodesHeader = 16, kPropsHeader = 16, kThingsHeader = 16 + 8 * kUnitMax, kPlacesHeader = 16, kPartsHeader = 16 + 8 * kPartsMasks, kRopesHeader = 16, kLinksHeader = 16, kPoseHeader = 20;
+static_assert(sizeof(CostumeEvent) == 24 + 2 * kSkinBones, "wire size; bump kProtocol on change");
 static_assert(sizeof(GearEntry) == 24 && sizeof(GearEvent) == kGearHeader + 24 * kGearMax, "wire size; bump kProtocol on change");
-static_assert(sizeof(LookEntry) == 24 && sizeof(LooksEvent) == kLooksHeader + 24 * kLookMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(LookEntry) == 48 && sizeof(LooksEvent) == kLooksHeader + 48 * kLookMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(SwapEntry) == 12 && sizeof(SwapsEvent) == kSwapsHeader + 12 * kSwapMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(UnitPieces) == 20 && sizeof(PiecesEvent) == kPiecesHeader + 20 * kUnitMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(PictureEntry) == 16 && sizeof(PictureEvent) == kPictureHeader + 16 * kPictureMax, "wire size; bump kProtocol on change");
@@ -188,8 +258,16 @@ static_assert(sizeof(SkinEvent) == kSkinHeader + 2 * kSkinBones, "wire size; bum
 static_assert(sizeof(PropEntry) == 16 && sizeof(PropsEvent) == kPropsHeader + 16 * kPropMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(GiftEvent) == 24, "wire size; bump kProtocol on change");
 static_assert(sizeof(NodePlay) == 60 && sizeof(NodesEvent) == kNodesHeader + 60 * kPlayMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(ThingsEvent) == kThingsHeader + 4 * kThingWords, "wire size; bump kProtocol on change");
+static_assert(sizeof(ThingPlace) == 32 && sizeof(PlacesEvent) == kPlacesHeader + 32 * kPlaceMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(HungThing) == 40 && sizeof(LinksEvent) == kLinksHeader + 40 * kLinkMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(PartsEvent) == kPartsHeader + 4 * kPartsMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(RopeEntry) == 36 && sizeof(RopesEvent) == kRopesHeader + 36 * kRopeMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(CrowdOne) == 10 && sizeof(CrowdEvent) == kCrowdHeader + 10 * kCrowdMax, "wire size; bump kProtocol on change");
+static_assert(sizeof(FigureEvent) == kFigureHeader + 24 * kJointMax && kFigureParts * kJointMax >= kSkinBones, "wire size; bump kProtocol on change");
+static_assert(sizeof(JointPlace) == 24 && sizeof(PoseEvent) == kPoseHeader + 24 * kJointMax, "wire size; bump kProtocol on change");
 constexpr uint32_t kActionCount = 532, kTraitCount = 256, kStruggleStates = 11, kCostumeStates = 16;
-constexpr uint32_t kCostumeEveryMs = 500, kGearEveryMs = 100, kSkinEveryMs = 500;
+constexpr uint32_t kCostumeEveryMs = 500, kCostumeSceneMs = 100, kGearEveryMs = 100, kSkinEveryMs = 500;
 
 // Size of the message on the wire for its type, 0 for an unknown one.
 size_t EventSize(const EventMessage& message);
@@ -464,7 +542,9 @@ private:
 };
 constexpr uint32_t kInventoryWaitMs = 10000;
 
-using WorldSendFn = void (*)(void* ctx, uint64_t to, bool reliable, const void* data, size_t size);
+// sure: an event that has to arrive; lossy: one that the next makes up for, so it must not hold up the others; npcs: a list of enemies.
+enum class Lane : uint8_t { sure, lossy, npcs };
+using WorldSendFn = void (*)(void* ctx, uint64_t to, Lane lane, const void* data, size_t size);
 
 // Ties claims, book, deaths and items to the connected peers.
 class World {

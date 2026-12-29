@@ -27,6 +27,7 @@ static_assert(sizeof(Chunk) <= 1200, "Steam unreliable packet limit");
 
 bool Pack(const float* matrix, const float* origin, Bone& out);
 void Unpack(const Bone& bone, const float* origin, float* matrix);
+void Relative(const float* first, const float* matrix, float* out);  // seen from the first one, whose axes are at right angles
 bool Valid(const Frame& frame);
 // Eases a skeleton from pose to pose by turning its bones: averaging the matrices would shorten every bone that turns.
 class Smoother {

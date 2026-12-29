@@ -1,0 +1,33 @@
+# The friend has gone on to the next scene, and told its looks, before the first one has begun here: each shows its own.
+wait 1000
+mark
+friend-joins
+friend-at 0 0
+wait 1500
+friend-scene 2
+friend-actor-dirt 10
+friend-looks 10831 271 0x01481001 0x310e
+friend-looks -1 0 0xf7f7c013 0
+friend-bone-dirt 20 80 148
+friend-swap -1 2 1
+wait 200
+friend-scene 3
+friend-looks -1 0 0xf7f7c023 0
+expect scene = 0
+until scene-number = 2 30000
+until lara-hidden = 4160208915 2000
+until actor-hidden = 21499905 2000
+until +swapped = 1 2000
+until actor-bone-dirt > 79 2000
+until scene-number = 3 60000
+until lara-hidden = 4160208931 2000
+until +swapped = 0 2000
+friend-scene-ends
+friend-leaves
+until scene = 0 300000
+until +lara-hidden = 0 5000
+until lent-looks = 0 5000
+expect +swapped = 0
+until own-pieces = 1 20000
+until own-input = 1 10000
+expect alive = 1

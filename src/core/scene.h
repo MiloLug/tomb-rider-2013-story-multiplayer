@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <new>
 #include "core/world.h"
 
 // Decides when a requested scene starts: held while a friend who can come is too far, then started together with one
@@ -11,6 +12,7 @@ namespace coop {
 // Friends must be this close to each other: wide enough for four players who are solid to each other.
 constexpr float kSceneRadius = 170.f, kSceneSpotRange = 200.f;
 constexpr uint32_t kSceneSampleMs = 3000;  // a short lag must not count as "cannot come"
+constexpr uint32_t kSceneArriveMs = 500;  // a scene asked for this soon after play began opens the level: Lara may have no ground to wait on
 constexpr uint32_t kSceneChainMs = 2000, kSceneJoinMs = 3000, kSceneRepeatMs = 1000, kSceneSilentMs = 5000;
 constexpr uint32_t kSceneBeginMs = 15000, kSceneSettleMs = 1000;
 constexpr float kWallWidth = 1000.f, kWallHeight = 500.f;
@@ -24,6 +26,33 @@ constexpr uint32_t kRowGapMs = 600;  // from the end of a scene until the friend
 struct SceneKey {
     uint32_t unit, cine;
     bool operator==(const SceneKey& o) const { return unit == o.unit && cine == o.cine; }
+};
+// What a friend told of each scene: of the one shown here and of those they have gone on to since.
+template<class T> class PerScene {
+public:
+    T* Find(SceneKey key) {
+        for (Told& t : told_) if (t.used && t.key == key) return &t.what;
+        return nullptr;
+    }
+    const T* Find(SceneKey key) const { return const_cast<PerScene*>(this)->Find(key); }
+    // Empty when it is new; the scene told of the longest ago makes room.
+    T& Of(SceneKey key) {
+        if (T* found = Find(key)) return *found;
+        Told& t = told_[next_];
+        next_ = (next_ + 1) % kKept;
+        new (static_cast<void*>(&t.what)) T();  // too large for a temporary on the stack
+        t.key = key;
+        t.used = true;
+        return t.what;
+    }
+    void Drop(SceneKey key) { for (Told& t : told_) if (t.key == key) t.used = false; }
+    void Clear() { for (Told& t : told_) t.used = false; next_ = 0; }
+    template<class Visit> void Each(Visit visit) { for (Told& t : told_) if (t.used) visit(t.what); }
+
+private:
+    static constexpr size_t kKept = kRowMax + 1;
+    struct Told { SceneKey key; bool used; T what; } told_[kKept]{};
+    size_t next_ = 0;
 };
 struct SceneFriend {
     uint64_t id;       // 0: empty slot
@@ -146,7 +175,7 @@ private:
     uint64_t own_ = 0, changed_ = 0;
 };
 
-// Dirt and blood per bone, two values each, lent for a scene. A value the game writes meanwhile becomes the own one.
+// Dirt and blood per bone, two values each, lent for a scene. What is written meanwhile belongs to the scene.
 class SkinLoan {
 public:
     // now: the bone constants of the drawable, changed in place; the third and fourth value of a bone stay.
@@ -157,7 +186,7 @@ public:
 
 private:
     int bones_ = 0;
-    float own_[kSkinBones][2]{}, lent_[kSkinBones][2]{};
+    float own_[kSkinBones][2]{};
 };
 
 // The engine's record of one kind of picture values at one priority; the values follow it.
@@ -228,22 +257,45 @@ private:
 bool SamePlays(const NodesEvent& a, const NodesEvent& b);  // but for their ages
 inline bool SameList(const PictureEvent& a, const PictureEvent& b) { return SamePicture(a, b); }
 inline bool SameList(const NodesEvent& a, const NodesEvent& b) { return SamePlays(a, b); }
+bool SameList(const LooksEvent& a, const LooksEvent& b);
+bool SameList(const SwapsEvent& a, const SwapsEvent& b);
+bool SameList(const ThingsEvent& a, const ThingsEvent& b);
+bool SameList(const PlacesEvent& a, const PlacesEvent& b);
+bool SameList(const PartsEvent& a, const PartsEvent& b);
+bool SameList(const PiecesEvent& a, const PiecesEvent& b);
+bool SameList(const LinksEvent& a, const LinksEvent& b);
+bool SameList(const RopesEvent& a, const RopesEvent& b);  // what swings on a rope moves its end
+
+bool SameList(const CrowdEvent& a, const CrowdEvent& b);  // a few steps do not count
+// Whom the other list lacks: each of theirs is the nearest one of its kind here.
+void SurplusIn(const CrowdOne* own, size_t count, const CrowdEvent& theirs, bool* surplus);
+
+// Finds each of the ropes among the others. at: index there, kNoRope for none.
+constexpr uint8_t kNoRope = 0xff;
+void MatchRopes(const RopeEntry* ropes, size_t count, const RopeEntry* others, size_t otherCount, uint8_t* at);
+
+// A switch of the level that stands as in the acting player's game while their scene shows.
+class SwitchLoan {
+public:
+    SwitchLoan(bool own = false) : own_(own), lent_(own) {}
+    // now: how it stands. What it is to be set to. A change nobody asked for came from the own script, and is what goes back.
+    bool Lend(bool now, bool theirs) { Heed(now); return lent_ = theirs; }
+    bool Return(bool now) { Heed(now); return own_; }
+    bool own() const { return own_; }
+private:
+    void Heed(bool now) { if (now != lent_) own_ = lent_ = now; }
+    bool own_, lent_;
+};
 
 // What the acting player's game told of a scene, held back until the own copy of the scene has come to the same frame.
-template<class List> class SceneQueue {
+// kMax: a friend whose game loads or stops for a tutorial is seconds behind.
+template<class List, size_t kMax = 128> class SceneQueue {
 public:
     void Add(const List& list, uint32_t now) {
-        const SceneKey key{list.unit, list.cine};
-        Lane* lane = Find(key);
-        if (!lane) {
-            lane = &lanes_[1 - latest_];  // the next scene is told while this one still shows
-            *lane = {};
-            lane->key = key;
-            lane->used = true;
-        }
-        latest_ = int(lane - lanes_);
+        Lane* lane = &lanes_.Of({list.unit, list.cine});
         lane->heard = true;
         lane->heardAt = now;
+        lane->heardNext = int(list.frame) + 1;
         if (lane->count && list.frame < lane->waiting[lane->count - 1].frame) lane->count = 0;  // the scene began again
         const List* last = lane->count ? &lane->waiting[lane->count - 1] : lane->shows ? &lane->shown : nullptr;
         if (last && SameList(*last, list)) return;
@@ -252,7 +304,7 @@ public:
     }
     // The one that counts at this frame, nullptr before the first.
     const List* At(SceneKey key, int frame, uint32_t now) {
-        Lane* lane = Find(key);
+        Lane* lane = lanes_.Find(key);
         if (!lane) return nullptr;
         size_t due = 0;
         while (due < lane->count && int(lane->waiting[due].frame) <= frame) ++due;
@@ -265,27 +317,43 @@ public:
         }
         return lane->shows ? &lane->shown : nullptr;
     }
+    // The same, but before the first the first one: for what the scene must not begin without.
+    const List* Soonest(SceneKey key, int frame, uint32_t now) {
+        const List* due = At(key, frame, now);
+        const Lane* lane = due ? nullptr : lanes_.Find(key);
+        return lane && lane->count ? &lane->waiting[0] : due;
+    }
     // The friend still tells of this scene.
-    bool fresh(SceneKey key, uint32_t now) const { const Lane* lane = Find(key); return lane && lane->heard && now - lane->heardAt < kPictureFreshMs; }
-    uint32_t since(SceneKey key) const { const Lane* lane = Find(key); return lane ? lane->since : 0; }  // when At last changed
-    void Forget() { for (Lane& lane : lanes_) lane.heard = false; }  // no more to come from this friend
-    void Clear(SceneKey key) { if (Lane* lane = Find(key)) *lane = {}; }
+    bool fresh(SceneKey key, uint32_t now) const { const Lane* lane = lanes_.Find(key); return lane && lane->heard && now - lane->heardAt < kPictureFreshMs; }
+    uint32_t since(SceneKey key) const { const Lane* lane = lanes_.Find(key); return lane ? lane->since : 0; }  // when At last changed
+    // How far their copy had come at the last word, -1 before the first. While their world stands still the own one gets ahead.
+    int heardFrame(SceneKey key) const { const Lane* lane = lanes_.Find(key); return lane ? lane->heardNext - 1 : -1; }
+    void Forget() { lanes_.Each([](Lane& lane) { lane.heard = false; }); }  // no more to come from this friend
+    void Clear(SceneKey key) { lanes_.Drop(key); }
+    void Clear() { lanes_.Clear(); }
 
 private:
-    static constexpr size_t kMax = 16;
     struct Lane {
         List waiting[kMax]{}, shown{};
         size_t count = 0;
-        SceneKey key{};
-        bool used = false, shows = false, heard = false;
+        bool shows = false, heard = false;
         uint32_t heardAt = 0, since = 0;
-    } lanes_[2];
-    int latest_ = 0;
-    const Lane* Find(SceneKey key) const {
-        for (const Lane& lane : lanes_) if (lane.used && lane.key == key) return &lane;
-        return nullptr;
-    }
-    Lane* Find(SceneKey key) { return const_cast<Lane*>(const_cast<const SceneQueue*>(this)->Find(key)); }
+        int heardNext = 0;  // the frame after the last one heard of
+    };
+    PerScene<Lane> lanes_;
+};
+// Which things of the level appeared or went in the own game while the scene plays. The acting player's list may not say so yet.
+class OwnChanges {
+public:
+    void Begin() { began_ = false; }
+    void See(const uint32_t (&seen)[kThingWords], int frame);
+    // Their list counts for this thing.
+    bool Known(uint32_t bit, int frame, int heardFrame) const { return !at_[bit] || (frame >= at_[bit] + kFrames && heardFrame >= at_[bit] + kFrames); }
+private:
+    static constexpr int kFrames = 6;  // the lists of both games are read ten times a second
+    bool began_ = false;
+    uint32_t seen_[kThingWords]{};
+    int at_[kThingWords * 32]{};  // the frame, 0 for never
 };
 using PictureQueue = SceneQueue<PictureEvent>;
 
@@ -369,6 +437,7 @@ private:
     Saved saved_{};
 };
 
+constexpr uint32_t kHeedMs = 500;
 // The friend's level pieces during a scene this game would not play by itself, and the own ones back afterwards.
 class LayerLoan {
 public:
@@ -381,7 +450,7 @@ public:
         goal_ = theirs;
         return true;
     }
-    void Return() { returning_ = true; goal_ = own_; }
+    void Return() { returning_ = true; goal_ = own_; heeded_ = {}; }
     void Drop() { *this = LayerLoan(); }
     // Calls visit(layer, Do) once for each change still to be ordered; without `off` only for pieces to add, so that a
     // floor never goes before the other one is there.
@@ -389,7 +458,7 @@ public:
     template<class Visit> int Orders(Visit visit, bool off = true, int most = kLayerMax) {
         int ordered = 0;
         for (int k = -1; active_ && k < count_ && ordered < most; ++k) {
-            if (goal_.Has(k) == asked_.Has(k)) continue;
+            if (goal_.Has(k) == asked_.Has(k) || heeded_.Has(k)) continue;
             const bool on = goal_.Has(k);
             if (!on && !off) continue;
             asked_.Set(k, on);
@@ -400,6 +469,10 @@ public:
         return ordered;
     }
     bool Ordered() const;  // nothing is due
+    // The own story switched a piece: it is the own state from now on, and while the scene shows the friend's comes back.
+    // That waits, because the same script may run in the friend's game a moment later.
+    void Heed(int layer, bool on, uint32_t now);
+    void GoOn(uint32_t now) { if (now - heededAt_ > kHeedMs) heeded_ = {}; }  // every frame, before Orders
     // Orders again what the level does not show as asked.
     void Repeat(const LayerSet& shown);
     // Every piece to add is there.
@@ -421,7 +494,8 @@ private:
     bool active_ = false, returning_ = false;
     uint32_t unit_ = 0;
     int count_ = 0;
-    LayerSet own_{}, loaded_{}, goal_{}, asked_{}, touched_{};
+    LayerSet own_{}, loaded_{}, goal_{}, asked_{}, touched_{}, heeded_{};
+    uint32_t heededAt_ = 0;
     LayerSet saved_[3]{};  // shown, ready, loaded
 };
 
@@ -450,6 +524,9 @@ public:
     // The friend's scene is over here, and the friend may be going on to another.
     bool mayGoOn(uint32_t now) const { return actor_ && started_ && shown_ && !overDue_ && !elsewhere_ && !last_.running && now - runningAt_ < kRowGapMs; }
     uint64_t watching() const { return loose_ ? 0 : actor_; }  // the same while that takes the controls
+    // What this friend tells of a scene is of use, now or once she is free.
+    bool Hears(uint64_t peer) const { return peer && peer == (actor_ ? actor_ : missedCount_ ? missed_[0].peer : 0); }
+    bool Hears() const { return actor_ || missedCount_; }
     bool loose() const { return loose_; }  // the scene leaves the player free to walk
     // A friend's held request the local player should walk to.
     bool Invited(uint64_t* from) const;
@@ -459,9 +536,9 @@ private:
     struct Request { uint64_t peer; SceneKey key; bool active; uint32_t at; };
     struct Heard { uint64_t peer; uint32_t at; };  // told of a scene that plays there
     struct Played { uint64_t peer; SceneKey key; };
-    struct Missed { uint64_t peer; SceneKey key; };
     // plays: begun there, no longer gathering. gather: the friend has walked since the scene before.
     struct Next { SceneKey key; float to[3]; bool plays, gather, locked; };
+    struct Missed { uint64_t peer; Next scene; bool over; };
     bool CanCome(const SceneFriend& who, SceneKey key) const;
     bool HasPlayed(uint64_t peer, SceneKey key) const;
     void MarkPlayed(uint64_t peer, SceneKey key);
@@ -474,7 +551,11 @@ private:
     bool InScene(uint64_t peer, uint32_t now) const;
     void HearScene(uint64_t peer, bool plays, uint32_t now);
     void Follow(uint64_t from, const Next& scene, uint32_t now);
-    void Miss(uint64_t peer, SceneKey key);
+    void Miss(uint64_t peer, const Next& scene);
+    static Next StartOf(const SceneEvent& e);
+    Missed* MissedOf(uint64_t peer, SceneKey key);
+    bool Free() const { return !engaged() && !gathering_ && last_.playing && !last_.dead && !last_.busy; }
+    void ShowMissed(uint64_t peer, uint32_t now);
     void Forget(uint64_t peer);
     void Forget(uint64_t peer, SceneKey key);
     size_t InRow(SceneKey key) const;
@@ -497,6 +578,9 @@ private:
     size_t playedNext_ = 0;
     // Acting: from the start message until the sequence is over.
     bool gathering_ = false, acting_ = false, ran_ = false, startDue_ = false;
+    bool away_ = false, arrived_ = false;  // play has stopped, and begun again, as Update saw it
+    uint32_t arrivedAt_ = 0;
+    bool arriving_ = false;  // the scene was asked for before play began here
     SceneKey scene_{};
     Cast cast_ = Cast::unread;
     bool loose_ = false, sentLocked_ = false;
@@ -516,7 +600,8 @@ private:
     bool gone_ = false, theirsLocked_ = false;
     Next row_[kRowMax]{};  // scenes the friend has gone on to; scene_ is still shown here
     size_t rowCount_ = 0;
-    Missed missed_[kMaxPeers]{};  // starts that came while she could not follow
+    Missed missed_[kMaxPeers * (kRowMax + 1)]{};  // scenes that began while she could not follow, in this order; she is owed them
+    size_t missedCount_ = 0;
 };
 
 }  // namespace coop

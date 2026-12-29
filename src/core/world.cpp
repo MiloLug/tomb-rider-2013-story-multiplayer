@@ -75,6 +75,33 @@ bool DecodeNpcs(const void* data, size_t size, NpcMessage& out) {
     return true;
 }
 
+static uint32_t PartsId(uint32_t thing) { return thing & ((1u << kPartsIdBits) - 1); }
+void Hides(PartsEvent& parts, uint32_t id, uint64_t hidden) {
+    const uint32_t low = uint32_t(hidden), high = uint32_t(hidden >> 32);
+    uint32_t mask = 0;
+    while (mask < kPartsMasks && (parts.masks[mask][0] | parts.masks[mask][1]) && !(parts.masks[mask][0] == low && parts.masks[mask][1] == high)) ++mask;
+    for (size_t i = 0; i < parts.count; ++i) if (PartsId(parts.things[i]) == id) return;
+    if (!id || !hidden) return;
+    if (mask == kPartsMasks || parts.count == kPartsMax || id >> kPartsIdBits) { parts.more = 1; return; }
+    parts.masks[mask][0] = low;
+    parts.masks[mask][1] = high;
+    parts.things[parts.count++] = mask << kPartsIdBits | id;
+}
+bool HiddenOf(const PartsEvent& parts, uint32_t id, uint64_t& hidden) {
+    hidden = 0;
+    for (size_t i = 0; i < parts.count; ++i) if (PartsId(parts.things[i]) == id) {
+        const uint32_t* mask = parts.masks[parts.things[i] >> kPartsIdBits];
+        hidden = mask[0] | uint64_t(mask[1]) << 32;
+        return true;
+    }
+    return parts.unit && !parts.more;
+}
+uint32_t WordsOf(const ThingsEvent& things) {
+    uint32_t words = 0;
+    for (const UnitThings& u : things.units) words += ThingWords(u);
+    return words;
+}
+
 size_t EventSize(const EventMessage& m) {
     switch (m.type) {
     case EventType::damage: return kEventHeader + sizeof m.damage;
@@ -94,6 +121,14 @@ size_t EventSize(const EventMessage& m) {
     case EventType::skin: return m.skin.bones <= kSkinBones ? kEventHeader + kSkinHeader + m.skin.bones * sizeof *m.skin.skin : 0;
     case EventType::nodes: return m.nodes.count <= kPlayMax ? kEventHeader + kNodesHeader + m.nodes.count * sizeof(NodePlay) : 0;
     case EventType::gift: return kEventHeader + sizeof m.gift;
+    case EventType::places: return m.places.count <= kPlaceMax ? kEventHeader + kPlacesHeader + m.places.count * sizeof(ThingPlace) : 0;
+    case EventType::parts: return m.parts.count <= kPartsMax ? kEventHeader + kPartsHeader + m.parts.count * sizeof *m.parts.things : 0;
+    case EventType::pose: return m.pose.count <= kJointMax ? kEventHeader + kPoseHeader + m.pose.count * sizeof(JointPlace) : 0;
+    case EventType::figure: return m.figure.bones <= kSkinBones ? kEventHeader + kFigureHeader + JointsIn(m.figure) * sizeof(JointPlace) : 0;
+    case EventType::crowd: return m.crowd.count <= kCrowdMax ? kEventHeader + kCrowdHeader + m.crowd.count * sizeof(CrowdOne) : 0;
+    case EventType::links: return m.links.count <= kLinkMax ? kEventHeader + kLinksHeader + m.links.count * sizeof(HungThing) : 0;
+    case EventType::ropes: return m.ropes.count <= kRopeMax ? kEventHeader + kRopesHeader + m.ropes.count * sizeof(RopeEntry) : 0;
+    case EventType::things: { const uint32_t words = WordsOf(m.things); return words <= kThingWords ? kEventHeader + kThingsHeader + words * 4 : 0; }
     case EventType::props: return m.props.count <= kPropMax ? kEventHeader + kPropsHeader + m.props.count * sizeof(PropEntry) : 0;
     case EventType::picture: return m.picture.count <= kPictureMax ? kEventHeader + kPictureHeader + m.picture.count * sizeof(PictureEntry) : 0;
     }
@@ -124,7 +159,7 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
         return out.damage.id && out.damage.id <= INT_MAX && out.damage.amount >= 0 && out.damage.amount <= 10000000 &&
                out.damage.killed <= 1 && (out.damage.amount || out.damage.killed);
     case EventType::alive: return out.alive.id && out.alive.id <= INT_MAX;
-    case EventType::costume: return out.costume.object && out.costume.object <= 0xffff && out.costume.state < kCostumeStates;
+    case EventType::costume: return out.costume.object && out.costume.object <= 0xffff && out.costume.state < kCostumeStates && out.costume.frame <= INT_MAX;
     case EventType::gear:
         for (size_t i = 0; i < out.gear.count; ++i) {
             const GearEntry& e = out.gear.entries[i];
@@ -132,7 +167,7 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
                 e.byKind > LinkKind::markerPlace || e.on > i) return false;
             for (const uint8_t r : e.reserved) if (r) return false;
         }
-        return !out.gear.reserved;
+        return out.gear.actor <= (out.gear.unit ? uint32_t(INT_MAX) : 0) && out.gear.frame <= INT_MAX;
     case EventType::death:
         return out.death.id && out.death.id <= INT_MAX && out.death.object && out.death.object <= 0xffff && out.death.area &&
                out.death.again <= 1 && out.death.open <= 1 && Finite(out.death.position, 3, kFar);
@@ -153,17 +188,61 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
     case EventType::looks:
         for (size_t i = 0; i < out.looks.count; ++i) {
             const LookEntry& e = out.looks.entries[i];
-            if (e.id > INT_MAX || !e.object || e.evenSkin > 1) return false;
+            if (e.id > INT_MAX || !e.object || e.evenSkin > 1 || e.coloured > 1) return false;
             for (const uint8_t r : e.reserved) if (r) return false;
         }
-        return out.looks.count && out.looks.unit <= 0xffff && out.looks.cine <= 0xffff && out.looks.sceneVersion <= 1;
+        return out.looks.count && out.looks.unit <= 0xffff && out.looks.cine <= 0xffff && out.looks.sceneVersion <= 1 && out.looks.frame <= INT_MAX;
     case EventType::swaps:
         for (size_t i = 0; i < out.swaps.count; ++i) {
             const SwapEntry& e = out.swaps.entries[i];
             if (e.id > INT_MAX || !e.from || !e.to || e.from == e.to) return false;
             for (size_t k = 0; k < i; ++k) if (out.swaps.entries[k].id == e.id && out.swaps.entries[k].from == e.from) return false;
         }
-        return out.swaps.unit <= 0xffff && out.swaps.cine <= 0xffff && !out.swaps.reserved;
+        return out.swaps.unit <= 0xffff && out.swaps.cine <= 0xffff && out.swaps.frame <= INT_MAX;
+    case EventType::things:
+        if (out.things.count > kUnitMax) return false;
+        for (size_t i = 0; i < kUnitMax; ++i) {
+            const UnitThings& u = out.things.units[i];
+            if (u.reserved || (i >= out.things.count && (u.unit || u.placed || u.groups))) return false;
+            for (size_t k = 0; k < i && i < out.things.count; ++k) if (out.things.units[k].unit == u.unit) return false;
+        }
+        return out.things.count && out.things.unit <= 0xffff && out.things.cine <= 0xffff && out.things.frame <= INT_MAX;
+    case EventType::places:
+        for (size_t i = 0; i < out.places.count; ++i) {
+            const ThingPlace& p = out.places.places[i];
+            if (!p.id || p.id > INT_MAX || p.roams > 2 || !Finite(p.at, 3, kPlayFar) || !Finite(p.turn, 3, kPlayFar)) return false;
+            for (size_t k = 0; k < i; ++k) if (out.places.places[k].id == p.id) return false;
+        }
+        return out.places.unit <= 0xffff && out.places.cine <= 0xffff && out.places.frame <= INT_MAX;
+    case EventType::parts:
+        for (size_t i = 0; i < out.parts.count; ++i) {
+            const uint32_t thing = out.parts.things[i], *mask = thing >> kPartsIdBits < kPartsMasks ? out.parts.masks[thing >> kPartsIdBits] : nullptr;
+            if (!(thing << (32 - kPartsIdBits)) || !mask || !(mask[0] | mask[1])) return false;
+            for (size_t k = 0; k < i; ++k) if (!((out.parts.things[k] ^ thing) << (32 - kPartsIdBits))) return false;
+        }
+        return out.parts.more <= 1 && out.parts.unit <= 0xffff && out.parts.cine <= 0xffff && out.parts.frame <= INT_MAX;
+    case EventType::links:
+        for (size_t i = 0; i < out.links.count; ++i) {
+            const HungThing& t = out.links.things[i];
+            if (!t.id || t.id > INT_MAX || !t.holder || t.holder > INT_MAX || t.at > INT16_MAX || (t.by > INT16_MAX && t.by != 0xffff) ||
+                t.atKind > LinkKind::markerPlace || t.byKind > LinkKind::markerPlace || t.reserved[0] || t.reserved[1]) return false;
+            for (size_t k = 0; k < i; ++k) if (out.links.things[k].id == t.id) return false;
+        }
+        return out.links.unit <= 0xffff && out.links.cine <= 0xffff && out.links.frame <= INT_MAX;
+    case EventType::ropes:
+        for (size_t i = 0; i < out.ropes.count; ++i) {
+            const RopeEntry& r = out.ropes.ropes[i];
+            if (!Finite(r.from, 3, kPlayFar) || !Finite(r.to, 3, kPlayFar) || !Finite(&r.thick, 2, kPlayFar) || r.thick <= 0 || r.length <= 0) return false;
+        }
+        return out.ropes.unit <= 0xffff && out.ropes.cine <= 0xffff && out.ropes.frame <= INT_MAX;
+    case EventType::crowd:
+        for (uint32_t i = 0; i < out.crowd.count; ++i) if (!out.crowd.people[i].object || out.crowd.people[i].dead > 1) return false;
+        return out.crowd.tooMany <= 1 && !(out.crowd.tooMany && out.crowd.count) && out.crowd.unit <= 0xffff && out.crowd.cine <= 0xffff && out.crowd.frame <= INT_MAX;
+    case EventType::figure: {
+        const FigureEvent& f = out.figure;
+        return f.unit <= 0xffff && f.cine <= 0xffff && f.frame <= INT_MAX && f.id && f.id <= INT_MAX && f.object && f.bones != 1 && f.part < FigureParts(f.bones) && f.dead <= 1 && f.coloured <= 1 && Finite(f.root, 3, kPlayFar);
+    }
+    case EventType::pose: return out.pose.unit <= 0xffff && out.pose.cine <= 0xffff && out.pose.id && out.pose.id <= INT_MAX && out.pose.frame <= INT_MAX && out.pose.count >= 2;
     case EventType::skin:
         return out.skin.unit <= 0xffff && out.skin.cine <= 0xffff && out.skin.id <= INT_MAX && out.skin.id != kLaraLook && out.skin.object && out.skin.bones;
     case EventType::nodes:
@@ -212,7 +291,7 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
             if (u.unit > 0xffff) return false;
             for (size_t k = 0; k < i; ++k) if (out.pieces.units[k].unit == u.unit) return false;
         }
-        return true;
+        return out.pieces.unit <= 0xffff && out.pieces.cine <= 0xffff && out.pieces.frame <= INT_MAX;
     }
     return false;
 }
@@ -1036,7 +1115,7 @@ void World::SetSelf(uint64_t self) {
 }
 
 void World::Send(uint64_t to, EventMessage& message) {
-    if (const size_t bytes = EncodeEvent(message)) send_(ctx_, to, true, &message, bytes);
+    if (const size_t bytes = EncodeEvent(message)) send_(ctx_, to, message.type == EventType::figure && message.figure.bones ? Lane::lossy : Lane::sure, &message, bytes);
 }
 
 void World::SendToAll(const Peers& peers, EventMessage& message) {
@@ -1060,8 +1139,11 @@ void World::ShareTrait(const Peers& peers, uint32_t id) {
     SendToAll(peers, m);
 }
 
+bool SameList(const CostumeEvent& a, const CostumeEvent& b) {
+    return a.object == b.object && a.state == b.state && a.hidden == b.hidden && a.unit == b.unit && a.cine == b.cine && !memcmp(a.skin, b.skin, sizeof a.skin);
+}
 void World::ShareCostume(const Peers& peers, const CostumeEvent& costume, uint32_t now) {
-    if (!memcmp(&costume, &costume_, sizeof costume) || (costume_.object && now - costumeAt_ < kCostumeEveryMs)) return;
+    if (SameList(costume, costume_) || (costume_.object && now - costumeAt_ < (costume.unit ? kCostumeSceneMs : kCostumeEveryMs))) return;
     costume_ = costume;
     costumeAt_ = now;
     EventMessage m{};
@@ -1070,8 +1152,11 @@ void World::ShareCostume(const Peers& peers, const CostumeEvent& costume, uint32
     SendToAll(peers, m);
 }
 
+bool SameList(const GearEvent& a, const GearEvent& b) {
+    return a.count == b.count && a.unit == b.unit && a.cine == b.cine && a.actor == b.actor && !memcmp(a.entries, b.entries, a.count * sizeof *a.entries);
+}
 void World::ShareGear(const Peers& peers, const GearEvent& gear, uint32_t now) {
-    if (!memcmp(&gear, &gear_, sizeof gear) || now - gearAt_ < kGearEveryMs) return;
+    if (SameList(gear, gear_) || now - gearAt_ < kGearEveryMs) return;
     gear_ = gear;
     gearAt_ = now;
     EventMessage m{};
@@ -1216,7 +1301,7 @@ void World::SendNpcs(const Peers& peers) {
         for (int i = 0; i < kMaxPeers; ++i) {
             const Link& link = peers.at(i);
             if (bytes && link.state() == State::connected && (kind == NpcKind::list || link.peer() == claim_.decider()))
-                send_(ctx_, link.peer(), false, &m, bytes);
+                send_(ctx_, link.peer(), Lane::npcs, &m, bytes);
         }
     }
 }
@@ -1274,6 +1359,7 @@ bool World::ReceiveEvent(const Peers& peers, uint64_t from, const void* data, si
         for (int i = 0; i < kMaxPeers; ++i) if (peers.at(i).peer() == from) costumes_[i] = m.costume;
         return false;
     case EventType::gear:
+        if (m.gear.actor) return true;
         for (int i = 0; i < kMaxPeers; ++i) if (peers.at(i).peer() == from) gears_[i] = m.gear;
         return false;
     default: return true;

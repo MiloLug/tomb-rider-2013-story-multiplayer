@@ -12,6 +12,7 @@ namespace {
 using namespace engine;
 
 constexpr uint32_t kLayersMs = 5000;  // a piece that never loads must not keep the scene from starting
+constexpr int kBeginFrames = 15;       // a script switches its pieces in the first moments of a scene, and they take time to load
 constexpr int kReturns = 3;           // times the own pieces are ordered again
 constexpr int kBatch = 256;           // changes of pieces the game takes in one frame; it forgets the others
 
@@ -23,10 +24,10 @@ struct Loan {
 } g_loans[coop::kUnitMax];
 uint32_t g_start, g_wantedAt;  // the scene start that waits for pieces, and since when
 float g_loanStood[3];     // where Lara stood on her own ground
-// The friend may be scenes ahead of this game. of[0] is of the latest.
-struct Told { uint64_t peer; struct { coop::SceneKey scene; coop::PiecesEvent pieces; } of[coop::kRowMax + 1]; } g_told[coop::kMaxPeers];
+struct Told { uint64_t peer; coop::SceneQueue<coop::PiecesEvent, 32> of; } g_told[coop::kMaxPeers];
 uint64_t g_follows;
 coop::SceneKey g_followed;
+int g_frame;
 uint32_t g_markedAt;
 bool g_wanted, g_arrived, g_ordered;
 uint32_t g_borrowed[4096];  // objects standing in the added pieces
@@ -39,11 +40,7 @@ bool AnyLoan() {
     return false;
 }
 const coop::PiecesEvent* Theirs() {
-    for (const Told& t : g_told) {
-        if (!g_follows || t.peer != g_follows) continue;
-        for (const auto& o : t.of) if (o.scene == g_followed && o.pieces.count) return &o.pieces;
-        return t.of[0].pieces.count ? &t.of[0].pieces : nullptr;
-    }
+    for (Told& t : g_told) if (g_follows && t.peer == g_follows) return t.of.Soonest(g_followed, g_frame, GetTickCount());
     return nullptr;
 }
 Told& Of(uint64_t from) {
@@ -51,7 +48,7 @@ Told& Of(uint64_t from) {
     for (Told& t : g_told) if (t.peer == from) use = &t;
     for (Told& t : g_told) if (!use && !t.peer) use = &t;
     if (!use) use = g_told[0].peer == g_follows ? &g_told[1] : &g_told[0];  // of friends who left
-    if (use->peer != from) { *use = {}; use->peer = from; }
+    if (use->peer != from) { use->of.Clear(); use->peer = from; }
     return *use;
 }
 const coop::UnitPieces* Of(const coop::PiecesEvent& pieces, uint32_t unit) {
@@ -105,6 +102,26 @@ void BorrowLayers() {
         const uint8_t* save = KeptSave(size);
         use->layers.Remember(save, size);
         OrderLayers(*use, false);
+    }
+}
+// Around the acting player another unit may be loaded than here. The game drops it again itself, once Lara is in a unit that is no neighbour of it.
+void LoadNeighbours() {
+    const coop::PiecesEvent* theirs = Theirs();
+    for (uint32_t i = 0; theirs && i < theirs->count; ++i) {
+        const uint32_t wanted = theirs->units[i].unit;
+        if (fn::UnitLoads(wanted)) continue;
+        AnyUnit([&](uintptr_t unit) {
+            const uintptr_t terrain = Get<uint32_t>(Get<uint32_t>(unit + 0xc)), ways = Get<uint32_t>(terrain + 4);
+            for (int w = 0; w < Get<int16_t>(terrain + 2); ++w) {
+                const uintptr_t way = ways + w * 0x100;  // begins with the name of the unit it leads to
+                if (Get<uint16_t>(way + 0x84) != wanted) continue;
+                fn::LoadNeighbour(way);
+                if (!fn::UnitLoads(wanted)) break;
+                Log("scenes: loading unit %u, which the acting player sees", wanted);
+                return true;
+            }
+            return false;
+        });
     }
 }
 void ListBorrowed(const coop::LayerLoan& loan) {
@@ -196,28 +213,51 @@ void KeepStanding(const coop::SceneInput& in) {
     Place(lara, {g_loanStood[0], g_loanStood[1], g_loanStood[2], 0});
 }
 
+void __fastcall OnPieceNode(void* node, void*, int message, void* data) {
+    constexpr int kFired = 2;
+    struct { uint8_t inputs[8]; uint32_t unit; int layer; } n;
+    if (message == kFired && engine::Read(reinterpret_cast<uintptr_t>(node) + 0x14, n)) {
+        constexpr uint8_t kOn = 1, kInputs[] = {kOn, 2, 0x20};  // on, off, hide
+        for (const uint8_t input : kInputs) {
+            if (!(n.inputs[0] & input)) continue;
+            for (Loan& l : g_loans) if (l.layers.unit() == n.unit) l.layers.Heed(n.layer, input == kOn, GetTickCount());
+#ifdef TRCOOP_AUTOTEST
+            if (heard) heard(n.unit, n.layer, input == kOn);
+#endif
+        }
+    }
+    fn::RunPiece(node, message, data);
+}
+
 }  // namespace
 
-void Send(coop::World& world, const coop::Peers& peers, bool again) {
+#ifdef TRCOOP_AUTOTEST
+void (*heard)(uint32_t unit, int layer, bool on);
+#endif
+bool Install() { return SwapSlot(slot::kPiece, fn::RunPiece.rva, reinterpret_cast<void*>(&OnPieceNode)); }
+
+void Send(coop::World& world, const coop::Peers& peers, coop::SceneKey scene, int frame, bool again, bool fresh) {
     static coop::PiecesEvent sent;
+    static int came;  // how far the scene has come
+    if (fresh || sent.unit != scene.unit || sent.cine != scene.cine) came = 0;
+    if (frame > came) came = frame;
+    // It is over here. A friend may still see it, and would take frame 0 for the scene from its start.
+    if (frame <= 0 && came > 0) return;
     coop::EventMessage m{};
     m.type = coop::EventType::pieces;
     ReadAll(m.pieces);
-    if (!again && !memcmp(&sent, &m.pieces, sizeof sent)) return;
+    m.pieces.unit = scene.unit;
+    m.pieces.cine = scene.cine;
+    m.pieces.frame = uint32_t(frame < 0 ? 0 : frame);
+    if (!again && coop::SameList(sent, m.pieces)) return;
     sent = m.pieces;
     world.SendToAll(peers, m);
 }
 void Receive(uint64_t from, const coop::PiecesEvent& theirs) {
-    Of(from).of[0].pieces = theirs;
+    Of(from).of.Add(theirs, GetTickCount());
 }
-void Begins(uint64_t from, coop::SceneKey scene) {
-    auto& of = Of(from).of;
-    if (of[0].scene == scene) return;
-    memmove(of + 1, of, sizeof of - sizeof *of);
-    of[0].scene = scene;
-}
-void Follow(uint64_t peer, coop::SceneKey scene) { g_follows = peer; g_followed = scene; }
-void ForgetFriends() { memset(g_told, 0, sizeof g_told); }
+void Follow(uint64_t peer, coop::SceneKey scene, int frame) { g_follows = peer; g_followed = scene; g_frame = frame > kBeginFrames ? frame : kBeginFrames; }
+void ForgetFriends() { for (Told& t : g_told) t.of.Clear(); }
 
 void Prepare(bool wanted, uint32_t start, uint32_t now) {
     g_wanted = wanted;
@@ -229,10 +269,13 @@ void Prepare(bool wanted, uint32_t start, uint32_t now) {
         // In a row she may stand on borrowed ground by now.
         if (!AnyLoan() || !coop::NearHome(g_loanStood, local.position)) memcpy(g_loanStood, local.position, sizeof g_loanStood);
     }
-    if (wanted) FollowFriend(now); else ReturnAll(now);
+    if (wanted) { LoadNeighbours(); FollowFriend(now); } else ReturnAll(now);
 }
 
 bool Ready(uint32_t now) {
+    const coop::PiecesEvent* theirs = g_wanted ? Theirs() : nullptr;
+    for (uint32_t i = 0; theirs && i < theirs->count && now - g_wantedAt <= kLayersMs; ++i)
+        if (!UnitOf(theirs->units[i].unit) && fn::UnitLoads(theirs->units[i].unit)) return false;
     for (const Loan& l : g_loans) {
         if (!l.layers.active() || l.inDoubt) continue;
         const bool waits = l.layers.returning() ? !l.repeats : now - g_wantedAt <= kLayersMs;
@@ -269,7 +312,7 @@ void Update(const coop::SceneInput& in, State state) {
     if (!in.playing) return;
     bool stands = false;
     for (const Loan& l : g_loans)
-        stands |= l.layers.active() && !l.inDoubt && (l.layers.returning() ? !l.repeats && in.now - l.since <= kLayersMs : state.pending || !state.forced);
+        stands |= l.layers.active() && !l.inDoubt && (l.layers.returning() ? !l.repeats && in.now - l.since <= kLayersMs : state.pending || state.stays || !state.forced);
     if (stands) KeepStanding(in);
     if (!state.forced) ReturnAll(in.now);
     const bool changed = g_wanted && state.watching && FollowFriend(in.now);
@@ -284,6 +327,7 @@ void Update(const coop::SceneInput& in, State state) {
     g_arrived = arrived;
     for (Loan& l : g_loans) {
         if (!l.layers.active() || l.inDoubt) continue;
+        l.layers.GoOn(in.now);
         if (l.layers.returning()) GoOnReturning(l, in.now); else OrderLayers(l, !state.pending);
     }
 }

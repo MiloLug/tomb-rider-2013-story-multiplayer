@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "core/figures.h"
+#include "core/poses.h"
 #include "core/scene.h"
 
 using namespace coop;
@@ -17,7 +19,7 @@ struct Machine {
     uint64_t id = 0;
     SceneGate gate;
     float position[3]{};
-    bool dead = false, playing = true, busy = false, linked = true, deaf = false, locked = false, reads = true;  // reads: a scene before it plays
+    bool dead = false, playing = true, busy = false, linked = true, deaf = false, locked = false, paused = false, reads = true;  // reads: a scene before it plays
     SceneKey trigger{}, asked[4]{}, running{};
     float triggerAt[3]{}, triggerRange = 60;
     bool armed = false;
@@ -56,6 +58,7 @@ struct Net {
         in.now = now; in.playing = me.playing; in.dead = me.dead; in.busy = me.busy;
         in.running = me.runUntil > now;
         in.locked = me.locked;
+        in.paused = me.paused;
         const SceneKey own = me.gate.engaged() ? me.gate.scene() : me.running;
         if ((me.gate.engaged() && me.reads) || (in.running && own == me.running)) in.cast = own == kWalk ? Cast::open : Cast::taken;
         memcpy(in.position, me.position, sizeof in.position);
@@ -503,6 +506,20 @@ static void WatchersCopyRunsLonger() {
     CHECK(!n.m[0].gate.acting() && n.m[1].runUntil > n.now && n.m[1].gate.watching() == 1);
     n.Run(6000);
     CHECK(!n.m[1].gate.watching());
+}
+
+// The acting player's game loads for eight seconds in the middle of the scene.
+static void SilenceDuringAScene() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.m[0].sceneMs = n.m[1].sceneMs = 20000;
+    n.Ask(0, kBow);
+    n.Run(5000);
+    n.m[1].deaf = true;
+    n.Run(8000);
+    CHECK(n.m[1].gate.watching() == 1 && !n.m[1].letGo);
+    n.Run(16000);  // the end is never heard
+    CHECK(!n.m[1].gate.watching() && n.m[1].started == 1 && n.m[1].letGo == 1);
 }
 
 static void SceneThatNeverRuns() {
@@ -1094,6 +1111,148 @@ static void SceneWithoutWaitingIsShown() {
         CHECK(b.started == (way == 2 ? 0 : way == 3 ? 2 : 1));
     }
 }
+// The script asks for the scene and takes Lara away in the same moment, for a move that only the scene ends.
+static void HeldSceneOfAScriptedMoveBegins() {
+    Net n(2);
+    Machine &a = n.m[0], &b = n.m[1];
+    b.position[0] = 3000;
+    n.Run(100);
+    CHECK(n.Ask(0, kBow));
+    n.Run(1000);
+    CHECK(!a.started);
+    a.locked = a.busy = true;
+    n.Run(1000);
+    CHECK(!a.started);  // still at the place, where the friend can come
+    a.position[0] = 400;
+    n.Run(1000);
+    CHECK(a.running == kBow && a.started == 1);
+    a.locked = a.busy = false;
+    n.Run(3000);
+    CHECK(b.running == kBow && b.moved == 1 && b.gate.watching() == 1);
+    n.Run(20000);
+    CHECK(a.started == 1 && b.started == 1 && !a.gate.acting() && !b.gate.follows() && !a.gate.holding());
+}
+// She hangs from a rope or is in a scene of her own level until the friend's scenes are long over.
+static void ScenesMissedAreOwed() {
+    for (int way = 0; way < 6; ++way) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        a.position[0] = 4000;
+        a.longs[2] = b.longs[2] = 3000;
+        a.longs[3] = b.longs[3] = 3000;
+        b.longs[5] = 20000;
+        if (way == 1) { a.linked = false; n.Ask(1, kWolves); n.Run(200); a.linked = true; } else b.busy = true;
+        a.busy = true;
+        n.Run(100);
+        CHECK(!n.Ask(0, kBow));
+        a.busy = false;
+        for (int i = 0; i < 400 && !(a.showCount && a.shows[0].to); ++i) n.Run(50);
+        n.Ask(0, {49, 3});
+        n.Run(9000);
+        CHECK(a.showCount == 2 && !a.gate.acting() && !b.gate.follows() && b.showCount == (way == 1));
+        if (way == 2) a.linked = false;
+        if (way == 3) { a.gate.Reset(); b.gate.PeerReloaded(1); }
+        if (way == 4) { b.dead = true; n.Run(100); b.gate.Reset(); b.dead = false; }
+        if (way == 5) CHECK(!n.Ask(1, kBow));  // the move led her own script to it
+        n.Run(way == 1 ? 14000 : 6000);
+        b.busy = false;
+        n.Run(30000);
+        const int first = way == 1;
+        CHECK(b.showCount == first + (way >= 2 && way <= 4 ? 0 : 2));
+        if (way < 2) CHECK(b.shows[first].key == kBow && b.moved == 1);
+        if (way < 2 || way == 5) CHECK(b.shows[first + 1].key == SceneKey({49, 3}));
+        CHECK(!b.gate.follows() && !b.gate.acting());
+    }
+}
+// Some levels begin with a scene, and their script asks for it before play has begun.
+static void SceneOfAnArrivalIsShown() {
+    Net n(2);
+    Machine &a = n.m[0], &b = n.m[1];
+    a.position[0] = 4000;
+    a.longs[2] = 9000;
+    a.playing = false;
+    n.Run(500);
+    CHECK(!n.Ask(0, kBow, true));
+    n.Run(300);
+    CHECK(!b.gate.follows());
+    a.playing = true;
+    n.Run(3000);
+    CHECK(b.running == kBow && b.gate.watching() == 1);
+    n.Run(20000);
+    CHECK(!b.gate.follows() && !a.gate.acting() && b.started == 1);
+}
+static void RopesAreMatched() {
+    const auto rope = [](float x, float end) { return RopeEntry{{x, 0, 0}, {x, 0, end}, 2, 100, 1}; };
+    RopesEvent a{74, 4, 3, 1, {rope(0, -170), rope(100, -170), rope(130, -170)}}, b{74, 4, 3, 9, {rope(131, -170), rope(0, -170), rope(101, -170)}};
+    uint8_t at[3];
+    MatchRopes(a.ropes, 3, b.ropes, 3, at);
+    CHECK(at[0] == 1 && at[1] == 2 && at[2] == 0 && SameList(a, b));
+    b.ropes[1].to[0] = 120;  // what hangs on it swings
+    b.ropes[1].to[2] = -120;
+    CHECK(SameList(a, b));
+    b.ropes[1].to[0] = 400;  // another one of the same post
+    CHECK(!SameList(a, b));
+    b.ropes[1].to[0] = 120;
+    RopesEvent own = a, theirs = a;  // three of one post, as long as each other
+    own.count = 1;
+    theirs.count = 2;
+    for (RopeEntry* r : {&own.ropes[0], &theirs.ropes[0], &theirs.ropes[1]}) for (int k = 0; k < 3; ++k) r->from[k] = r->to[k] = 0;
+    own.ropes[0].to[0] = theirs.ropes[1].to[0] = 200;
+    theirs.ropes[0].to[1] = 200;
+    uint8_t which[kRopeMax];
+    MatchRopes(own.ropes, own.count, theirs.ropes, theirs.count, which);
+    CHECK(which[0] == 1);
+    b.ropes[1].from[0] = 400;
+    CHECK(!SameList(a, b));
+    MatchRopes(a.ropes, 3, b.ropes, 3, at);
+    CHECK(at[0] == kNoRope && at[1] == 2);
+    a.count = 2;
+    CHECK(!SameList(a, b));
+    {   // the first one does not take the partner of the second
+        const RopeEntry swung[]{rope(39, -170), rope(0, -170)}, there[]{rope(0, -170), rope(80, -170)};
+        MatchRopes(swung, 2, there, 2, at);
+        CHECK(at[0] == 1 && at[1] == 0);
+    }
+    MatchRopes(a.ropes, 1, b.ropes, 0, at);
+    CHECK(at[0] == kNoRope);
+}
+// The same scene asked for in the first moments of play: she may hang in the air there, so she cannot wait for the friend.
+static void OpeningSceneDoesNotWait() {
+    for (uint32_t late : {0u, 300u, 700u}) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        a.position[0] = 4000;
+        a.playing = false;
+        n.Run(500);
+        a.playing = true;
+        n.Run(late);
+        CHECK(n.Ask(0, kBow) == (late > 500));
+        n.Run(20000);
+        CHECK(a.started == (late > 500 ? 0 : 1) && b.started == a.started);
+    }
+}
+// A tutorial or a menu stopped her world: the scene waits for her, however long, also when the friend's is over by then.
+static void StoppedWorldWaitsWithTheScene() {
+    for (int pausedMs : {3000, 25000}) for (bool loads : {false, true}) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        a.position[0] = 4000;
+        a.longs[2] = 9000;
+        b.loadMs = loads ? 1000 : 0;
+        b.paused = true;
+        a.busy = true;
+        n.Run(50);
+        CHECK(!n.Ask(0, kBow));
+        a.busy = false;
+        n.Run(uint32_t(pausedMs));
+        CHECK(b.gate.follows() == 1 && !b.started && !b.moved);
+        b.paused = false;
+        n.Run(3000);
+        CHECK(b.started == 1 && b.moved == 1 && b.running == kBow);
+        n.Run(30000);
+        CHECK(!b.gate.follows() && b.started == 1);
+    }
+}
 static void TwoActWithoutWaitingAndOneWatches() {
     for (int one = 0; one < 3; ++one) for (uint32_t apart = 0; apart <= 600; apart += 50) {
         const int two = (one + 1) % 3, third = (one + 2) % 3;
@@ -1462,6 +1621,31 @@ void BorrowedPieces() {
     loan.Orders(note);
     CHECK(orders == 4);
 }
+// The own level's script switches one of the lent pieces while the friend's scene shows.
+void OwnStoryGoesOn() {
+    const auto own = Pieces({0, 31}), theirs = Pieces({0, 6});
+    coop::LayerLoan loan;
+    int orders = 0, last = -1;
+    auto note = [&](int layer, coop::LayerLoan::Do) { ++orders; last = layer; };
+    loan.Begin(9, 60, own, own, theirs);
+    CHECK(loan.Orders(note) == 2);
+    loan.Heed(0, false, 2000);  // piece 0 goes
+    loan.GoOn(2010);
+    CHECK(loan.Orders(note) == 0);  // the friend may be about to say the same
+    loan.GoOn(2000 + kHeedMs + 1);
+    CHECK(loan.Orders(note) == 1 && last == 0);
+    loan.Heed(12, true, 3000);
+    loan.Follow(Pieces({0, 6, 12}));  // the same script in the friend's game
+    loan.GoOn(4000);
+    CHECK(loan.Orders(note) == 0);
+    loan.Heed(6, true, 4100);  // lent already
+    loan.Heed(60, true, 4100);
+    CHECK(loan.Orders(note) == 0);
+    loan.Return();
+    CHECK(loan.Orders(note) == 2 && loan.Settled(Pieces({6, 12, 31}), Pieces({6, 12, 31})));  // 0 stays off, 6 and 12 on
+    loan.Heed(31, false, 5000);
+    CHECK(loan.Orders(note) == 0 && loan.Settled(Pieces({6, 12}), Pieces({6, 12})));
+}
 void FewAtATime() {
     const auto own = Pieces({0}), theirs = Pieces({0, 5, 6, 7});
     coop::LayerLoan loan;
@@ -1490,17 +1674,17 @@ static void Skin() {
     CHECK(!loan.active());
     loan.Lend(now, 3, theirs);
     CHECK(loan.active() && now[0][0] == 1 && now[0][1] == 0 && now[1][0] == .2f && now[2][1] == .4f && now[0][2] == 3 && now[2][3] == 8);
-    now[1][0] = .9f;  // she falls into the mud herself
+    now[1][0] = .9f;  // the scene makes her bleed here too
     loan.Lend(now, 3, later);
     CHECK(now[1][0] == .2f && now[0][0] == 0 && now[2][1] == 1);
     loan.Return(now, 3);
-    CHECK(!loan.active() && now[0][0] == .1f && now[0][1] == .2f && now[1][0] == .9f && now[2][1] == 0 && now[1][2] == 5);
+    CHECK(!loan.active() && now[0][0] == .1f && now[0][1] == .2f && now[1][0] == .5f && now[2][1] == 0 && now[1][2] == 5);
     loan.Lend(now, 3, theirs);
     memset(now, 0, sizeof now);  // another mesh
     loan.Lend(now, 2, theirs);
     CHECK(now[0][0] == 1);
     loan.Return(now, 2);
-    CHECK(now[0][0] == .1f && now[1][0] == .9f);
+    CHECK(now[0][0] == .1f && now[1][0] == .5f);
 }
 static void Clothes() {
     OutfitLoan loan;
@@ -1708,6 +1892,104 @@ static void BlackIsTakenOff() {
     b.Forget();
     CHECK(!b.Step(9000, Shows::nothing, 1, 1274, false) && !b.left());
 }
+// A wound a script opens at frame 800 is not shown by a copy that begins a second late before its own frame 800.
+static void SwitchOfTheLevel() {
+    SwitchLoan loan(false);
+    CHECK(loan.Lend(false, true) && loan.Lend(true, true) && !loan.own());
+    CHECK(!loan.Return(true));
+    loan = SwitchLoan(false);
+    loan.Lend(false, true);
+    loan.Lend(true, false);   // as the acting player's game changes it
+    CHECK(!loan.own());
+    CHECK(!loan.Lend(true, false) && loan.own());  // the own script did
+    CHECK(loan.Return(false));
+    loan = SwitchLoan(false);
+    loan.Lend(false, false);
+    CHECK(loan.Return(true));  // the own script, just before the end
+    ThingsEvent things{67, 0, 1, 5, {{67, 32, 1, 0}}, {5}}, other = things;
+    other.frame = 9;
+    CHECK(SameList(things, other));
+    other.seen[1] = 1;
+    CHECK(!SameList(things, other));
+}
+// The level's things change ten times a second here, and the friend's copy is ten seconds behind.
+static void FarBehind() {
+    static SceneQueue<ThingsEvent> queue;
+    ThingsEvent things{74, 4, 1, 0, {{74, 32, 0, 0}}, {}};
+    for (uint32_t i = 0; i < 100; ++i) {
+        things.frame = things.seen[0] = 1 + i * 3;
+        queue.Add(things, 1000 + i * 100);
+    }
+    for (int i = 0; i < 100; ++i) {
+        const ThingsEvent* now = queue.At({74, 4}, 1 + i * 3, 11000);
+        CHECK(now && now->seen[0] == 1u + i * 3);
+    }
+}
+// Crows fly up at frame 1900 of both copies, and this one is ahead.
+static void AheadOfTheActor() {
+    static OwnChanges changes;
+    static uint32_t seen[kThingWords] = {2};
+    changes.See(seen, 1);
+    CHECK(changes.Known(0, 1, 1) && changes.Known(1, 1, 1));  // what the level had before is settled
+    seen[0] = 3;
+    changes.See(seen, 1900);
+    CHECK(changes.Known(1, 1900, 1870) && !changes.Known(0, 1900, 1870) && !changes.Known(0, 1930, 1900));
+    CHECK(changes.Known(0, 1940, 1910) && !changes.Known(0, 1901, 2500));
+    changes.Begin();
+    changes.See(seen, 5);
+    CHECK(changes.Known(0, 5, 0));
+    static SceneQueue<ThingsEvent> queue;
+    ThingsEvent things{74, 4, 1, 7, {{74, 32, 0, 0}}, {}};
+    CHECK(queue.heardFrame({74, 4}) == -1);
+    queue.Add(things, 1000);
+    things.frame = 37;
+    queue.Add(things, 2000);  // the same list again
+    CHECK(queue.heardFrame({74, 4}) == 37);
+}
+static void PiecesWaitForTheirFrame() {
+    static SceneQueue<PiecesEvent, 32> queue;
+    PiecesEvent told{52, 0, 1, 0, {{52, {{0x19c1}}}}};
+    queue.Add(told, 1000);
+    told.frame = 620; told.units[0].layers.bits[0] = 0x1901;
+    queue.Add(told, 5000);  // the friend is far ahead
+    CHECK(queue.Soonest({52, 0}, 15, 5000)->units[0].layers.bits[0] == 0x19c1);
+    CHECK(queue.Soonest({52, 0}, 619, 5100)->units[0].layers.bits[0] == 0x19c1);
+    CHECK(queue.Soonest({52, 0}, 620, 5200)->units[0].layers.bits[0] == 0x1901);
+    CHECK(!queue.Soonest({52, 1}, 620, 5200));
+}
+
+static void LooksByFrame() {
+    constexpr SceneKey kIt{49, 1};
+    static SceneQueue<LooksEvent> queue;
+    LooksEvent look{49, 1, 1, 1, 0, {{kLaraLook, 1132, 0, 1, {}, 0, 0, {}, {}}}};
+    CHECK(!queue.Soonest(kIt, 0, 1000));
+    look.frame = 2;
+    queue.Add(look, 1000);
+    CHECK(queue.Soonest(kIt, 0, 1100) && !queue.At(kIt, 0, 1100));  // the clothes are loaded before the scene begins
+    look.frame = 800; look.entries[0].hidden = 2;
+    queue.Add(look, 28000);
+    CHECK(queue.Soonest(kIt, 0, 28100)->entries[0].hidden == 1 && queue.Soonest(kIt, 799, 28100)->entries[0].hidden == 1);
+    CHECK(queue.Soonest(kIt, 800, 29000)->entries[0].hidden == 2);
+    LooksEvent later = look;
+    later.frame = 900;
+    CHECK(SameList(look, later));
+    later.sceneVersion = 0;
+    CHECK(!SameList(look, later));
+    SwapsEvent swaps{49, 1, 1, 5, {{10831, 7, 8}}}, other = swaps;
+    other.frame = 6;
+    CHECK(SameList(swaps, other));
+    other.entries[0].to = 9;
+    CHECK(!SameList(swaps, other));
+    queue.Clear();
+    CHECK(!queue.Soonest(kIt, 900, 30000));
+    // The blood she gets as the scene ends there waits for the same frame here.
+    static SceneQueue<CostumeEvent> worn;
+    CostumeEvent c{1862, 0, 0, 3, 2, 0, {}};
+    worn.Add(c, 1000);
+    c.frame = 4461; c.skin[2][1] = 249;
+    worn.Add(c, 150000);
+    CHECK(worn.Soonest({3, 2}, 4400, 150100)->skin[2][1] == 0 && worn.Soonest({3, 2}, 4461, 151000)->skin[2][1] == 249);
+}
 static void PictureByFrame() {
     constexpr SceneKey kIt{49, 2}, kNext{49, 3};
     static PictureQueue queue;
@@ -1745,6 +2027,24 @@ static void PictureByFrame() {
     p.cine = 4;
     queue.Add(p, 7200);
     CHECK(queue.At(kNext, 5000, 7200) && queue.At({49, 4}, 5000, 7200));
+}
+
+static void ToldPerScene() {
+    static PerScene<int> told;
+    told.Of({49, 0}) = 1;  // shown here; the others wait their turn
+    for (uint32_t cine = 1; cine <= kRowMax; ++cine) told.Of({49, cine}) = int(cine) + 1;
+    for (uint32_t cine = 0; cine <= kRowMax; ++cine) CHECK(told.Find({49, cine}) && *told.Find({49, cine}) == int(cine) + 1);
+    CHECK(!told.Find({50, 0}) && !told.Find({49, kRowMax + 1}));
+    CHECK(told.Of({50, 0}) == 0 && !told.Find({49, 0}) && *told.Find({49, 1}) == 2);
+    told.Drop({49, 1});
+    CHECK(!told.Find({49, 1}) && told.Find({49, 2}));
+    told.Clear();
+    CHECK(!told.Find({49, 2}) && !told.Find({50, 0}));
+
+    static PictureQueue queue;
+    PictureEvent p{49, 0, 1, 0, 0, {}, {{1, 1, 0, 0, 3, 0, 255, {}}}};
+    for (uint32_t cine = 0; cine < 3; ++cine) { p.cine = cine; p.entries[0].block = cine + 1; queue.Add(p, 1000); }
+    for (uint32_t cine = 0; cine < 3; ++cine) CHECK(queue.At({49, cine}, 5, 1100) && queue.At({49, cine}, 5, 1100)->entries[0].block == cine + 1);
 }
 
 static void Plays() {
@@ -1803,10 +2103,135 @@ static void Plays() {
     CHECK(!SamePlays(list, aged));
 }
 
+PoseEvent PoseOf(uint32_t cine, uint32_t id, uint32_t frame, int16_t x, uint32_t count = 3) {
+    PoseEvent p{74, cine, id, frame, count, {}};
+    for (uint32_t i = 0; i < count; ++i) p.joints[i].values[9] = x;
+    return p;
+}
+void Figures() {
+    static FigureBook book;
+    const auto tell = [](uint32_t id, uint32_t frame, uint32_t part, uint32_t bones, float at) {
+        static FigureEvent e;
+        e = {9, 1, frame, id, 526, uint16_t(bones), 0, uint8_t(part), 0, 0, {}, {}, {at, 0, 0}, {}};
+        book.Add(5, e);
+    };
+    const FigureEvent* of[kFigureParts]{};
+    uint32_t ids[FigureBook::kFigures];
+    CHECK(!book.At(5, {9, 1}, 7, 100, of));
+    tell(7, 10, 0, 90, 1); tell(7, 10, 1, 90, 1);
+    CHECK(!book.At(5, {9, 1}, 7, 100, of));  // a third of him is still to come
+    tell(7, 10, 2, 90, 1); tell(8, 10, 0, 30, 5);
+    CHECK(book.At(5, {9, 1}, 7, 100, of) && of[0]->root[0] == 1 && of[2]->part == 2);
+    CHECK(!book.At(5, {9, 1}, 7, 9, of) && !book.At(5, {9, 2}, 7, 100, of));
+    CHECK(book.All(5, {9, 1}, ids) == 2 && book.All(5, {9, 2}, ids) == 0);
+    tell(7, 13, 0, 90, 2); tell(7, 13, 1, 90, 2);
+    CHECK(book.At(5, {9, 1}, 7, 100, of) && of[0]->root[0] == 1);  // the whole one before
+    tell(7, 13, 2, 90, 2);
+    CHECK(book.At(5, {9, 1}, 7, 12, of) && of[0]->root[0] == 1);
+    CHECK(book.At(5, {9, 1}, 7, 13, of) && of[0]->root[0] == 2);
+    tell(7, 20, 0, 0, 0);
+    CHECK(book.At(5, {9, 1}, 7, 19, of) && !book.At(5, {9, 1}, 7, 20, of));
+    tell(7, 3, 0, 30, 3);  // overtaken on the way
+    CHECK(!book.At(5, {9, 1}, 7, 20, of));
+    tell(7, 90, 0, 0, 0); tell(7, 3, 0, 30, 3);  // from the start again
+    CHECK(book.At(5, {9, 1}, 7, 100, of) && of[0]->root[0] == 3);
+    for (uint32_t frame = 11; frame < 2000; ++frame) tell(8, frame, 0, 30, float(frame));
+    CHECK(book.At(5, {9, 1}, 8, 5000, of) && of[0]->root[0] == 1999);
+    CHECK(!book.At(5, {9, 1}, 7, 100, of));  // the oldest made room
+    FigureEvent other{9, 1, 50, 8, 526, 30, 0, 0, 0, 0, {}, {}, {44, 0, 0}, {}};
+    book.Add(6, other);  // another friend acts in the same scene
+    CHECK(book.At(5, {9, 1}, 8, 5000, of) && of[0]->root[0] == 1999 && book.At(6, {9, 1}, 8, 5000, of) && of[0]->root[0] == 44);
+    book.Drop(5, {9, 1});
+    CHECK(!book.All(5, {9, 1}, ids) && book.All(6, {9, 1}, ids) == 1);
+    book.Clear();
+    CHECK(!book.All(6, {9, 1}, ids));
+}
+void Poses() {
+    const PoseEvent whole = PoseOf(4, 9, 1, 0), broken = PoseOf(4, 9, 30, 800);
+    CHECK(PoseApart(whole.joints, broken.joints, 3) == 100);
+    PoseEvent turned = whole;
+    turned.joints[2].values[0] = 8192;  // the hinge of a door stays where it is
+    CHECK(PoseApart(whole.joints, turned.joints, 3) == 50);
+
+    PoseWatch swings;
+    for (uint32_t t = 0; t < 3000; t += 100) { swings.See(PoseOf(4, 9, 0, int16_t(t % 200 / 4)).joints, 3, t); CHECK(swings.Due() == !t && !swings.rests(t)); swings.Told(); }
+    PoseWatch rail;
+    rail.See(whole.joints, 3, 1000);
+    CHECK(rail.Due() && !rail.rests(1400));
+    rail.Told();
+    rail.See(whole.joints, 3, 1500);
+    CHECK(!rail.Due() && rail.rests(1500));
+    rail.See(whole.joints, 3, 1600);
+    CHECK(!rail.Due());
+    rail.See(broken.joints, 3, 1700);
+    CHECK(rail.Due() && !rail.rests(1700));
+    rail.Told();
+    rail.Again();
+    CHECK(rail.Due());
+    const auto sway = [](PoseWatch& w, int16_t from, int16_t to, uint32_t now) {
+        int said = 0;
+        for (uint32_t t = 0; t < 20000; t += 100) { w.See(PoseOf(4, 9, 0, t / 100 % 2 ? to : from).joints, 3, now + t); if (w.Due()) { ++said; w.Told(); } }
+        return said;
+    };
+    PoseWatch leaf = rail, bell = rail;
+    CHECK(sway(leaf, 0, 40, 2000) <= 21 && !leaf.swings());
+    CHECK(sway(leaf, 800, 840, 22000) >= 1 && !leaf.swings());  // blown to another place, and trembling on there
+    CHECK(sway(bell, 0, 800, 2000) <= 40 && bell.swings());
+    bell.See(whole.joints, 3, 30000);
+    bell.See(whole.joints, 3, 30500);
+    CHECK(!bell.swings() && !swings.swings());
+
+    static PoseBook book;
+    CHECK(!book.At({74, 4}, 1, 9, 1));
+    book.Add(1, PoseOf(4, 9, 20, 1));
+    book.Add(1, broken);
+    book.Add(1, PoseOf(5, 9, 1, 7));
+    CHECK(book.At({74, 4}, 1, 9, 1)->joints[0].values[9] == 1);
+    CHECK(book.At({74, 4}, 1, 9, 29)->joints[0].values[9] == 1);
+    CHECK(book.At({74, 4}, 1, 9, 30)->joints[0].values[9] == 800);
+    CHECK(book.At({74, 5}, 1, 9, 30)->joints[0].values[9] == 7);
+    CHECK(!book.At({74, 4}, 1, 8, 30));
+    for (uint32_t f = 31; f < 60; ++f) book.Add(1, PoseOf(4, 9, f, int16_t(f)));
+    CHECK(book.At({74, 4}, 1, 9, 59)->joints[0].values[9] == 59);
+    CHECK(book.At({74, 4}, 1, 9, 0)->joints[0].values[9] == 1);
+    book.Add(1, PoseOf(4, 9, 2, 3));  // the scene began again
+    CHECK(book.At({74, 4}, 1, 9, 59)->joints[0].values[9] == 3);
+    for (uint32_t id = 100; id < 400; ++id) book.Add(1, PoseOf(4, id, 1, 5));
+    for (uint32_t f = 3; f < 900; ++f) book.Add(1, PoseOf(4, 9, f, int16_t(f)));  // only what moves makes room
+    CHECK(book.At({74, 4}, 1, 100, 1) && book.At({74, 4}, 1, 399, 1));
+    CHECK(book.At({74, 4}, 1, 9, 850)->joints[0].values[9] == 850 && !book.At({74, 4}, 1, 9, 1));
+    book.Add(2, PoseOf(4, 9, 1, 77));  // another friend acts it too
+    CHECK(book.At({74, 4}, 1, 9, 850)->joints[0].values[9] == 850 && book.At({74, 4}, 2, 9, 850)->joints[0].values[9] == 77);
+    book.Drop({74, 4}, 1);
+    CHECK(book.At({74, 4}, 2, 9, 850));
+    CHECK(!book.At({74, 4}, 1, 9, 850) && book.At({74, 5}, 1, 9, 30));
+}
+// The acting player's Jonah is an actor there, so the friend's other one is a double.
+static void NoDoubles() {
+    const CrowdEvent there{9, 1, 3, 0, 24, {{201, 0, {0, 0, 0}}, {201, 1, {50, 0, 0}}, {656, 0, {9, 9, 9}}}};
+    const CrowdOne here[] = {{201, 0, {500, 0, 0}}, {201, 0, {3, 0, 0}}, {526, 0, {0, 0, 0}}, {656, 0, {900, 0, 0}}, {201, 1, {0, 0, 0}}, {201, 1, {49, 0, 0}}};
+    bool surplus[6];
+    SurplusIn(here, 6, there, surplus);
+    const bool wanted[] = {true, false, true, true, true, false};  // the only one of his kind stands far from where the other is
+    CHECK(!memcmp(surplus, wanted, sizeof wanted));
+    SurplusIn(here, 6, CrowdEvent{}, surplus);
+    for (const bool s : surplus) CHECK(s);
+    CrowdEvent later = there;
+    later.frame = 30;
+    later.people[0].at[0] = 10;
+    CHECK(SameList(there, later));
+    later.people[0].at[0] = 100;
+    CHECK(!SameList(there, later));
+    later = there;
+    later.people[1].dead = 0;
+    CHECK(!SameList(there, later));
+}
 int main(int argc, char** argv) {
     if (argc > 1) { NothingStaysHeldTogether(atoi(argv[1])); printf(failures ? "scene_test: FAILED\n" : "scene_test: ok\n"); return failures != 0; }  // more random rounds
+    NoDoubles();
     BorrowedPieces();
     FewAtATime();
+    OwnStoryGoesOn();
     Skin();
     Clothes();
     Looks();
@@ -1814,6 +2239,9 @@ int main(int argc, char** argv) {
     NetCatchesHer();
     BlackIsTakenOff();
     PictureByFrame();
+    PiecesWaitForTheirFrame();
+    LooksByFrame();
+    ToldPerScene();
     Plays();
     Home();
     SavedMeanwhile();
@@ -1825,13 +2253,16 @@ int main(int argc, char** argv) {
     BothAskAtOnce(); FirstOneActsWhateverTheId(); StartsAtOnce();
     ChainedScenesGoOn(); FriendWhoCannotComeReleases(); FriendAlreadyPlayedIt(); TwoDifferentScenes(); SameSpotTwoScenes();
     ActorDies(); ControlComesBack(); StartNeverFollowed(); AbandonedStartBecomesARequest();
-    WatchersCopyRunsLonger(); SceneThatNeverRuns(); FourPlayers(); PositionsLag();
+    WatchersCopyRunsLonger(); SilenceDuringAScene(); SceneThatNeverRuns(); FourPlayers(); PositionsLag();
     WalkableEventLeavesTheFriendFree(); OtherScenesTakeTheFriend(); LockedActorKeepsTheFriendWatching();
     SceneAskedForDuringAWalkableEvent(); LockedEventStillHoldsTheNextScene(); SceneWaitsForAFriendInAnEvent(); SlowFollowerSeesTheNextScene();
     EventRightAfterASceneFreesTheFriend(); StaysFreeWhileTheEventEnds(); RunningEventIsNotHeldForALateFriend(); ActorLeavesWhileTheFreeFriendHolds(); FreeFriendIsShownTheSceneTheActorGetsInto();
     ChainThatIsNotShownGivesTheControlsBack(); AnswerToAnotherLeavesTheWatcher(); OldRequestDoesNotNameTheActor(); LockedFromTheStart(); DeathDuringAWalkableEvent(); GivenUpStartGivesTheControlsBack();
     EverySceneOfARow(); OwnScriptGoesOnInARow(); OwnScriptAsksAtTheEndOfItsCopy(); OwnScriptAheadInARow(); NextOfTheRowIsNotForHer(); RowGoesOnInAStruggle(); StruggleDoesNotHoldTheRowForEver(); AnswerAtTheEndOfHerCopy(); EventInARowGivesWay(); RowIsFull(); AnswerToAnotherLeavesTheRow(); RowIsBrokenOff(); GatheringWaitsInTheRow();
-    SceneWithoutWaitingIsShown(); TwoActWithoutWaitingAndOneWatches(); SceneWithoutWaitingMeetsAGathering();
+    SceneWithoutWaitingIsShown(); ScenesMissedAreOwed(); HeldSceneOfAScriptedMoveBegins();
+    StoppedWorldWaitsWithTheScene(); SceneOfAnArrivalIsShown(); OpeningSceneDoesNotWait(); RopesAreMatched(); TwoActWithoutWaitingAndOneWatches(); SceneWithoutWaitingMeetsAGathering();
+    SwitchOfTheLevel(); Poses(); Figures();
+    FarBehind(); AheadOfTheActor();
     NothingStaysHeldAlone();
     NothingStaysHeldTogether();
     printf(failures ? "scene_test: FAILED\n" : "scene_test: ok\n");

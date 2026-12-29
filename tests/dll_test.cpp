@@ -6,8 +6,10 @@
 
 #include "engine/game.h"
 #include "features/costumes.h"
+#include "features/hair.h"
 #include "features/items.h"
 #include "features/mesh_repair.h"
+#include "features/scene_libraries.h"
 #include "features/models.h"
 #include "features/npcs.h"
 #include "features/scenes.h"
@@ -98,6 +100,12 @@ static void BuildCheck(const char* exe) {
     Check(mesh_repair::Matches(base), "installed exe collision mesh entry points not recognised");
     const uint32_t meshEntries[] = {0x28fcf0, 0x28f500, 0x28c300, 0x9762f4, 0x976304, 0x976314};
     for (uint32_t rva : meshEntries) Rejects(mesh_repair::Matches, base, rva);
+    Check(hair::MatchesDelete(base), "installed exe deletion of drawn meshes not recognised");
+    const uint32_t deleteEntries[] = {0x219810, 0x218bb6, 0x2e61e0, 0x96f818, 0x96f84c};
+    for (uint32_t rva : deleteEntries) Rejects(hair::MatchesDelete, base, rva);
+    Check(scene_libraries::Matches(base), "installed exe resource counts not recognised");
+    const uint32_t countEntries[] = {0x28d180, 0x291870, 0x293490};
+    for (uint32_t rva : countEntries) Rejects(scene_libraries::Matches, base, rva);
     // Another type of data has a table of the same functions. A table's run-time type stands in front of its first slot.
     const uintptr_t locator = *reinterpret_cast<const uintptr_t*>(base + 0x9762f4 - 0x10);
     const uintptr_t type = *reinterpret_cast<const uintptr_t*>(locator + 12);

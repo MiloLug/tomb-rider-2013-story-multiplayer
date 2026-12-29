@@ -19,8 +19,37 @@ from tr_files import DATA, Archives, Bad, need
 
 SCENE_COUNT, SCENES = 0x74, 0x80  # of the unit data, like the next four
 LAYERS, LAYER_COUNT, STATES, STATE_COUNT = 0xDAC, 0xDB4, 0xDBC, 0xDC0
-STREAM_LAYER_NODE, SCENE_NODE, DEBUG_NODE = 425, 40, 51
+STREAM_LAYER_NODE, SCENE_NODE, DEBUG_NODE, START_NODE = 425, 40, 51, 325
 UNIT_NUMBER, LEVEL_DATA = 0x18, 0x2C  # of the level's main resource; the second is a pair: unit data, placed data
+
+
+class Graph:
+    """A script: kinds and values (their place in the resource, or None) by node; edges (from, to, output, input), -1 is outside.
+    Nodes that the developers switched off keep their kind and have no edges: the game does not make them, or the start of a
+    script does not send its signal."""
+    def __init__(self, r, at):
+        nodes, edges = r.read('2I', at)
+        first, edge = r.pointers.get(at + 8), r.pointers.get(at + 12)
+        self.at = at
+        self.kinds = [r.read('h', first + 16 * i)[0] for i in range(nodes)]
+        self.values = [r.pointers.get(first + 16 * i + 4) for i in range(nodes)]
+        on = [r.read('I', first + 16 * i + 8)[0] and not (self.kinds[i] == START_NODE and self.values[i] is not None and r.read('B', self.values[i] + 1)[0])
+              for i in range(nodes)]
+        self.edges = [e for e in (r.read('4h', edge + 8 * i) for i in range(edges if edge is not None else 0))
+                      if all(n < 0 or n < nodes and on[n] for n in e[:2])]
+
+
+def graphs(r):
+    for at in r.pointers:
+        if at < 8 or at + 4 not in r.pointers:
+            continue
+        nodes, edges = r.read('2I', at - 8)
+        first, edge = r.pointers[at], r.pointers[at + 4]
+        if not (0 < nodes < 3000 and 0 < edges < 8000) or first + 16 * nodes > len(r.data) or edge + 8 * edges > len(r.data):
+            continue
+        g = Graph(r, at - 8)
+        if all(0 <= kind < 900 for kind in g.kinds):
+            yield g
 
 
 class Level:
@@ -46,17 +75,8 @@ class Level:
 
     def switches(self, graph):
         """[(unit, layer, input)] in the order of the graph's edges: input 0 on, 1 off, 3 load, 4 unload, 5 hide"""
-        r, out = self.unit, []
-        if graph is None:
-            return out
-        nodes, edges = r.read('2I', graph)
-        first, edge = r.pointers.get(graph + 8), r.pointers.get(graph + 12)
-        for i in range(edges if edge is not None else 0):
-            _, to, _, socket = r.read('4h', edge + 8 * i)
-            if 0 <= to < nodes and r.read('h', first + 16 * to)[0] == STREAM_LAYER_NODE:
-                unit, layer = r.read('H2xi', r.pointers[first + 16 * to + 4])
-                out.append((unit, layer, socket))
-        return out
+        g = Graph(self.unit, graph) if graph is not None else None
+        return [self.unit.read('H2xi', g.values[to]) + (socket,) for _, to, _, socket in g.edges if to >= 0 and g.kinds[to] == STREAM_LAYER_NODE] if g else []
 
     def started_scenes(self):
         """{(unit, scene number)} the level's scripts can start, other than from the developers' menu"""
@@ -111,20 +131,10 @@ class Level:
 
 def scene_nodes(r):
     """(unit, scene number) of every scene in a script graph of the resource, unless only a debug menu entry leads to the nodes that use it"""
-    for at in r.pointers:
-        if at < 8 or at + 4 not in r.pointers:
-            continue
-        nodes, edges = r.read('2I', at - 8)
-        first, edge = r.pointers[at], r.pointers[at + 4]
-        if not (0 < nodes < 3000 and 0 < edges < 8000) or first + 16 * nodes > len(r.data) or edge + 8 * edges > len(r.data):
-            continue
-        kinds = [r.read('h', first + 16 * i)[0] for i in range(nodes)]
-        if SCENE_NODE not in kinds or not all(0 <= kind < 900 for kind in kinds):
-            continue
-        links = [r.read('2h', edge + 8 * i) for i in range(edges)]
-        for i, kind in enumerate(kinds):
-            values = r.pointers.get(first + 16 * i + 4)
-            if kind != SCENE_NODE or values is None:
+    for g in graphs(r):
+        links = [(start, to) for start, to, _, _ in g.edges]
+        for i, kind in enumerate(g.kinds):
+            if kind != SCENE_NODE or g.values[i] is None:
                 continue
             before, todo = set(), {to for start, to in links if start == i}
             while todo:
@@ -132,8 +142,8 @@ def scene_nodes(r):
                 new = {start for start, to in links if to == node} - before - {i}
                 before |= new
                 todo |= new
-            if any(n < 0 or kinds[n] not in (SCENE_NODE, DEBUG_NODE) for n in before):
-                number, unit = r.read('IH', values)
+            if any(n < 0 or g.kinds[n] not in (SCENE_NODE, DEBUG_NODE) for n in before):
+                number, unit = r.read('IH', g.values[i])
                 yield unit, number
 
 

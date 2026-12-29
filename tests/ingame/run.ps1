@@ -31,7 +31,7 @@ $bonesFile = Join-Path $GameDir 'trcoop-selftest-bones.csv'
 # The player's own save, and the one tests start from. Both are copied there by hand, once.
 $playersSave = Join-Path $root 'local-tmp\backups\slot1-keep'
 $testSave = Join-Path $root 'local-tmp\backups\slot2-start'
-# There while a run may have changed the saves, with the latest time it could; it stays when run.ps1 is killed.
+# There while a run may have changed the saves, with the latest time it could and the run's backup; it stays when run.ps1 is killed.
 $unfinished = Join-Path $root 'local-tmp\backups\run-unfinished'
 $code = 2
 $game = $null
@@ -43,7 +43,7 @@ $started = $null
 $previousDll = $null
 if ($CopySlot1 -and $GoOn) { throw '-CopySlot1 and -GoOn both name what is in slot 2' }
 if ($CopySlot1 -or $GoOn) { $Slot = 2 }
-$mayWrite = '^\s*(save|level|may-leave)\b'
+$mayWrite = '^\s*(save|save-part|level|story|watch|may-leave|node-in|node-out)\b'
 
 function Say($text) { Write-Host ("{0:HH:mm:ss} {1}" -f (Get-Date), $text) }
 
@@ -67,7 +67,7 @@ function Restore-PlayersSave {
     if ($saveDir) { foreach ($name in Restore-Saves $playersSave $saveDir.FullName) { Say "PUT BACK the player's $name, a run had changed it" } }
 }
 
-function Restore-Slot2 { if ($CopySlot1) { Restore-Saves $testSave $saveDir.FullName | Out-Null } }
+function Restore-Slot2 { if (-not $GoOn) { Restore-Saves $testSave $saveDir.FullName | Out-Null } }
 
 function Read-Result {
     if (-not (Test-Path $resultFile)) { return $null }
@@ -108,18 +108,27 @@ try {
     $shotsDir = Join-Path $runDir 'shots'
     New-Item -ItemType Directory -Force $shotsDir | Out-Null
     # The level pieces every scene of the levels in this run was made for.
-    $levels = @($Level) + @(if ($Script) { Select-String -Path $Script -Pattern '^\s*level\s+(\w+)' | ForEach-Object { $_.Matches[0].Groups[1].Value } })
+    $levels = @($Level) + @(if ($Script) { Select-String -Path $Script -Pattern '^\s*(?:level|story)\s+(\w+)' | ForEach-Object { $_.Matches[0].Groups[1].Value } })
     $pieces = foreach ($name in $levels | Select-Object -Unique) {
         & python (Join-Path $root 'tools\scene_layers.py') $GameDir $name --level --mask
         if ($LASTEXITCODE) { throw "could not read the level pieces of the scenes of $name" }
     }
     Set-Content (Join-Path $GameDir 'trcoop-selftest-pieces.txt') $pieces
+    # How to come to each scene in the state of the story, for the scripts that ask for one.
+    $storyFile = Join-Path $GameDir 'trcoop-selftest-story.txt'
+    if ($Script -and (Select-String -Path $Script -Pattern '^\s*(story\s|level\s+\w+\s+\d)' -Quiet)) {
+        $story = & python (Join-Path $root 'tools\scene_story.py') $GameDir @($levels | Select-Object -Unique)
+        if ($LASTEXITCODE) { throw 'could not read how the scenes are reached' }
+        Set-Content $storyFile $story
+    } else { Remove-Item -LiteralPath $storyFile -ErrorAction SilentlyContinue }
     Set-Content (Join-Path $GameDir 'trcoop-selftest-options.txt') "slot=$Slot`nscene=$Scene`nseed=$Seed`nset=$played`nshots=$shotsDir`nbackground=$(if ($Foreground) { 0 } else { 1 })`n" -NoNewline
 
     if ($Script) { Copy-Item $Script (Join-Path $GameDir 'trcoop-selftest-script.txt') }
 
     # The DLL continues from the least complete save, which sets the profile's current slot: keep a copy.
     if ($saveDir) {
+        $killed = if (Test-Path $unfinished) { Get-Content $unfinished | Select-Object -Skip 1 }
+        if ($killed) { foreach ($name in Restore-Others (Join-Path $killed 'remote') $saveDir.FullName $unfinished) { Say "$name is as before the run that was killed" } }
         New-Item -ItemType Directory -Force $backupDir | Out-Null
         Copy-Item $saveDir.FullName (Join-Path $backupDir 'remote') -Recurse
         Copy-Item (Join-Path $saveDir.Parent.FullName 'remotecache.vdf') $backupDir
@@ -132,7 +141,7 @@ try {
         }
         if (-not $GoOn) { foreach ($name in Restore-Saves $testSave $saveDir.FullName) { Say "$name is as at the start of the tests" } }
     }
-    Set-Content $unfinished (Get-Date).AddSeconds($TimeoutSec + 120).ToString('o')
+    Set-Content $unfinished (Get-Date).AddSeconds($TimeoutSec + 120).ToString('o'), $backupDir
     if ($CopySlot1) {
         $slot2Changed = $true
         Set-SaveCopy $playersSave $testSave $saveDir.FullName
@@ -193,7 +202,10 @@ finally {
     }
     $running = $game -and -not $game.HasExited
     $stepFailed = $false
-    if ($game -and -not $running) { Step "putting back the player's save" { Restore-PlayersSave } }
+    if ($game -and -not $running) {
+        Step "putting back the player's save" { Restore-PlayersSave }
+        Step 'putting back the progress of all slots' { foreach ($name in Restore-Others (Join-Path $backupDir 'remote') $saveDir.FullName $unfinished) { Say "$name is as before the run" } }
+    }
     if (($slot2Changed -or $started) -and -not $running) {
         Step 'putting back slot 2' { Restore-Slot2 }
         if (-not $stepFailed) { Step 'removing run-unfinished' { Remove-Item -LiteralPath $unfinished } }
@@ -251,7 +263,7 @@ finally {
         }
     }
     if ($autotestInstalled) {
-        Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), (Join-Path $GameDir 'trcoop-selftest-script.txt'), (Join-Path $GameDir 'trcoop-selftest-pieces.txt'), $bonesFile -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $GameDir 'trcoop-selftest-options.txt'), (Join-Path $GameDir 'trcoop-selftest-script.txt'), (Join-Path $GameDir 'trcoop-selftest-pieces.txt'), (Join-Path $GameDir 'trcoop-selftest-story.txt'), $bonesFile -ErrorAction SilentlyContinue
     }
     Say "exit $code, artifacts in $runDir"
 }

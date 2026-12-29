@@ -294,9 +294,72 @@ A friend is shown every scene the acting player goes on to without a break, and 
 The run of `scene-row-xp.txt` and two earlier ones of `scene-row-own.txt` (`20261226-224218`, `20261226-230013`) ended with exit 1 because the bone check found 2 to 8 bones off by up to 6 units in a sample taken between two pictures (`tick`); the pictures themselves had none off. The same happened before this change (`20261223-232154`).
 Not tested: two real games in a row, a row with a real script's timing on both sides, and lag beyond what `scene_test` plays through.
 
+### Looks by frame, a stopped world and arrivals, protocol 17
+
+What the acting player's game tells of a scene (hidden parts, dirt, materials, things in Lara's hands, picture, effects) is kept per scene for as many scenes as can wait in a row, so what is told of the next one no longer replaces what the one on screen needs. Hidden parts and materials also carry the scene's frame and are shown when the own copy comes to that frame; a wound no longer opens before the shot. A tutorial or a menu that stops the watcher's world also stops the wait for the scene, and it begins when the world goes on; before, it began among the wrong level pieces and the player could not leave the tutorial. A scene the level begins while it loads is told to the friends as soon as the acting player is there; before, they were told nothing.
+
+| What was tested | Result | Run |
+|---|---|---|
+| `scene-paused.txt`: a friend's scene comes while a tutorial stops the world | pass; with the old rule the scene stands among the wrong level pieces | `20261227-150056`, old rule `20261227-153120` |
+| 49:1, begun by its level while loading, watched by a friend elsewhere in the story | before: told nothing (`20261227-150432`); before the frames: Lara's hidden parts changed about 0.5 s too early (`20261227-152438`); now neither | `20261227-153736` |
+
+### Things of the level in a friend's scene, protocol 17
+
+In 67:0 the level's script removes its own bell as the scene brings another one that falls. The watching friend's game does not run that script, so the user saw two bells. The comparison of the self-test had looked at level pieces, actors and Lara only and reported nothing. It now also looks at every placed object and every group of ground of the loaded units, and the mod carries both, moved things included (method: `notes/dev-context/architecture.md`, "Things of the level").
+
+| What was tested | Result | Run |
+|---|---|---|
+| 67:0 with the wider comparison, mod as before | fails: 147 differences for a friend earlier in the story, 123 for a later one | `20261227-172328` |
+| The same with the things of the level carried | 0 differences for both friends (`scene-things.txt`: `20261227-215500`); one bell in all pictures of both plays (`20261227-181902`) | `20261227-185330` |
+| Sample of 8 scenes, mod as before | 49:1, 49:2, 2:0, 3:2, 9:1, 37:0 and 5:0 differ: ground, plants, a campfire, ropes, a torch | `20261227-173258` |
+| The same 8 scenes and 8 more, each for a friend earlier and later in the story, things carried | 0 differences in 13 scenes (17:0 for the later friend only, Lara died at the earlier place); 74:4, 26:1 and 57:0 are the next rows | `20261227-195605`, `20261227-203812` |
+| 74:4: the acting player's world had stood still, so the friend's copy was 1 s ahead and the mod hid crows it had not been told of yet | 19 differences; 0 with changes left alone until the acting game has told of that frame | `20261227-203812`, `20261227-211430` |
+| 26:1: Lara's own dirt afterwards | the game washes it off at that place within a second; the check now reads it at the moment it returns, 0 differences | `20261227-214508` |
+| 57:0: falling dust | an effect without a mesh; listed as a reason, effects are not carried this way | `20261227-214508` |
+| 3:2: the acting game loaded for more than 5 s in the middle | the friend stopped following and got the own things back early (39 and 40 differences); 0 since the own copy is followed to its end | `20261227-193009`, `20261227-195605` |
+| Pieces the own script switches in the friend's scene stay afterwards | pass (`scene-own-pieces.txt`); fails when the own switches are not heard (`20261227-232909`) | `20261227-233221` |
+| 32:0, asked for by its level in the first frames of play | held for the friend while Lara fell; such a scene no longer waits | `20261227-232655`, repaired `20261227-233800` |
+
+Two readers who compared pictures of both plays side by side then found two more kinds that the numbers had not covered. The user's rule for the radio and the bow, "only for the scene", holds for them too: the friend's game shows what the acting player's shows, and its own again afterwards.
+
+| What was tested | Result | Run |
+|---|---|---|
+| What hangs on Lara (weapons, quiver), 33:7, without the repair | 2 differences: bow and quiver missing on the friend's Lara | `20261228-001731` |
+| The same with it | 0 differences; her own things are drawn again 15 ms, one frame, after the scene | `20261228-002319` |
+| Ropes, 61:4 seen by a friend earlier in the story, without the repair | 10 differences: ropes only the friend has | `20261228-003141` |
+| The same with it | 0 differences | `20261228-003353` |
+| 49:1 right after 49:0 | its stream was left asleep by the game and the scene given up, twice of two; asked for again after 0.5 s it plays | `20261228-003751`, `20261228-015508`; repaired `20261228-021408` |
+| What hangs on the actors: the club in 67:0 | 1 difference; 0 since actors are carried like Lara | `20261228-010931`; `20261228-021408` |
+| Colours of clothes, 57:0, without the repair | 3 differences | `20261228-025311` |
+| The same with it | 0 differences | `20261228-030220` |
+| Pose of what broke or tipped over: the rail in 67:0 and four more things, 37:0 | found by both readers in the pictures; 2 and 2 differences by the new check | `20261228-031731` |
+| The same with poses carried, cloth left to the wind | 0 differences | `20261228-033442` |
+| Lent and hidden things when the scene ends, when she dies in it and when the friend leaves (`scene-hanging.txt`) | pass, all her own again | `20261228-025514` |
+| People twice, 9:1 and 9:3 | both readers saw a second Whitman, Jonah and Sam beside the actors; the numbers had not looked | `20261228-040102`, `20261228-041203` |
+| 67:0 with the wider comparison, the friend's game not told how many people there are | 3 differences: guards the acting player does not have | `20261228-051854` |
+| The same, told | 0 differences for the earlier friend | `20261228-053049` |
+| 52:0, crash while the scene is drawn: [scene-library-crash.md](scene-library-crash.md) | 3 of 3 runs crash without the repair, 10 of 10 rounds pass with it | `20261228-094829`, `20261228-095848` |
+| 37:1, 59:0, 61:4, 64:0, 66:0, 67:1, 67:2, 69:0 after the repairs of that day (pieces and looks wait for their frame, draw groups of level objects) | 0 differences | `20261228-103158` |
+| 44:0, the friend hangs by her hands when the scene comes and nobody presses her keys | never shown; now owed until she is free, unit test `ScenesMissedAreOwed` | `20261228-103158` |
+| 46:1, asked for while a scripted move takes Lara away | held for 6 minutes, until the test gave up; now it begins, unit test `HeldSceneOfAScriptedMoveBegins` | `20261228-103158` |
+| 78:0, crash in the drawing of simulated hair | the shared buffers of all hair went with a mesh the mod had dropped; repaired, `hair-goes.txt` | `20261228-103158` |
+| 33:0 and 62:0, who stands beside the actors | "0 differences", but the pictures showed another man, and no woman, behind Lara: the mod and the check had asked the instance that is never drawn | `20261228-174624` |
+| The same with the drawn section asked | both people there in place, pose and clothes; 0 differences | `20261228-183518`, `20261228-185316` |
+| 76:0 and 48:0, bottles and boxes that float | 1 and 5 differences while the mod read the place of the whole; 0 and 1 with that of the drawn section | `20261228-185835`, `20261228-190711` |
+| 33:2, a lattice that trembles | 1 difference: only its first pose was told, before it had swung open | `20261228-202502` |
+| 33:5, 33:11, many things that swing without end | the check overflows: 2642 and 2880 poses in one scene | `20261228-193856`, `20261228-194634` |
+| 49:1, the rope of her tied hands, which swings on and on | 1 difference; also with its pose told ten times a second, twice of two, so that rule was taken out. Open, cause unknown | `20261228-225857`, `20261229-005020`, `20261229-022647` |
+| 59:0, 47 cabin parts that hang on the bomber, without what tells how they sit there | 47 faults | `20261228-205639` |
+| 59:0 with it (`level_links.cpp`) | 0 differences; the pictures differ in light only | `20261228-214422` |
+| 33:5, 33:11 again, poses of swinging things told less often and a larger store in the check | 0 differences | `20261228-203348`, `20261228-214916` |
+| Draw groups of things that are one section, looked up by the section's own id | parts shown that the acting player does not see, 14 scenes | `20261228-222945`, `20261228-225857` |
+| The same looked up by the thing's id: 2:1, 66:0, 82:1; gulls that fly in 34:1 | 0 differences | `20261229-002821` |
+
+By the game's files, 64 of 155 scenes have a script that removes (34 scenes), hides (17), makes (6) or moves (19, Lara and enemies counted) something of the level or switches ground (17). Every other scene can differ too, because the friend may stand elsewhere in the story.
+
 ## What a scene costs
 
-No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health and level pieces are sent. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
+No cutscene data crosses the network: every game plays its own scene file, and only the order to start, the acting player's inputs, health, and what the scene looks like there are sent: level pieces, placed things and their poses, ropes, looks, people beside the actors. The four nearest people cost most, by the message sizes up to 290 kB/s per friend while all four are told (calculated, not measured over Steam); their poses may be lost on the way, so they do not hold up what has to arrive. A game whose script did not ask starts 0.2 to 0.35 s after the order, and 0.65 s when level pieces have to load (logs of 2026-12-24, one PC, NVMe disk). Loading pieces ahead would show the other point of the story early, so it was left out. The poses (up to 137 kB/s per friend) stop between two players who are both in a scene, because models are hidden then (`InScene`, `NeedsPoses`).
 
 ## Limits
 
@@ -320,15 +383,16 @@ No cutscene data crosses the network: every game plays its own scene file, and o
 - Hidden parts and swapped materials of Lara are shown only when both wear the same mesh, since they name parts of that mesh; otherwise the watcher keeps their own, and the log says so.
 - Lara's clothes get torn as in the friend's game only when her own costume has that state. With less than 400 MB of free address space they stay as they are, and everything else is still carried.
 - Loading another save by hand while a look is lent was not tried.
+- Whether a save during a scene keeps the seat lent to a thing that hangs on an actor (`level_links.cpp`) is not known.
 - A save during a scene is corrected on the next frame. A game that ends between its own write and that one keeps a save with the friend's pieces and the friend's state of the clothes.
 - When the watcher's own script changes the clothes during the scene to exactly what is lent, the change is taken for the lent state and lost.
-- A level piece the watcher's own story switches on during such a scene is off again afterwards, if the friend showed it too. The two cannot be told apart.
+- Things of the level the friend lacks are stood in for by a copy, in the acting player's pose when it is told (up to 40 joints, no cloth), else in its first one. An object made of several parts gets none, an animal or hanging body that has left its place stays where the own game has it unless it is one of the four nearest, and more than 96 moved things at once are not told. Ground that the own script and the friend's scene switch the same way is taken for lent and goes back.
+- The four people, animals or roaming things nearest to the camera are shown as in the acting player's game, by stand-ins with their pose, also when the friend's level lacks them. Of the others the friend sees no more of a kind than the acting player; those the own level lacks are not added.
+- A unit that the acting player's script loads ahead of time for the next part of the story is not loaded here (unit 32 during 33:7). Nothing of it was missing in the pictures of both watched plays.
 - In scenes without Lara, such as 49:4, the watcher sees their own level pieces, not the friend's.
-- A friend misses a scene that began without waiting when they are in a struggle or in a scene of their own for longer than it lasts, when they are dead or loading while it runs, or when they connect in the middle of it. A friend who misses a scene gets no experience for it.
+- A friend misses a scene when they are dead or loading while it begins and runs, or when they connect after its last frame. One that ran while they were in a struggle, a scripted move or another scene is shown afterwards; that is covered by `ScenesMissedAreOwed` (`tests/scene_test.cpp`) and by `scene-owed.txt` in the game (run `20261228-112610`). A friend who misses a scene gets no experience for it.
 - When a scene begins without waiting, a friend anywhere in the area is taken to the acting player and stays there afterwards.
 - A friend's event a player walks through is replaced by the cutscene the acting player goes on to.
-- When the acting player goes on to the next scene before the watcher's own copy of the first has begun, the first is shown without the wounds, blood, dirt and swapped materials of the acting player's game. The watcher has to be later than the first scene is long; the shortest known one, 27:4, lasts 2.5 s.
-- When the acting player begins the third scene of a row while the watcher still sees the first, the first loses its picture, effects and new things in Lara's hands, and the second its looks. No known row has a middle scene short enough.
 - The same friend gets the acting player's lock with the network's delay, so for a moment they can walk on.
 - A player who is free during a friend's event and dies reloads alone. When the acting player dies, everyone restarts.
 - In 17 of the 146 scenes no single state of the level holds all actors. An actor standing in one of the watcher's own pieces could then vanish when that piece goes off. Not seen in a run.

@@ -8,6 +8,8 @@
 // Guarded reads and shared calls of the running game, for the modules that act on the engine. Check game::Matches first.
 namespace engine {
 
+constexpr uint8_t kNoDraw = 0x4, kNoMesh = 0x8;  // of a drawable
+constexpr uint16_t kSection = 0x200;  // of an object made of several instances
 constexpr uint16_t kRemoving = 0x1, kCinematicActor = 0x10, kPlayer = 0x400, kNpc = 0x800, kCorpse = 0x4000;
 
 // Pointers of the game go stale across level loads: a bad one fails instead of faulting. The first parameter is a reader's context.
@@ -32,6 +34,7 @@ uintptr_t LaraInstance();
 
 // Of an instance.
 inline uint16_t FlagsOf(uintptr_t instance) { return Get<uint16_t>(instance + 0x5e); }
+inline uintptr_t WholeOf(uintptr_t instance) { return FlagsOf(instance) & kSection ? Get<uint32_t>(instance + 0x60) : instance; }  // of a section, or itself
 inline uint32_t InstanceId(uintptr_t instance) { return Get<uint32_t>(instance + 0x44); }
 inline uint64_t HandleOf(uintptr_t instance) { return Get<uint64_t>(instance + 0x50); }
 inline uint64_t PoolKey(uintptr_t instance) { return Get<uint64_t>(instance + 0xc8); }  // the handle, as the pool keeps it
@@ -59,7 +62,7 @@ inline uintptr_t ActorEntry(uintptr_t handler, int index) { return Get<uint32_t>
 inline uintptr_t StreamOf(uintptr_t reference) { return fn::SceneStream(Get<uint32_t>(reference + 4)); }
 inline int StreamState(uintptr_t stream) { return Get<int>(stream + 0x88); }
 inline uintptr_t StreamHandler(uintptr_t stream) { return Get<uint32_t>(stream + 0x3cf0); }
-constexpr int kStreamReady = 4, kStreamPlays = 5;
+constexpr int kStreamAsleep = 1, kStreamReady = 4, kStreamPlays = 5;
 bool SceneTakesPlayer(uintptr_t handler);  // it directs Lara or the camera
 
 struct Callback { void* const* table; };  // table[0]: void __fastcall (Callback*, void*)
@@ -67,6 +70,15 @@ void CallEveryUpdate(Callback& callback);
 
 // Object ids of a friend: the engine indexes its list of names with them unchecked.
 bool KnownObject(uint32_t id);
+uintptr_t CameraComponent();
+uintptr_t DrawnCamera();  // 0 without one; its place is at +0x80
+
+// The game's tables of loaded things: a list of nodes per bucket, each {next, key, value}. Calls visit(node address).
+template<class Visit> void EachNode(uint32_t table, Visit visit) {
+    const uint32_t buckets = Get<uint32_t>(Base() + table), size = Get<uint32_t>(Base() + table + 0xc);
+    for (uint32_t i = 0; buckets && i < size; ++i)
+        for (uint32_t node = Get<uint32_t>(buckets + i * 4); node; node = Get<uint32_t>(node)) visit(node);
+}
 
 // Calls visit(instance address, flags) for every live instance.
 template<class Visit> void EachInstance(Visit visit) {

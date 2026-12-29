@@ -3,6 +3,8 @@
 namespace engine {
 
 uintptr_t Controller() {
+    // When a level goes, the player still names a controller that is freed.
+    if (Get<uint32_t>(Base() + at::kMainState) != 1) return 0;
     const uintptr_t player = LaraPlayer();
     return Get<uint32_t>(player ? player + 0x2338 : 0);
 }

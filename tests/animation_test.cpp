@@ -202,7 +202,18 @@ static void Smoothing() {
         for (int i = 0; i < 48; ++i) CHECK(fabsf(out[i] - b[i]) < .05f);
     }
 }
+void Seen() {
+    // Turned a quarter around z and twice as large: what is 2 ahead of it in the world is 1 along its own axis.
+    const float first[16]{0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 10, 20, 30, 1};
+    const float ahead[16]{0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 10, 22, 30, 1};
+    float out[16];
+    Relative(first, first, out);
+    for (int i = 0; i < 16; ++i) CHECK(fabsf(out[i] - (i % 5 ? 0.f : 1.f)) < 1e-5f);
+    Relative(first, ahead, out);
+    CHECK(fabsf(out[12] - 1) < 1e-5f && fabsf(out[13]) < 1e-5f && fabsf(out[14]) < 1e-5f && out[15] == 1);
+}
 int main() {
+    Seen();
     Faults(); Smoothing();
     Codec(); Transport(); CaptureTests();
     printf("animation_test: %s\n", failures ? "FAILED" : "ok");

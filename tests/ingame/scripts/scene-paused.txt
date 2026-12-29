@@ -1,0 +1,24 @@
+# A tutorial has stopped the world here when the friend starts a scene: the keys stay hers, and the scene waits, also past its own end there.
+wait 1000
+mark
+friend-joins
+friend-at 0 0
+wait 1500
+pause 1
+wait 500
+friend-scene 3
+wait 25000
+expect scene = 0
+expect own-input = 1
+expect alive = 1
+friend-scene-ends
+wait 1000
+pause 0
+until scene-number = 3 20000
+until own-input = 0 3000
+expect +missing-actors = 0
+until scene = 0 60000
+until own-input = 1 10000
+until own-pieces = 1 20000
+expect +given-up = 0
+friend-leaves

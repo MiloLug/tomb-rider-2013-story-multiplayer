@@ -54,10 +54,10 @@ public:
         if (loaded) { e->since = now; e->failed = false; }
         else if (now - e->since >= kLoadMs) e->failed = true;
     }
-    // An object nobody wanted for kKeepMs, taken out; 0 when there is none. One that failed stays, or it would be tried for ever.
-    uint32_t TakeUnwanted(uint32_t now) {
+    // An object nobody wanted for that long, taken out; 0 when there is none. One that failed stays, or it would be tried for ever.
+    uint32_t TakeUnwanted(uint32_t now, uint32_t keepMs = kKeepMs) {
         for (size_t i = 0; i < count_; ++i) {
-            if (entries_[i].failed || now - entries_[i].wantedAt < kKeepMs) continue;
+            if (entries_[i].failed || now - entries_[i].wantedAt < keepMs) continue;
             const uint32_t object = entries_[i].object;
             entries_[i] = entries_[--count_];
             return object;

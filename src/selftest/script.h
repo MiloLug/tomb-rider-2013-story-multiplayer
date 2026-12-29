@@ -6,7 +6,7 @@
 // Pure: a Host supplies what is seen and carries out the commands. scripted.cpp is the one for the game.
 namespace script {
 
-constexpr size_t kLines = 300, kNames = 128, kArgs = 4, kWord = 24, kNoteLength = 96;
+constexpr size_t kLines = 600, kNames = 192, kArgs = 4, kWord = 24, kNoteLength = 96;
 
 enum class Do : uint8_t {
     // carried out here
@@ -16,7 +16,7 @@ enum class Do : uint8_t {
     // the friend, enemies and scenes
     chooseFriend, friendJoins, friendLeaves, friendAt, friendLate, friendHurts, friendKills, friendScene, friendSceneRaw, friendSceneEnds,
     friendAsks, friendLooks, friendDies, friendReloads, friendQuiet, friendClimbs, friendWalks, friendLocks, friendBusy, friendFollows,
-    enemy, enemyAt, sameEnemy, hurt, askScene, askSceneNow, dropScene, lockWalking, wear, friendWears, friendWearsObject, friendDirt, friendPiece, friendSwap, friendActorDirt, friendBoneDirt, actorBoneDirt, actorLooks, ownSwap, friendSceneVersion, friendPicture, friendHair, ownHair, friendNode, friendNodesOver, friendHolds, giveItem, nodeIn, nodeOut, objective, friendGives, giftUnmark, friendGains, ownNode, pad, ownPicture, menuPicture, pictureSlot, denyCostume, simulatedHair, room, die, pause, save, savePart, level, mayLeave, ledges
+    enemy, enemyAt, sameEnemy, hurt, askScene, askSceneNow, dropScene, lockWalking, wear, friendWears, friendWearsObject, friendDirt, friendPiece, friendSwap, friendActorDirt, friendBoneDirt, actorBoneDirt, actorLooks, ownSwap, friendSceneVersion, friendPicture, friendHair, ownHair, friendNode, friendNodesOver, friendHolds, friendHangs, friendRope, giveItem, nodeIn, nodeOut, objective, friendGives, giftUnmark, friendGains, ownNode, pad, ownPicture, menuPicture, pictureSlot, denyCostume, simulatedHair, room, keepLoaded, holdLibraries, die, pause, save, savePart, level, story, watch, mayLeave, ledges
 };
 enum class Target : uint8_t { enemy, friendly, home };
 

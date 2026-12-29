@@ -5,6 +5,7 @@
 #include "engine/game.h"
 #include "features/attachments.h"
 #include "features/costumes.h"
+#include "features/scene_looks.h"
 #include "features/visual.h"
 #include "platform/log.h"
 #include <windows.h>
@@ -320,7 +321,7 @@ bool Create(int i, uint64_t peer, const Round& round, uintptr_t* actor) {
     if (!g_retry[i].Due(round.now)) return true;
     Log("models: spawning slot %d object %u stream %d", i, Get<uint32_t>(round.object + 12), round.streamId);
     const uintptr_t made = visual::Spawn(round.object, -1, {slot.pose.position[0], slot.pose.position[1], slot.pose.position[2], 0},
-                                         slot.pose.yaw, round.streamId);
+                                         {0, 0, slot.pose.yaw, 0}, round.streamId);
     if (!made) { g_retry[i].Failed(round.now); Log("models: spawn returned null"); return true; }
     slot.handle = visual::Handle(made);
     slot.peer = peer; slot.sourceInstance = round.local.instance;
@@ -424,7 +425,7 @@ bool UpdateFriend(int i, const Mailbox& desired, Round& round) {
     fn::TurnTo(actor, &rot);
     if (Animate(i, actor, frame, now)) ++round.animated;
     else StopDrawing(i);
-    attachments::Hang(i, actor, gear, round.streamId, now);
+    attachments::Hang(i, peer, actor, gear, round.streamId, now);
     ++round.visible;
     return true;
 }
@@ -562,9 +563,10 @@ void ShareLook(coop::World& world, const coop::Peers& peers, const coop::Snapsho
     costumes::SetThread();
     if (!g_registered || !(local.flags & coop::Playing)) return;
     static coop::CostumeEvent own{};
-    if (costumes::Own(own)) world.ShareCostume(peers, own, now);
+    if (costumes::Own(own)) { scene_looks::NameScene(own); world.ShareCostume(peers, own, now); }
     coop::GearEvent gear;
-    if (attachments::Own(gear)) world.ShareGear(peers, gear, now);
+    if (attachments::Own(gear)) { scene_looks::NameScene(gear); world.ShareGear(peers, gear, now); }
+    attachments::Share(world, peers, gear, now);
 }
 bool LocalPose(uint32_t now, animation::Frame& out) {
     AcquireSRWLockShared(&g_lock);

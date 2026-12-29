@@ -71,11 +71,10 @@ bool Owns(uintptr_t instance) {
 }
 uint64_t Handle(uintptr_t instance) { return HandleOf(instance); }
 
-uintptr_t Spawn(uintptr_t object, int model, Vector position, float yaw, int streamId) {
+uintptr_t Spawn(uintptr_t object, int model, Vector position, Vector rotation, int streamId) {
     // Omit optional modern components. The engine still initializes common model/transform
     // and legacy asset components; the custom family replaces all Player callbacks.
     uint32_t components[50]{};
-    Vector rotation{0, 0, yaw, 0};
     BirthParams birth;
     birth.object = object;
     birth.position = &position; birth.rotation = &rotation;
@@ -100,6 +99,12 @@ bool DrawTable::Install(uintptr_t instance, BeforeFn before, DrawFn draw) {
     *reinterpret_cast<void***>(drawable) = table;
     return true;
 }
+bool DrawTable::On(uintptr_t drawable) const { return Get<uint32_t>(drawable) == uint32_t(reinterpret_cast<uintptr_t>(storage_ + 1)); }
+void DrawTable::Remove(uintptr_t drawable) const {
+    if (On(drawable)) *reinterpret_cast<uintptr_t*>(drawable) = Base() + table::kDrawable;
+}
+bool __thiscall DrawsNothing(void*, void*, void*) { return false; }
+void __thiscall DrawNothing(void*, void*, void*) {}
 bool EngineBefore(void* drawable, void* matrix, void* info) {
     // Use synchronous skeleton preparation for puppets. Otherwise the engine queues
     // a job reading these matrices while a later Draw callback may replace them.

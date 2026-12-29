@@ -8,7 +8,7 @@ namespace loads {
 using namespace engine;
 
 static Book* g_books;
-static uint32_t g_changes;
+static uint32_t g_changes, g_keepMs = costume::kKeepMs;
 
 uint32_t Object(uint32_t id) { return uint32_t(fn::LoadedObject(int(id))); }
 
@@ -19,6 +19,11 @@ uint32_t MeshOf(uint32_t id, int model) {
     return mesh && Get<uint32_t>(mesh) == Base() + table::kRenderMesh ? mesh : 0;
 }
 
+uint32_t JointsOf(uint32_t id) {
+    const uint32_t model = MeshOf(id) ? Get<uint32_t>(Get<uint32_t>(Object(id) + 0x34)) : 0, list = model ? Get<uint32_t>(model + 0x6c) : 0;
+    return model ? Get<uint32_t>(list ? list : model + 4) : 0;
+}
+
 Book::Book(const char* what, bool meshes, uint32_t mb) : what_(what), meshes_(meshes), mb_(mb), next_(g_books) { g_books = this; }
 
 uint32_t PendingMb() {
@@ -27,6 +32,9 @@ uint32_t PendingMb() {
     return mb;
 }
 uint32_t Changes() { return g_changes; }
+#ifdef TRCOOP_AUTOTEST
+void Keep(uint32_t ms) { g_keepMs = ms; }
+#endif
 
 void Book::Ask(uint32_t object, uint32_t now) {
     if (!object || !Want(object, now)) return;
@@ -44,7 +52,7 @@ void Book::Follow(uint32_t now) {
         }
         Loaded(entry.object, loaded, now);
     }
-    while (const uint32_t object = TakeUnwanted(now)) {
+    while (const uint32_t object = TakeUnwanted(now, g_keepMs)) {
         Log("%s: object %u is not worn any more", what_, object);
         fn::DropObject(int(object));
     }

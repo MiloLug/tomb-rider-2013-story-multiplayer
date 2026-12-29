@@ -7,6 +7,7 @@ namespace loads {
 
 uint32_t Object(uint32_t id);                // of the loaded object; 0 when it is not there. id: see engine::KnownObject
 uint32_t MeshOf(uint32_t id, int model = 0);  // 0 while it is not loaded
+uint32_t JointsOf(uint32_t id);               // of its first model: 1 for a stiff thing, 0 while it is not loaded
 
 struct Book : costume::Wardrobe {
     // meshes: an object is ready once its first model has a mesh. mb: what a load may take of the address space.
@@ -23,5 +24,8 @@ private:
 // Of all books together:
 uint32_t PendingMb();  // what the loads still running may take
 uint32_t Changes();    // grows when something came or went
+#ifdef TRCOOP_AUTOTEST
+void Keep(uint32_t ms);  // how long an object stays after the last time it was asked for
+#endif
 
 }  // namespace loads

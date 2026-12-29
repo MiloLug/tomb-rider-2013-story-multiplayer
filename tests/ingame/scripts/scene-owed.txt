@@ -1,0 +1,25 @@
+# A scene of the friend begins and ends while a scene of her own level plays. She is shown it afterwards, and then let go.
+wait 1000
+ask-scene 3
+until scene-number = 3 15000
+friend-joins
+friend-at 0 0
+wait 2500
+expect scene-number = 3
+mark
+friend-scene 0
+wait 700
+friend-scene-ends
+wait 700
+expect scene-number = 3
+expect watching = 0
+until scene-number = 0 60000
+expect watching = 1
+until scene = 0 60000
+until watching = 0 3000
+until own-input = 1 5000
+wait 3000
+expect scene = 0
+expect stands = 1
+expect alive = 1
+expect +controls-back = 1

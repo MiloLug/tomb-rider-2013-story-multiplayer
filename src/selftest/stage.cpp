@@ -13,6 +13,7 @@
 #include "selftest/sceneprobe.h"
 #include "selftest/scenery.h"
 #include "selftest/simpeer.h"
+#include "selftest/story.h"
 
 namespace stage {
 
@@ -68,7 +69,7 @@ void GoHome() {
     memcpy(lara, g_home, sizeof lara);
 }
 void ForgetHome() { g_haveHome = false; }
-void ForgetLevel() { scenery::LevelLeft(); ForgetHome(); g_pickedScene = false; unit = ~0u; sceneCount = 0; }
+void ForgetLevel() { scenery::LevelLeft(); story::LevelLeft(); ForgetHome(); g_pickedScene = false; unit = ~0u; sceneCount = 0; }
 void FromHome(float x, float y, float out[3]) { out[0] = g_home[0] + x; out[1] = g_home[1] + y; out[2] = g_home[2]; }
 
 int Hp(uint32_t id) {

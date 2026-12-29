@@ -9,7 +9,7 @@ constexpr int kFamily = 0x54524350; // private TRCP family; no Player callbacks
 
 void __cdecl Init(void* instance, void*);  // the family's own
 void SetUp(uintptr_t instance);  // the same, again after birth, which can reset flags
-uintptr_t Spawn(uintptr_t object, int model, engine::Vector position, float yaw, int streamId);  // model -1: the object's first; 0: failed
+uintptr_t Spawn(uintptr_t object, int model, engine::Vector position, engine::Vector turn, int streamId);  // model -1: the object's first; 0: failed
 void Retire(uintptr_t instance);
 void SetSolid(uintptr_t instance, bool solid);
 uint64_t Handle(uintptr_t instance);
@@ -22,9 +22,14 @@ public:
     using BeforeFn = bool (__thiscall*)(void* drawable, void* matrix, void* info);
     using DrawFn = void (__thiscall*)(void* drawable, void* matrix, void* info);
     bool Install(uintptr_t instance, BeforeFn before, DrawFn draw);
+    bool On(uintptr_t drawable) const;
+    void Remove(uintptr_t drawable) const;  // nothing happens when it has another table by now
 private:
     void* storage_[22]{}; // RTTI locator plus 21 primary virtual methods
 };
+// The two for what is there and is not drawn.
+bool __thiscall DrawsNothing(void*, void*, void*);
+void __thiscall DrawNothing(void*, void*, void*);
 // What the engine does in the place of the two.
 bool EngineBefore(void* drawable, void* matrix, void* info);
 void EngineDraw(void* drawable, void* matrix, void* info);

@@ -40,7 +40,12 @@ bool MeshOf(uintptr_t instance, Mesh& out) {
 }
 uintptr_t Own(const Mesh& mesh, int part) { return Get<uint32_t>(mesh.parts + uint32_t(part) * 0x50 + 0x38); }
 uintptr_t Now(const Mesh& mesh, int part) { return Get<uint32_t>(mesh.now + uint32_t(part) * 0x70); }
-uintptr_t Find(uint32_t id) { return id ? fn::MaterialWithId(0, id) : 0; }
+}  // namespace
+uintptr_t Find(uint32_t id) {
+    const uintptr_t material = id ? fn::MaterialWithId(0, id) : 0;
+    return Get<uint32_t>(material ? material + 0xc : 0) ? material : 0;  // it is listed before its values are there, and the game would read them
+}
+namespace {
 
 // The game finds a material by its id only. A material itself does not know its id.
 struct Known { uint32_t material, id; } g_known[8192];
@@ -59,6 +64,7 @@ void ListAll() {
     }
     std::sort(g_known, g_known + g_knownCount, [](const Known& a, const Known& b) { return a.material < b.material; });
 }
+}  // namespace
 uint32_t IdOf(uintptr_t material) {
     if (!material) return 0;
     for (int tries = 0; tries < 2; ++tries) {
@@ -73,6 +79,7 @@ uint32_t IdOf(uintptr_t material) {
     }
     return 0;
 }
+namespace {
 int PartWith(const Mesh& mesh, uint32_t from) {
     for (int i = 0; i < mesh.count; ++i) if (IdOf(Own(mesh, i)) == from) return i;
     return -1;
@@ -104,6 +111,7 @@ bool Matches(const uint8_t* base) {
         {fn::MaterialWithId.rva, "\x55\x8b\xec\x8b\x4d\x08\x33\xd2\x8b\xc1\xf7\x35", 12},
         {fn::ChoosePasses.rva, "\x55\x8b\xec\x83\xec\x2c\x53\x56", 8},
         {fn::SetBoneValues.rva, "\x53\x8b\xdc\x83\xec\x08", 6},
+        {fn::SetClothes.rva, "\x55\x8b\xec\x8a\x45\x08\x88\x41\x4c\x8b\x45\x0c\x89\x41\x50", 15},
     };
     uint32_t table[2];
     memcpy(&table[0], base + fn::MaterialWithId.rva + 17, 4);
@@ -125,11 +133,21 @@ void Collect(uintptr_t instance, uint32_t id, coop::SwapsEvent& out) {
     }
 }
 
-void Show(uintptr_t instance, uint32_t id, const coop::SwapsEvent& theirs) {
+void Show(uintptr_t instance, uint32_t id, const coop::SwapsEvent& told, bool alike) {
     const uint64_t handle = PoolKey(instance);
     for (Loan& l : g_lent) l.told = false;
     Mesh mesh;
     const bool here = MeshOf(instance, mesh);
+    static coop::SwapsEvent theirs;
+    theirs = told;
+    for (int p = 0; here && alike && p < mesh.count; ++p) {
+        const uintptr_t own = Own(mesh, p);
+        const uint32_t name = IdOf(own);
+        bool swapped = Now(mesh, p) != own, known = !name || theirs.count == coop::kSwapMax;
+        for (const Loan& l : g_lent) swapped |= l.handle == handle && l.model == mesh.model && l.swap.from == name && l.swap.to == name;
+        for (uint32_t i = 0; i < theirs.count; ++i) known |= theirs.entries[i].id == id && theirs.entries[i].from == name;
+        if (swapped && !known) theirs.entries[theirs.count++] = {id, name, name};
+    }
     for (uint32_t i = 0; here && i < theirs.count; ++i) {
         const SwapEntry& swap = theirs.entries[i];
         if (swap.id != id) continue;
@@ -192,6 +210,10 @@ void Put(uintptr_t instance, int number, int other) {
     Mesh mesh;
     if (!First(instance, number) || !First(instance, other) || !MeshOf(instance, mesh)) return;
     Set(instance, mesh, number, number == other ? 0 : Own(mesh, other), coop::kLaraLook);
+}
+bool Refused(uintptr_t instance) {
+    for (const Loan& l : g_lent) if (l.handle == PoolKey(instance) && l.refused) return true;
+    return false;
 }
 uint32_t First(uintptr_t instance, int number) {
     Mesh mesh;
