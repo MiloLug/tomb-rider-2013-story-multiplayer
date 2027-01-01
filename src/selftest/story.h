@@ -24,7 +24,9 @@ End Fire();
 void SkipFilm();  // some follow a scene for minutes, and no level is left while one runs
 void Guard();     // every frame while she waits in the level: nobody hurts her, and who holds her is beaten
 void Unguard();
-void ShowActors();  // the pieces of the scene's actors, when what the player did before decides about them and a clean start does not know it
+bool Approach(const Entry& entry, int attempt, int step);  // fires one of the events before the last that the player causes; false: that was all
+void GiveThings(const Entry& entry);  // what the scene puts in Lara's hands and she does not own
+void ShowActors(const Entry& entry);  // the pieces of the scene's actors, when what the player did before decides about them and a clean start does not know it
 void LogMissing();  // what a scene that is asked for and does not play waits for
 
 // A node of a level's script switches a piece.

@@ -22,7 +22,7 @@ struct Chunk {
     coop::Snapshot state;
     Bone bones[kBonesPerChunk]{};
 };
-static_assert(sizeof(Bone) == 24 && sizeof(Chunk) == 1140, "pose wire ABI; bump protocol on change");
+static_assert(sizeof(Bone) == 24 && sizeof(Chunk) == 1156, "pose wire ABI; bump protocol on change");
 static_assert(sizeof(Chunk) <= 1200, "Steam unreliable packet limit");
 
 bool Pack(const float* matrix, const float* origin, Bone& out);

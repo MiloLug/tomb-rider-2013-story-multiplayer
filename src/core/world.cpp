@@ -109,6 +109,7 @@ size_t EventSize(const EventMessage& m) {
     case EventType::item: return kEventHeader + sizeof m.item;
     case EventType::trait: return kEventHeader + sizeof m.trait;
     case EventType::scene: return kEventHeader + sizeof m.scene;
+    case EventType::ask: return kEventHeader + sizeof m.ask;
     case EventType::input: return m.input.count <= kInputMax ? kEventHeader + 4 + m.input.count * sizeof(InputEntry) : 0;
     case EventType::struggle: return kEventHeader + sizeof m.struggle;
     case EventType::reloaded: return kEventHeader + sizeof m.reloaded;
@@ -175,7 +176,12 @@ bool DecodeEvent(const void* data, size_t size, EventMessage& out) {
     case EventType::trait: return out.trait.id < kTraitCount;
     case EventType::scene:
         return out.scene.unit <= 0xffff && out.scene.cine <= 0xffff && out.scene.phase >= ScenePhase::request &&
-               out.scene.phase <= ScenePhase::actorDied && out.scene.locked <= 1 && Finite(out.scene.position, 3, kFar);
+               out.scene.phase <= ScenePhase::behind && out.scene.locked <= 1 && !out.scene.reserved && Finite(out.scene.position, 3, kFar);
+    case EventType::ask: {
+        const NodeKey& n = out.ask.play;
+        const bool none = !n.owner && !n.flags && !n.nodes && !n.index && !n.print;
+        return (none || (n.owner <= INT_MAX && n.index < n.nodes)) && out.ask.unit <= 0xffff && out.ask.cine <= 0xffff;
+    }
     case EventType::input:
         for (size_t i = 0; i < out.input.count; ++i) {
             const InputEntry& e = out.input.entries[i];

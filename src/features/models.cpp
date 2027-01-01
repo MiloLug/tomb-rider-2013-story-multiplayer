@@ -447,7 +447,7 @@ void __thiscall Update(Callback*) {
         const uintptr_t manager = Get<uint32_t>(Base() + at::kPlayers), player = Get<uint32_t>(Get<uint32_t>(manager + 8));
         if (const uintptr_t instance = Get<uint32_t>(player + 0x230c)) {
             round.object = Get<uint32_t>(instance + 0x40);
-            round.streamId = Get<uint16_t>(fn::StreamPart(instance) + 0x12);
+            round.streamId = UnitOf(instance);
         }
     }
     for (int i = 0; i < coop::kMaxPeers; ++i) if (!UpdateFriend(i, desired, round)) return;

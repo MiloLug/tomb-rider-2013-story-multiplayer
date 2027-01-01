@@ -60,8 +60,8 @@ size_t EncodeNpcs(NpcKind kind, uint32_t area, uint32_t sequence, int part, int 
                   const HitMark* marks, NpcMessage& out);  // marks: kMarks of them, or nullptr
 bool DecodeNpcs(const void* data, size_t size, NpcMessage& out);
 
-enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces, picture, skin, nodes, props, gift, things, places, ropes, pose, crowd, parts, figure, links };
-enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied };
+enum class EventType : uint8_t { damage = 1, death, item, trait, scene, input, struggle, reloaded, looks, alive, costume, gear, swaps, pieces, picture, skin, nodes, props, gift, things, places, ropes, pose, crowd, parts, figure, links, ask };
+enum class ScenePhase : uint32_t { request = 1, cancel, start, playing, ended, actorDied, behind };
 struct DamageEvent { uint32_t id; int32_t amount; uint32_t killed, number; };  // id: the deciding game's; number: see HitMark
 struct AliveEvent { uint32_t id; };  // the deciding game's id; the same enemy lives in the sender's game
 // again: a death already on record was repeated in the deciding game after a reload, so it makes no new record.
@@ -81,8 +81,9 @@ struct LayerSet {
     }
 };
 constexpr int kLayerMax = 127;
-// locked: the level's script keeps the sender from walking.
-struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; uint32_t locked; };
+// locked: the level's script keeps the sender from walking. actor: who acts, 0: the sender. With `ended`, not 0: only an
+// answer to a request, and the sender's present scene goes on.
+struct SceneEvent { uint32_t unit, cine; ScenePhase phase; float position[3]; uint32_t locked, reserved; uint64_t actor; };
 // The level pieces in all units loaded in the sender's game, at this frame of the scene; frame 0: as it begins.
 struct UnitPieces { uint32_t unit; LayerSet layers; };
 struct PiecesEvent { uint32_t unit, cine, count, frame; UnitPieces units[kUnitMax]; };
@@ -149,6 +150,8 @@ struct NodesEvent { uint32_t unit, cine, count, frame; NodePlay plays[kPlayMax];
 struct PropEntry { uint64_t hidden; uint16_t object; uint8_t model, thing, reserved[4]; };
 constexpr size_t kPropMax = 7;
 struct PropsEvent { uint32_t unit, cine, count, reserved; PropEntry entries[kPropMax]; };
+// The script node that asked for a held scene. play all 0: it has no key that another game could find.
+struct AskEvent { uint32_t unit, cine; NodeKey play; };
 // Experience that the acting player's script gave for a scene. The node of an objective is told by the objective instead:
 // owner is its number, flags kObjectiveFlags, the rest 0.
 constexpr uint16_t kObjectiveFlags = 0xffff;
@@ -244,10 +247,12 @@ struct EventMessage {
         PartsEvent parts;
         FigureEvent figure;
         LinksEvent links;
+        AskEvent ask;
     };
 };
 constexpr size_t kEventHeader = 8;
 constexpr size_t kLooksHeader = 16, kGearHeader = 16, kSwapsHeader = 16, kPiecesHeader = 16, kPictureHeader = 52, kSkinHeader = 16, kNodesHeader = 16, kPropsHeader = 16, kThingsHeader = 16 + 8 * kUnitMax, kPlacesHeader = 16, kPartsHeader = 16 + 8 * kPartsMasks, kRopesHeader = 16, kLinksHeader = 16, kPoseHeader = 20;
+static_assert(sizeof(SceneEvent) == 40 && sizeof(AskEvent) == 20, "wire size; bump kProtocol on change");
 static_assert(sizeof(CostumeEvent) == 24 + 2 * kSkinBones, "wire size; bump kProtocol on change");
 static_assert(sizeof(GearEntry) == 24 && sizeof(GearEvent) == kGearHeader + 24 * kGearMax, "wire size; bump kProtocol on change");
 static_assert(sizeof(LookEntry) == 48 && sizeof(LooksEvent) == kLooksHeader + 48 * kLookMax, "wire size; bump kProtocol on change");

@@ -25,6 +25,26 @@ bool Hangs(Memory& m, uint32_t base, uint32_t player) {
     if (!owner[0] && !owner[1]) return true;
     return owner[0] < at::kInstanceMax && m.Get(base + at::kInstances + owner[0] * at::kInstanceSize + 0xc8, alive) && !memcmp(owner, alive, sizeof owner);
 }
+
+// Not known while she is between levels; the sample is good without it.
+void FindUnit(Memory& m, uint32_t base, uint32_t instance, coop::Snapshot& s) {
+    uint32_t part[2], stamp;
+    uint16_t in;
+    if (!m.Get(instance + 0x50, part) || !part[1] || part[0] >= at::kInstanceMax) return;
+    const uint32_t record = base + at::kStreamParts + part[0] * at::kStreamPartSize;
+    if (!m.Get(record + 0x24, stamp) || stamp != part[1] || !m.Get(record + 0x12, in)) return;
+    for (uint32_t i = 0; i < at::kUnitMax; ++i) {
+        struct { uint32_t id, scenario; uint8_t used, rest[3]; uint32_t level; } unit;
+        if (!m.Get(base + at::kUnits + i * at::kUnitSize, unit)) return;
+        if (unit.id != in || (unit.used & 0x7f) != 2) continue;
+        uint32_t terrain, ground;
+        float origin[3];
+        if (!m.Get(unit.level, terrain) || !m.Get(terrain + 0x10, ground) || !m.Get(ground, origin)) return;
+        s.unit = in;
+        memcpy(s.origin, origin, sizeof origin);
+        return;
+    }
+}
 }
 
 bool Capture(ReadFn read, void* ctx, uint32_t base, coop::Snapshot* out, CaptureInfo* info) {
@@ -78,6 +98,7 @@ bool Capture(ReadFn read, void* ctx, uint32_t base, coop::Snapshot* out, Capture
         s.checkpoint = checkpoint;
     }
     if (Hangs(m, base, player)) s.flags |= coop::Busy;
+    FindUnit(m, base, instance, s);
     // Unlike the checkpoint's number, this also changes with a second save at the same camp.
     uint32_t save;
     uint64_t savedAt;

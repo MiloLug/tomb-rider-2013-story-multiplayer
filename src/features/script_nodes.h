@@ -7,6 +7,11 @@ namespace script_nodes {
 
 constexpr uint16_t kOfLevel = 1;  // among the flags of a key: a script of the level itself, not one every object of a kind has
 
+bool Matches(const uint8_t* base);
+bool Install();
+// The node whose script runs now, 0 for none: during a call of a script it is the one that makes it.
+uintptr_t Running();
+
 // The place of a node in the level. False for a script of something born in play, whose number each game gives itself.
 bool KeyOf(uintptr_t node, coop::NodeKey& out);
 // The own copy of that node, 0 when it is not loaded or of another class. slot: the message entry of the class.

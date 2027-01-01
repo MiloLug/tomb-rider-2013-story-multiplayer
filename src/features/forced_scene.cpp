@@ -63,12 +63,6 @@ void DropAsleep(uintptr_t scene) {
     fn::StopScene(Get<uint32_t>(scene + 4));
     asleep = 0;
 }
-// Without `waits` it takes the place of a scene that plays or is about to.
-void Read(uintptr_t scene, bool waits) {
-    DropLeftover(scene);
-    DropAsleep(scene);
-    if (!StreamOf(scene)) fn::LoadScene(scene, waits);
-}
 // Another scene is loaded and not yet played, by a script that would find it gone.
 bool OtherWaits() {
     const uintptr_t handler = SceneHandler(), stream = handler ? Get<uint32_t>(handler + 4) : 0;
@@ -143,6 +137,11 @@ void EndForced(bool stop) {
 
 }  // namespace
 
+void Read(uintptr_t scene, bool waits) {
+    DropLeftover(scene);
+    DropAsleep(scene);
+    if (!StreamOf(scene)) fn::LoadScene(scene, waits);
+}
 // After the game has let go of the scene, or as another takes its place.
 static void NoteEnd(uint32_t now, bool lives) {
     // It is gone the moment it is over, and a stall leaves out frames, so the very last may never be seen.

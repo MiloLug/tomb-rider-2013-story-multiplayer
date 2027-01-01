@@ -3,12 +3,11 @@
 wait 8000
 until scene = 0 200000
 until own-input = 1 15000
-friend-joins
-friend-at 0 0
 level qt_the_ritual
 wait 10000
 until scene = 0 200000
 until own-input = 1 15000
+friend-joins
 friend-at 0 0
 wait 2500
 mark

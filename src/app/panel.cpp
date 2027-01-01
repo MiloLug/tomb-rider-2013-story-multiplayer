@@ -32,38 +32,34 @@ float Distance(const float a[3], const float b[3]) {
     return sqrtf((a[0]-b[0])*(a[0]-b[0]) + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2]));
 }
 
-void SceneText(Text& text, const View& v, uint32_t now) {
+void SceneText(Text& text, const View& v) {
     const scenes::Status scene = scenes::Current();
     wchar_t name[64] = L"";
     if (scene.watching) {
         steam::Name(scene.watching, name, 64);
         text.Add(L"Watching %ls", name);
     } else if (scene.holding) {
-        const coop::Snapshot* near[coop::kMaxPeers]{};
-        int friends = 0;
-        bool named = false, apart = false;
-        for (int i = 0; i < coop::kMaxPeers; ++i) {
-            const auto* remote = v.peers.at(i).peerSnapshot(now, coop::kLostAfterMs);
-            if (!remote || (remote->flags & coop::Dead) || !coop::SameArea(v.local, *remote)) continue;
-            const float away = Distance(remote->position, v.local.position);
-            if (away <= coop::kSceneRadius) {
-                for (int j = 0; j < friends; ++j) apart |= Distance(near[j]->position, remote->position) > coop::kSceneRadius;
-                near[friends++] = remote;
-                continue;
-            }
+        bool named = false;
+        for (const auto& w : scene.waits) {
+            if (!w.id) break;
             named = true;
-            steam::Name(v.peers.at(i).peer(), name, 64);
-            text.Add(L"%ls is too far: %.1f m", name, double(away / 100));
+            steam::Name(w.id, name, 64);
+            switch (w.why) {
+            case coop::Wait::distant: text.Add(L"%ls is too far: %.1f m", name, double(w.away / 100)); break;
+            case coop::Wait::behind: text.Add(L"%ls is behind in the story", name); break;
+            case coop::Wait::elsewhere: text.Add(L"%ls is in another level", name); break;
+            case coop::Wait::away: text.Add(L"%ls is not in the game", name); break;
+            case coop::Wait::dead: text.Add(L"%ls is dead", name); break;
+            default: text.Add(L"Waiting for %ls", name); break;
+            }
         }
-        if (!named && apart) text.Add(L"Friends are too far from each other");
-        else if (!named && Distance(v.local.position, scene.spot) > coop::kSceneSpotRange) text.Add(L"Go back to where the scene waits");
+        if (!named && Distance(v.local.position, scene.spot) > coop::kSceneSpotRange) text.Add(L"Go back to where the scene waits");
+        else if (!named) text.Add(L"Friends are too far from each other");
     } else if (scene.invitedBy) {
-        for (int i = 0; i < coop::kMaxPeers; ++i) {
-            const auto* remote = v.peers.at(i).peer() == scene.invitedBy ? v.peers.at(i).peerSnapshot(now, coop::kLostAfterMs) : nullptr;
-            if (!remote) continue;
-            steam::Name(scene.invitedBy, name, 64);
-            text.Add(L"%ls waits for you: %.1f m", name, double(Distance(v.local.position, remote->position) / 100));
-        }
+        steam::Name(scene.invitedBy, name, 64);
+        if (scene.behind) text.Add(L"%ls waits: play on to this scene", name);
+        else if (scene.invitedFrom < 0) text.Add(L"%ls waits for you", name);
+        else text.Add(L"%ls waits for you: %.1f m", name, double(scene.invitedFrom / 100));
     }
 }
 
@@ -122,7 +118,7 @@ void Status(Text& text, const View& v, uint32_t now) {
     if (v.models && v.preview) shown = L"preview";
 #endif
     text.Add(L"%d/4 connected | Models %d, animated %d (%ls)", v.peers.connected() + 1, models::Visible(), models::Animated(), shown);
-    SceneText(text, v, now);
+    SceneText(text, v);
     const bool details = v.details && v.selected < 0;
     if (details) OwnDetails(text, v);
     if (v.full) text.Add(L"All 3 peer slots occupied; F8 disconnect");

@@ -193,6 +193,8 @@ const Entry* Find(const char* level, uint32_t cine) {
 void LogMissing() {
     engine::AnyScene([](uintptr_t handler, uintptr_t stream) {
         Log("story: a scene of %d actors, stream state %d, file read %d, may play %d", engine::ActorCount(handler), engine::StreamState(stream), engine::SceneIsRead(handler), engine::SceneIsRead(handler) && engine::fn::SceneCanPlay(handler));
+        const auto byte = [stream](uint32_t at) { return engine::Get<uint8_t>(stream + at); };
+        Log("story: its stream: to be played %d, reads %d, splices %d, voice busy %d, starves %d, sound %x, other file %x, waits %.1f s, step %d", byte(0x3cf8), byte(0x3cf9), byte(0x3ce8), byte(0x3cff), byte(0x3cfb), engine::Get<uint32_t>(stream + 0x3cec), engine::Get<uint32_t>(stream + 0x3d14), double(engine::Get<float>(stream + 0x1e7c)), engine::Get<int>(stream + 0x8c));
         for (int i = 0; engine::SceneIsRead(handler) && i < engine::ActorCount(handler) && i < 32; ++i) {
             const uintptr_t entry = engine::ActorEntry(handler, i);
             const int id = engine::Get<int>(entry), thing = engine::Get<int>(entry + 4);
@@ -203,12 +205,12 @@ void LogMissing() {
     });
 }
 
-void ShowActors() {
+void ShowActors(const Entry& entry) {
     LayerSet shown{};
-    const uint32_t unit = g_entry->key.unit;
+    const uint32_t unit = entry.key.unit;
     if (!pieces::ReadLayers(unit, Kind::shown, shown)) return;
     for (int k = 0; k < coop::kLayerMax; ++k) {
-        if (const Ledger* l = Of(unit); !l || !g_entry->actors.Has(k) || shown.Has(k) || l->on.Has(k)) continue;
+        if (const Ledger* l = Of(unit); !l || !entry.actors.Has(k) || shown.Has(k) || l->on.Has(k)) continue;
         Log("story: the test switched on piece %u:%d, where actors stand and which no checkpoint shows", unit, k);
         pieces::Switch(unit, k, coop::LayerLoan::Do::on);
         Switched(unit, k, true);
@@ -233,13 +235,16 @@ bool Arrived() {
     return engine::fn::PlacementOf(int(stage::unit), int(g_checkpoint)) != 0;
 }
 
-void Begin(const Entry& entry, int attempt, bool shortWay) {
+void GiveThings(const Entry& entry) {
     // A clean start gives what the level gives. The rest she has from levels before it, or from play that is skipped here.
     for (int i = 0; i < entry.things; ++i) {
         if (items::Has(entry.thing[i].type)) continue;
         Log("story: she gets object %u, which the scene puts in her hands", entry.thing[i].object);
         engine::fn::AddItem(engine::Get<uint32_t>(engine::LaraPlayer() + 0x2310), int(entry.thing[i].object), 1, 0, true);
     }
+}
+void Begin(const Entry& entry, int attempt, bool shortWay) {
+    GiveThings(entry);
     g_entry = &entry;
     g_try = &entry.at[attempt];
     g_short = shortWay;
@@ -276,6 +281,22 @@ void Unguard() {
     const uintptr_t lara = engine::LaraInstance(), health = lara ? engine::fn::HealthOf(lara) : 0;
     if (health) *reinterpret_cast<int*>(health + kHurtFrom) = 0;
 }
+void Send(const Try& way, int i) {
+    const auto& e = way.event[i];
+    const uintptr_t node = script_nodes::OfScript(way.owner, e.node);
+    Log("story: event %u:%u of script %u%s", e.node, e.output, way.owner, node ? "" : " IS NOT THERE");
+    // What a player does to an object comes with that player, and later nodes read it without a check.
+    const uint32_t lara = engine::InstanceId(engine::LaraInstance());
+    if (node) engine::fn::SendOutput(node, e.output, e.hers ? &lara : nullptr, e.hers ? kNumber : kSignal);
+}
+bool Approach(const Entry& entry, int attempt, int step) {
+    const Try& way = entry.at[attempt];
+    int last = way.events - 1;
+    while (last > 0 && !way.event[last].hers) --last;
+    if (step >= last) return false;
+    Send(way, step);
+    return true;
+}
 End Fire() {
     for (int i = 0; i < g_try->events; ++i) g_reached[i] |= Inputs(g_try->owner, g_try->event[i].next) != 0;
     SceneKey runs;
@@ -304,12 +325,7 @@ End Fire() {
     const auto which = [](int step) { return g_short ? g_try->events - 1 - step : step; };
     while (g_next < g_try->events && g_reached[which(g_next)]) ++g_next;  // the script has come so far by itself
     if (g_next >= g_try->events) return stage::now - g_firedAt < 2 * kStepMs ? End::goesOn : End::never;
-    const auto& e = g_try->event[which(g_next++)];
-    const uintptr_t node = script_nodes::OfScript(g_try->owner, e.node);
-    Log("story: event %u:%u of script %u%s", e.node, e.output, g_try->owner, node ? "" : " IS NOT THERE");
-    // What a player does to an object comes with that player, and later nodes read it without a check.
-    const uint32_t lara = engine::InstanceId(engine::LaraInstance());
-    if (node) engine::fn::SendOutput(node, e.output, e.hers ? &lara : nullptr, e.hers ? kNumber : kSignal);
+    Send(*g_try, which(g_next++));
     g_firedAt = stage::now;
     return End::goesOn;
 }

@@ -4,6 +4,7 @@
 
 #include "core/model_state.h"
 #include "core/peers.h"
+#include "engine/engine.h"
 #include "features/scenes.h"
 #include "platform/log.h"
 #include "selftest/scenery.h"
@@ -69,6 +70,11 @@ struct Friend {
     coop::SkinEvent skin{};
     coop::PiecesEvent pieces{};  // of the local player's level
     bool asks = false, askDue = false, inScene = false, wasDead = false, locked = false, busy = false;  // asks: the gate is in use
+    Point point = Point::same;
+    uint32_t draws = 0;
+    bool askWaits = false, saidBehind = false;
+    coop::NodeKey play{};
+    Away away = Away::no;
 };
 Friend* g_friends[kFriends];
 Friend* g_friend;  // the chosen one
@@ -124,7 +130,7 @@ coop::SceneInput SceneInput(const Friend& f, uint32_t now) {
     in.busy = f.busy;
     if (f.gate.engaged()) in.cast = scenes::Cast(f.gate.scene());
     memcpy(in.position, f.own.position, sizeof in.position);
-    coop::SeeFriends(f.peers, f.own, in);
+    coop::SeeFriends(f.peers, f.own, f.away == Away::level ? coop::UnitOrigins{} : engine::Origins(), in);
     return in;
 }
 void StartReload(Friend& f) {
@@ -133,16 +139,31 @@ void StartReload(Friend& f) {
     f.playsAt = g_now + kReloadMs;
 }
 void StepScenes(Friend& f, uint32_t now) {
-    const coop::SceneInput in = SceneInput(f, now);
+    coop::SceneInput in = SceneInput(f, now);
+    in.chance = f.draws;
     // Only here, so that a friend placed in the same tick asks from its new place.
-    if (f.askDue && !f.gate.Ask(f.wanted, false, in)) f.inScene = true;  // not held: it starts at once
+    if (f.askDue) {
+        coop::SceneInput asks = in;
+        asks.busy |= !f.askWaits;
+        if (!f.gate.Ask(f.wanted, false, asks)) f.inScene = true;  // not held: it starts at once
+    }
     f.askDue = false;
     static coop::SceneOrders o;
     f.gate.Update(in, o);
+    if (o.own) {
+        f.gate.OwnAnswer(o.ownKey, f.point == Point::same ? coop::Own::fired : f.point == Point::passed ? coop::Own::passed : coop::Own::refused);
+        if (f.point == Point::same) { f.askDue = f.askWaits = true; f.wanted = o.ownKey; }
+    }
     if (o.releaseCount || o.direct) { f.inScene = true; Log("simpeer: the friend's copy of the scene plays"); }
     if (o.move) { memcpy(f.position, o.to, sizeof f.position); f.placed = true; }
     for (size_t i = 0; i < o.sendCount; ++i) {
         coop::EventMessage m = o.send[i];
+        if (m.type == coop::EventType::scene && m.scene.phase == coop::ScenePhase::request && f.play.nodes) {
+            coop::EventMessage ask{};
+            ask.type = coop::EventType::ask;
+            ask.ask = {m.scene.unit, m.scene.cine, f.play};
+            f.world.SendToAll(f.peers, ask);
+        }
         f.world.SendToAll(f.peers, m);
         if (m.type == coop::EventType::scene && (m.scene.phase == coop::ScenePhase::playing || m.scene.phase == coop::ScenePhase::start)) {
             coop::EventMessage pieces = scenery::PiecesFor({m.scene.unit, m.scene.cine});
@@ -160,6 +181,28 @@ void HearScene(Friend& f, uint64_t from, const coop::EventMessage& e, uint32_t n
     // A watcher's copy ends with the acting player's.
     if (from == f.gate.follows() && (e.scene.phase == coop::ScenePhase::ended || e.scene.phase == coop::ScenePhase::actorDied)) f.inScene = false;
     f.gate.Receive(from, e.scene, now);
+}
+
+// A friend without the rules: its script asks for whatever Lara waits with, as soon as all of them stand beside her.
+void Join(const coop::SceneEvent& e) {
+    const auto absent = [&](const Friend& f) {
+        float sum = 0;
+        for (int i = 0; i < 3; ++i) sum += (f.own.position[i] - e.position[i]) * (f.own.position[i] - e.position[i]);
+        return f.point != Point::same || !(f.own.flags & coop::Playing) || (f.own.flags & coop::Dead) || sum > coop::kSceneRadius * coop::kSceneRadius;
+    };
+    Friend* first = nullptr;
+    for (Friend* f : g_friends) if (f) { if (f->asks || absent(*f)) return; if (!first || f->id < first->id) first = f; }
+    if (!first) return;
+    coop::EventMessage m{};
+    m.type = coop::EventType::scene;
+    m.scene = e;
+    m.scene.phase = coop::ScenePhase::request;
+    m.scene.locked = 0;
+    for (Friend* f : g_friends) if (f) f->world.SendToAll(f->peers, m);
+    if (first->id > g_self) return;
+    m.scene.phase = coop::ScenePhase::start;  // the lowest id says who acts
+    m.scene.actor = g_self;
+    first->world.SendToAll(first->peers, m);
 }
 
 }  // namespace
@@ -202,12 +245,19 @@ void Walk(float angle, uint32_t ms) {
 }
 void Climb(bool on) { if (g_friend) g_friend->climbs = on; }
 void Reload() { if (g_friend) StartReload(*g_friend); }
+void Stand(Point point) { if (g_friend) g_friend->point = point; }
+void Draw(uint32_t number) { if (g_friend) g_friend->draws = number; }
 void FollowScenes() { if (g_friend) g_friend->asks = true; }
-void AskScene(coop::SceneKey key) {
+void AskScene(coop::SceneKey key, bool waits, const coop::NodeKey* play) {
     if (!g_friend) return;
     g_friend->asks = g_friend->askDue = true;
+    g_friend->askWaits = waits;
+    g_friend->saidBehind = false;
     g_friend->wanted = key;
+    g_friend->play = play ? *play : coop::NodeKey{};
 }
+void GoAway(Away where) { if (g_friend) g_friend->away = where; }
+bool SaidBehind() { return g_friend && g_friend->saidBehind; }
 void EndScene() { if (g_friend) g_friend->inScene = false; }
 static const coop::CostumeEvent* Heard(const Friend& f) {
     for (int i = 0; i < coop::kMaxPeers; ++i)
@@ -275,6 +325,8 @@ static void WalkOn(Friend& f, uint32_t now) {
 }
 static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& local) {
     size_t later = 0;
+    bool joins = false;
+    coop::SceneEvent joined{};
     for (size_t i = 0; i < f.inbox.count; ++i) {
         const Message& m = f.inbox.items[i];
         if (!f.inbox.Due(i)) { if (later != i) f.inbox.items[later] = m; ++later; continue; }
@@ -284,7 +336,7 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
         else if (m.channel == kReliable) {
             if (coop::DecodeEvent(m.data, m.size, e) && e.type == coop::EventType::damage) { ++f.damages; f.largeHits += e.damage.amount >= kLargeHit; }
             if (f.world.ReceiveEvent(f.peers, m.from, m.data, m.size, now, e)) {
-                if (e.type == coop::EventType::scene && m.from == g_self) f.phase = e.scene.phase;
+                if (e.type == coop::EventType::scene && m.from == g_self) { f.phase = e.scene.phase; f.saidBehind |= e.scene.phase == coop::ScenePhase::behind; }
                 if (e.type == coop::EventType::looks && m.from == g_self) f.looks = int(e.looks.count);
                 if (e.type == coop::EventType::swaps && m.from == g_self) f.swaps = int(e.swaps.count);
                 if (e.type == coop::EventType::picture && m.from == g_self) f.picture = e.picture;
@@ -294,10 +346,12 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
                 if (e.type == coop::EventType::skin && m.from == g_self) f.skin = e.skin;
                 if (e.type == coop::EventType::pieces && m.from == g_self) f.pieces = e.pieces;
                 if (f.asks) HearScene(f, m.from, e, now);
+                else if (e.type == coop::EventType::scene && e.scene.phase == coop::ScenePhase::request && m.from == g_self) { joins = true; joined = e.scene; }
             }
         }
     }
     f.inbox.count = later;
+    if (joins) Join(joined);
     if (f.quiet && int32_t(now - f.quietUntil) >= 0) f.quiet = false;
     if (f.loading && int32_t(now - f.playsAt) >= 0) f.loading = false;
     while (coop::Link* link = f.peers.Ringing()) link->Accept(now);
@@ -310,7 +364,8 @@ static void TickOne(Friend& f, int index, uint32_t now, const coop::Snapshot& lo
         if (f.placed) memcpy(own.position, f.position, sizeof own.position);
         else own.position[0] += 1500.f + 300.f * float(index);
     }
-    if (f.loading) own.flags &= ~uint32_t(coop::Playing);
+    if (f.loading || f.away == Away::menu) own.flags &= ~uint32_t(coop::Playing);
+    if (f.away == Away::level) { memset(own.area, 0, sizeof own.area); strcpy(own.area, "elsewhere"); own.unit = 0xfff0; }
     f.own = own;
     f.peers.Tick(now, false, own);
     f.world.Tick(now, f.peers, own, 0);

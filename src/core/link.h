@@ -6,7 +6,7 @@
 namespace coop {
 
 constexpr uint32_t kMagic = 0x50435254;
-constexpr uint8_t kProtocol = 17;
+constexpr uint8_t kProtocol = 18;
 constexpr uint32_t kSnapshotFreshMs = 500;
 constexpr uint32_t kSendEveryMs = 100;
 constexpr uint32_t kLostAfterMs = 3000;
@@ -27,7 +27,7 @@ struct Packet {
     uint32_t held;  // ms the echoed stamp waited here
     Snapshot snapshot;
 };
-static_assert(sizeof(Packet) == 184 && offsetof(Packet, snapshot) == 24, "wire size; bump kProtocol on change");
+static_assert(sizeof(Packet) == 200 && offsetof(Packet, snapshot) == 24, "wire size; bump kProtocol on change");
 
 bool WellFormed(const Packet& packet);  // its fields; magic and protocol are the caller's
 

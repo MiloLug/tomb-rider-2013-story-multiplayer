@@ -202,10 +202,11 @@ void LogLocal(uint32_t now) {
     static bool first = true;
     if (!first && last.flags == g_local.flags && last.instance == g_local.instance &&
         last.checkpoint == g_local.checkpoint && last.checkpointUnit == g_local.checkpointUnit &&
-        !strcmp(last.area, g_local.area) && !((g_local.flags & coop::Playing) && now - loggedAt >= 5000)) return;
-    Log("snapshot: flags %u area %s instance %u pos %.1f %.1f %.1f yaw %.3f checkpoint %d:%d",
+        !strcmp(last.area, g_local.area) && last.unit == g_local.unit && !((g_local.flags & coop::Playing) && now - loggedAt >= 5000)) return;
+    Log("snapshot: flags %u area %s instance %u pos %.1f %.1f %.1f yaw %.3f checkpoint %d:%d unit %u at %.0f %.0f %.0f",
         g_local.flags, g_local.area, g_local.instance, g_local.position[0], g_local.position[1],
-        g_local.position[2], g_local.yaw, g_local.checkpointUnit, g_local.checkpoint);
+        g_local.position[2], g_local.yaw, g_local.checkpointUnit, g_local.checkpoint,
+        g_local.unit, g_local.origin[0], g_local.origin[1], g_local.origin[2]);
     first = false; last = g_local; loggedAt = now;
 }
 

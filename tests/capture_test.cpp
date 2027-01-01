@@ -5,7 +5,7 @@
 static int failures;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
 struct Memory {
-    struct Cell { uint32_t address; size_t size; unsigned char data[128]; } cells[40]{};
+    struct Cell { uint32_t address; size_t size; unsigned char data[128]; } cells[60]{};
     int count = 0, calls = 0, failAt = 0;
     bool replace = false;
     game::CaptureInfo info;
@@ -41,6 +41,11 @@ struct Memory {
         // Literal fixture offsets intentionally do not reuse the production constant.
         char wrongField[128]{}; Put(0x1ddbe90 + 0x24, wrongField);
         char area[128] = "ac_forest"; area[40] = 'x'; Put(0x1ddbe90 + 0x109, area);
+        // She is in the second unit of the table; the first is another one, still loading under the same number.
+        const uint32_t part[2]{7, 0x1234}, stamp = 0x1234, first[4]{2, 0, 1, 0}, second[4]{2, 0, 0x82, 0x90000};
+        const float origin[3]{-3979, 5439, 517};
+        Put(0x40000 + 0x50, part); Put(0xe34200 + 7 * 0x30 + 0x24, stamp); Put(0xe34200 + 7 * 0x30 + 0x12, uint16_t(2));
+        Put(0x1dc7c00, first); Put(0x1dc7c00 + 0xe4, second); Put(0x90000, uint32_t(0x91000)); Put(0x91010, uint32_t(0x92000)); Put(0x92000, origin);
         Put(0x1cdd544, uint32_t(0x60000)); Put(0x60090, int32_t(12)); Put(0x60094, int32_t(7));
         Put(0x1cdec40, uint32_t(0x70000)); Put(0x70000, uint64_t(0x1dc0000000000005));
     }
@@ -55,12 +60,14 @@ int main() {
     CHECK(s.area[40] == 0);
     CHECK(strcmp(s.area, "ac_forest") == 0 && strcmp(m.info.reason, "ok") == 0);
     CHECK(m.info.savedAt == 0x1dc0000000000005);
+    CHECK(s.unit == 2 && s.origin[0] == -3979 && s.origin[2] == 517);
+    { Memory old; old.Put(0xe34200 + 7 * 0x30 + 0x24, uint32_t(0x1235)); CHECK(old.Capture(s) && !s.unit && !s.origin[0]); }  // the record is another thing's by now
     const int reads = m.calls;
     int whole = 0;
     // Every failed guarded read must either invalidate the sample or omit optional checkpoint data.
     for (int i = 1; i <= reads; ++i) {
         Memory broken; broken.failAt = i;
-        if (broken.Capture(s)) { const int gone = !(s.flags & coop::Checkpoint) + !broken.info.savedAt; CHECK(gone < 2); whole += !gone; }
+        if (broken.Capture(s)) { const int gone = !(s.flags & coop::Checkpoint) + !broken.info.savedAt + !s.unit; CHECK(s.unit || !s.origin[0]); CHECK(gone < 2); whole += !gone; }
         else {
             CHECK(!s.flags && s.instance == 0 && s.area[0] == 0);
             CHECK(strcmp(broken.info.reason, "ok") != 0 && broken.info.failedAddress != 0);

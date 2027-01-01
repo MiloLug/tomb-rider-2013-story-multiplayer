@@ -283,7 +283,7 @@ void ShowFigures(uintptr_t shown, coop::SceneKey key, uint64_t from, uint32_t no
         for (Figure& f : g_figures) { if (f.id == ids[i]) use = &f; if (!f.id && !free) free = &f; }
         if (KnownObject(his.object) && (g_loads.Holds(his.object) || costumes::HasRoom(now))) g_loads.Ask(his.object, now);
         if (!use && free && lara && g_loads.Ready(his.object) && loads::MeshOf(his.object, his.model) && CanStandIn(loads::Object(his.object))) {
-            const uintptr_t made = visual::Spawn(loads::Object(his.object), his.model, {his.root[0], his.root[1], his.root[2], 0}, {}, Get<uint16_t>(fn::StreamPart(lara) + 0x12));
+            const uintptr_t made = visual::Spawn(loads::Object(his.object), his.model, {his.root[0], his.root[1], his.root[2], 0}, {}, UnitOf(lara));
             if (!made) continue;
             visual::SetUp(made);
             visual::SetSolid(made, false);

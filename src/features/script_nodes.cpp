@@ -33,7 +33,22 @@ uint16_t PrintOf(const Graph& g) {
 }
 bool IsOf(uintptr_t node, uint32_t slot) { return Get<uint32_t>(node) == Base() + slot - 4; }
 
+uintptr_t g_running;
+void __fastcall OnScripted(void* self, void*, int message, void* data) {
+    const uintptr_t outer = g_running;
+    g_running = reinterpret_cast<uintptr_t>(self);
+    fn::RunScripted(self, message, data);
+    g_running = outer;
+}
+
 }  // namespace
+
+bool Matches(const uint8_t* base) {
+    const Signature signatures[] = {{fn::RunScripted.rva, "\x55\x8b\xec\x56\x8b\xf1\x8b\x4e\x40\x85\xc9\x74\x6b\x8b\x45\x08", 16}};
+    return SameBytes(base, signatures) && *reinterpret_cast<const uintptr_t*>(base + slot::kScripted) == reinterpret_cast<uintptr_t>(base + fn::RunScripted.rva);
+}
+bool Install() { return SwapSlot(slot::kScripted, fn::RunScripted.rva, reinterpret_cast<void*>(&OnScripted)); }
+uintptr_t Running() { return g_running; }
 
 bool KeyOf(uintptr_t node, NodeKey& out) {
     Graph g;

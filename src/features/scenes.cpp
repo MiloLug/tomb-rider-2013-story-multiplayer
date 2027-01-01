@@ -16,6 +16,7 @@
 #include "features/level_ropes.h"
 #include "features/level_things.h"
 #include "features/npcs.h"
+#include "features/own_script.h"
 #include "features/scene_input.h"
 #include "features/scene_effects.h"
 #include "features/scene_gifts.h"
@@ -25,6 +26,8 @@
 #include "features/scene_models.h"
 #include "features/scene_picture.h"
 #include "features/scene_props.h"
+#include "features/script_nodes.h"
+#include "features/story_marks.h"
 #include "core/scene.h"
 
 namespace scenes {
@@ -50,12 +53,35 @@ bool g_supported, g_registered;
 
 struct HeldCall { SceneKey key; uintptr_t scene; bool loadIfNeeded, haveHeading; float heading[2]; bool noScript; } g_calls[coop::kHeldMax];
 size_t g_callCount;
+SceneKey g_ownAsked[coop::kHeldMax];  // by the own script, and not on screen yet
+size_t g_ownCount;
 
 float g_heading[2], g_lastPosition[3];  // the way Lara last walked
 bool g_haveHeading;
 coop::SceneWall g_wall;
 coop::SceneNet g_net;
 uint64_t g_actor;  // of the friend's scene, or of the last one
+coop::SceneInput g_seen;  // at the latest update
+
+// The script nodes that asked for the latest scenes: here, and in the friends' games.
+struct Play { uint64_t from; SceneKey key; coop::NodeKey node; };
+struct Plays {
+    Play of[16];
+    size_t next = 0;
+    const Play* Find(uint64_t from, SceneKey key) const {
+        for (const Play& p : of) if (p.node.nodes && p.from == from && p.key == key) return &p;
+        return nullptr;
+    }
+    void Note(uint64_t from, SceneKey key, const coop::NodeKey& node) {
+        const Play* known = Find(from, key);
+        (known ? of[known - of] : of[next++ % (sizeof of / sizeof *of)]) = {from, key, node};
+    }
+} g_ownPlays, g_theirPlays;
+struct { SceneKey key; uint32_t since, at; bool loads, fired; } g_ownTry;
+constexpr uint32_t kFileMs = 15000;  // for the scene's file, before her own script is asked
+#ifdef TRCOOP_AUTOTEST
+int g_draw;
+#endif
 
 int At(const char* bytes) { int v; memcpy(&v, bytes, sizeof v); return v; }
 
@@ -78,6 +104,30 @@ uintptr_t OwnCopy(bool running) {
 
 bool InMove(uintptr_t lara) { return lara && (npcs::InStruggle(lara) || Hosted(lara)); }
 
+// Changes with the checkpoint and with what is shown of the level.
+uint32_t StoryNow(const coop::Snapshot& local, uint32_t now) {
+    static coop::PiecesEvent pieces;
+    static uint32_t readAt, sum;
+    if (sum && now - readAt < 500) return sum;
+    readAt = now;
+    pieces::ReadAll(pieces);
+    sum = 2166136261u;
+    const auto add = [](const void* data, size_t size) { for (size_t i = 0; i < size; ++i) sum = (sum ^ static_cast<const uint8_t*>(data)[i]) * 16777619u; };
+    add(&local.checkpointUnit, sizeof local.checkpointUnit);
+    add(&local.checkpoint, sizeof local.checkpoint);
+    add(pieces.units, pieces.count * sizeof *pieces.units);
+    return sum |= 1;
+}
+uint32_t Chance() {
+#ifdef TRCOOP_AUTOTEST
+    return uint32_t(g_draw);
+#else
+    LARGE_INTEGER count;
+    QueryPerformanceCounter(&count);
+    return uint32_t(count.QuadPart * 2654435761u) >> 16;
+#endif
+}
+
 coop::SceneInput Input(uint32_t now) {
     coop::SceneInput in{};
     coop::Snapshot local;
@@ -88,20 +138,45 @@ coop::SceneInput Input(uint32_t now) {
     in.dead = in.playing && (local.flags & coop::Dead);
     in.busy = in.playing && !in.dead && InMove(LaraInstance());
     // The game's own menus close the walking actions, too.
-    in.locked = in.playing && !in.dead && !in.paused && (Hosted(LaraInstance()) || WalkingLocked());
+    const bool byScript = WalkingLocked();
+    in.locked = in.playing && !in.dead && !in.paused && (byScript || Hosted(LaraInstance()));
+    in.hosted = in.locked && !byScript;
     in.cast = CastOf(OwnCopy(in.running));
     memcpy(in.position, local.position, sizeof in.position);
-    if (g_peers) coop::SeeFriends(*g_peers, local, in);
+    in.chance = Chance();
+    if (g_peers) {
+        coop::SeeFriends(*g_peers, local, Origins(), in);
+        if (in.playing && g_peers->connected()) in.story = StoryNow(local, now);
+    }
     return in;
 }
 
 void DropHeld() {
     for (size_t i = 0; i < g_callCount; ++i) forced::Release(g_calls[i].scene);
-    g_callCount = 0;
+    g_callCount = g_ownCount = 0;
+    own_script::Forget();
+    g_ownTry = {};
     g_gate.Reset();
     scene_gifts::Reset();
     pieces::ForgetFriends();  // the level may load before the next update
     g_haveHeading = false;
+}
+
+// The script outranks the mark: a save made inside a scene brings it back to before that scene.
+void NoteOwnAsk(SceneKey key) {
+    story_marks::Set(key, false);
+    for (size_t i = 0; i < g_ownCount; ++i) if (g_ownAsked[i] == key) return;
+    if (g_ownCount == coop::kHeldMax) memmove(g_ownAsked, g_ownAsked + 1, --g_ownCount * sizeof *g_ownAsked);
+    g_ownAsked[g_ownCount++] = key;
+}
+void MarkPassed() {
+    size_t left = 0;
+    for (size_t i = 0; i < g_ownCount; ++i) {
+        const uintptr_t handler = forced::Current(g_ownAsked[i]);
+        if (handler && ScenePlays(handler)) story_marks::Set(g_ownAsked[i], true);
+        else g_ownAsked[left++] = g_ownAsked[i];
+    }
+    g_ownCount = left;
 }
 
 void KeepReference(uintptr_t scene) { ++*reinterpret_cast<uint8_t*>(scene + 0xc); }
@@ -116,7 +191,7 @@ void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
         const SceneKey key{Get<uint32_t>(scene + 8), Get<uint32_t>(scene)};
         const bool loading = Get<uint8_t>(Base() + at::kLoadingScreen) != 0, loadIfNeeded = args[0] != 0;
         forced::HandToScript(key);
-        if (!g_noScript) scene_gifts::OwnScript(key);
+        if (!g_noScript) { scene_gifts::OwnScript(key); own_script::Asked(key); NoteOwnAsk(key); }
         const coop::SceneInput in = Input(GetTickCount());
         // Before looking for a held call: after a load the script asks again, and the old call is void.
         if (g_gap.Left(in.playing, in.now)) { DropHeld(); pieces::PlayStopped(); }
@@ -124,11 +199,14 @@ void __cdecl OnPlay(void* self, int argc, uint8_t* args, void* result) {
         if (!g_noScript) forced::MakeRoom(scene, loadIfNeeded);
         // Such a call fails at once when the scene is not loaded, and the script has to be told.
         const bool canFail = !loadIfNeeded && !fn::SceneStream(Get<uint32_t>(scene + 4));
+        coop::NodeKey play{};
+        script_nodes::KeyOf(script_nodes::Running(), play);
+        if (!g_noScript) g_ownPlays.Note(0, key, play);
 #ifdef TRCOOP_AUTOTEST
-        g_asked = {key, g_asked.times + 1, canFail};
+        g_asked = {key, g_asked.times + 1, canFail, play};
 #endif
         const bool held = !canFail && g_callCount < coop::kHeldMax && g_gate.Ask(key, loading, in);
-        Log("scenes: scene %u:%u asked for, %s", key.unit, key.cine, held ? "held" : "started");
+        Log("scenes: scene %u:%u asked for by node %u of script %u, %s", key.unit, key.cine, play.index, play.owner, held ? "held" : "started");
         if (held) {
             KeepReference(scene);  // the script may drop its own while the call waits
             g_calls[g_callCount++] = {key, scene, loadIfNeeded, g_haveHeading, {g_heading[0], g_heading[1]}, g_noScript};
@@ -231,6 +309,14 @@ bool Carry(const coop::SceneOrders& o, uint32_t now) {
         told |= playing;
         const bool starts = m.type == EventType::scene && m.scene.phase == coop::ScenePhase::start;
         fresh |= starts;
+        // Before the scene's own word, so that the friend's script can be asked as soon as that is heard.
+        const bool asks = m.type == EventType::scene && (m.scene.phase == coop::ScenePhase::request || (starts && !m.scene.actor));
+        if (const Play* p = asks ? g_ownPlays.Find(0, {m.scene.unit, m.scene.cine}) : nullptr) {
+            EventMessage ask{};
+            ask.type = EventType::ask;
+            ask.ask = {m.scene.unit, m.scene.cine, p->node};
+            g_world->SendToAll(*g_peers, ask);
+        }
         if (playing || starts) { begins = true; begun = {m.scene.unit, m.scene.cine}; }
         g_world->SendToAll(*g_peers, m);
     }
@@ -238,15 +324,49 @@ bool Carry(const coop::SceneOrders& o, uint32_t now) {
     return told;
 }
 
+void AskOwn(const coop::SceneOrders& o, const coop::SceneInput& in) {
+    static int told;
+    const int unfit = !g_gate.ownWaits() ? 0 : int(in.busy && npcs::InStruggle(LaraInstance())) | in.hosted << 1 | (in.locked && !in.hosted) << 2 | in.running << 3 | in.paused << 4;
+    if (unfit && unfit != told) Log("own script: not asked yet, struggle %d, hosted %d, walking locked %d, scene %d, paused %d", unfit & 1, unfit >> 1 & 1, unfit >> 2 & 1, unfit >> 3 & 1, unfit >> 4 & 1);
+    told = unfit;
+    auto& t = g_ownTry;
+    if (t.fired && !own_script::Waits()) t.fired = false;
+    if (t.fired && own_script::Refused(in.now)) { t.fired = false; g_gate.OwnAnswer(t.key, coop::Own::refused); }
+    if (!o.own) {
+        if (t.loads && !t.fired) own_script::Forget();
+        t.loads = false;
+        return;
+    }
+    if (t.fired) return;
+    const Play* play = g_theirPlays.Find(o.ownFrom, o.ownKey);
+    // It would have come before the scene's own word: their game cannot name the node.
+    if (!play) { g_gate.OwnAnswer(o.ownKey, coop::Own::refused); return; }
+    if (!t.loads || !(t.key == o.ownKey)) { t.key = o.ownKey; t.since = in.now; }
+    else if (in.now - t.at < 250) return;  // each call walks the scripts
+    t.at = in.now;
+    float at[3];
+    memcpy(at, in.position, sizeof at);
+    for (const auto& f : in.friends) if (f.id == o.ownFrom) memcpy(at, f.position, sizeof at);
+    using Result = own_script::Result;
+    const Result result = own_script::Ask(play->node, o.ownKey, at);
+    t.loads = result == Result::loading;
+    if (t.loads && in.now - t.since < kFileMs) return;
+    if (t.loads) { Log("own script: the file of scene %u:%u does not come", o.ownKey.unit, o.ownKey.cine); own_script::Forget(); t.loads = false; }
+    t.fired = result == Result::fired;
+    g_gate.OwnAnswer(o.ownKey, t.fired ? coop::Own::fired : result == Result::used ? coop::Own::passed : coop::Own::refused);
+}
+
 void __fastcall Update(Callback*, void*) {
     if (GetCurrentThreadId() != g_tickThread) return;
     const uint32_t now = GetTickCount();
     const coop::SceneInput in = Input(now);
     if (g_gap.Left(in.playing, now)) { DropHeld(); pieces::PlayStopped(); }
-    if (in.playing) pieces::PlayGoesOn(now);
+    if (in.playing) { pieces::PlayGoesOn(now); MarkPassed(); }
     if (!g_gate.Hears()) { scene_looks::ForgetFriends(); scene_picture::ForgetFriends(); scene_props::ForgetFriends(); scene_effects::ForgetFriends(); level_things::ForgetFriends(); attachments::ForgetFriends(); level_ropes::ForgetFriends(); level_links::ForgetFriends(); bystanders::ForgetFriends(); }
     static coop::SceneOrders orders;
     g_gate.Update(in, orders);
+    g_seen = in;
+    AskOwn(orders, in);
     const bool told = Carry(orders, now);
     pieces::Follow(g_gate.follows(), g_gate.scene(), g_gate.follows() ? FrameOf(g_gate.scene()) : 0);
     pieces::CorrectSave(in.playing);
@@ -384,7 +504,7 @@ bool Matches(const uint8_t* base) {
         {fn::RunTimedAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
         {fn::RunAlternateAction.rva, "\x55\x8b\xec\x8b\x45\x08\x56\x8b\xf1", 9},
     };
-    if (!npcs::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_props::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !scene_gifts::Matches(base) || !level_ropes::Matches(base) || !SameBytes(base, signatures)) return false;
+    if (!npcs::Matches(base) || !script_nodes::Matches(base) || !own_script::Matches(base) || !scene_materials::Matches(base) || !scene_picture::Matches(base) || !scene_props::Matches(base) || !scene_effects::Matches(base) || !scene_hair::Matches(base) || !scene_gifts::Matches(base) || !level_ropes::Matches(base) || !SameBytes(base, signatures)) return false;
     for (const auto& s : kSlots)
         if (*reinterpret_cast<const uintptr_t*>(base + s.slot) != reinterpret_cast<uintptr_t>(base + s.original)) return false;
     return true;
@@ -394,7 +514,7 @@ void Install() {
     g_supported = Matches(reinterpret_cast<const uint8_t*>(Base()));
     if (g_supported) g_supported = level_ropes::Install();
     for (const auto& s : kSlots) if (g_supported) g_supported = SwapSlot(s.slot, s.original, s.replacement);
-    if (g_supported) g_supported = scene_picture::Install() && scene_effects::Install() && scene_hair::Install() && scene_gifts::Install() && pieces::Install();
+    if (g_supported) g_supported = scene_picture::Install() && scene_effects::Install() && scene_hair::Install() && scene_gifts::Install() && script_nodes::Install() && pieces::Install();
     Log("scenes: %s", g_supported ? "known build, scene sharing on" : "unknown build, scene sharing off");
 }
 
@@ -410,9 +530,22 @@ void Publish(coop::World& world, const coop::Peers& peers, uint64_t self, const 
     g_registered = true;
 }
 
-void Receive(uint64_t from, const EventMessage& e, uint32_t now) {
+// A friend's coordinates are those of the unit that was loaded first there.
+void ToHere(uint64_t from, uint32_t now, float position[3]) {
+    float shift[3];
+    for (int i = 0; g_peers && i < coop::kMaxPeers; ++i)
+        if (g_peers->at(i).peer() == from)
+            if (const coop::Snapshot* remote = g_peers->at(i).peerSnapshot(now, coop::kSceneSampleMs); remote && coop::ShiftFrom(*remote, Origins(), shift))
+                for (int k = 0; k < 3; ++k) position[k] += shift[k];
+}
+
+void Receive(uint64_t from, const EventMessage& told, uint32_t now) {
+    EventMessage e = told;
     switch (e.type) {
+    case EventType::ask: g_theirPlays.Note(from, {e.ask.unit, e.ask.cine}, e.ask.play); break;
     case EventType::scene:
+        ToHere(from, now, e.scene.position);
+        if (e.scene.phase == coop::ScenePhase::request && LaraInstance() && story_marks::Passed({e.scene.unit, e.scene.cine})) g_gate.Passed({e.scene.unit, e.scene.cine});
         if (e.scene.phase == coop::ScenePhase::start) {
             level_things::Begins(from, {e.scene.unit, e.scene.cine});
             bystanders::Begins(from, {e.scene.unit, e.scene.cine});
@@ -491,6 +624,7 @@ bool Busy() { return g_supported && InMove(LaraInstance()); }
 #ifdef TRCOOP_AUTOTEST
 coop::Cast Cast(coop::SceneKey key) { return CastOf(forced::Current(key)); }
 void Drop() { DropHeld(); }
+void Draw(int number) { g_draw = number; }
 AskedFor Asked() { return g_asked; }
 int Caught() { return g_caught; }
 void Ask(uint32_t unit, uint32_t cine, How how) {
@@ -515,8 +649,19 @@ Status Current() {
     s.follows = g_gate.follows() != 0;
     s.loose = g_gate.loose();
     s.holding = g_gate.holding() && !s.watching;
-    if (s.holding) memcpy(s.spot, g_gate.spot(), sizeof s.spot);
-    else g_gate.Invited(&s.invitedBy);
+    s.behind = g_gate.Behind();
+    const auto away = [](const coop::SceneFriend& f) { return hypotf(hypotf(f.position[0] - g_seen.position[0], f.position[1] - g_seen.position[1]), f.position[2] - g_seen.position[2]); };
+    if (s.holding) {
+        memcpy(s.spot, g_gate.spot(), sizeof s.spot);
+        size_t n = 0;
+        for (const auto& f : g_seen.friends) {
+            if (const coop::Wait why = g_gate.WaitsFor(f, g_gate.key(), GetTickCount()); why != coop::Wait::none) s.waits[n++] = {f.id, why, away(f)};
+        }
+    }
+    else if (g_gate.Invited(&s.invitedBy); s.invitedBy) {
+        s.invitedFrom = -1;
+        for (const auto& f : g_seen.friends) if (f.id == s.invitedBy && f.where == coop::Where::here) s.invitedFrom = away(f);
+    }
     return s;
 }
 

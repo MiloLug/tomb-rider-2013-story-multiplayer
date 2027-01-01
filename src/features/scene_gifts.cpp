@@ -30,13 +30,12 @@ NodeKey g_heardKey;
 uintptr_t Growth() { const uintptr_t player = LaraPlayer(); return player ? player + 0x2354 : 0; }
 uint32_t& Total(uintptr_t growth) { return *reinterpret_cast<uint32_t*>(growth + 0xc); }
 
-uintptr_t Numbers() { return Get<uint32_t>(Get<uint32_t>(Base() + at::kLastingValues)); }
 LastingName NameOf(const NodeKey& key) {
     if (key.flags == coop::kObjectiveFlags) return {key.owner, 0, 0, kObjectiveMark, {}};
     return {key.owner, uint32_t(key.index) << 16 | key.print, 0, kNodeMark, {}};
 }
-int MarkOf(const NodeKey& key) { return fn::LastingNumber(Numbers(), NameOf(key), 0); }
-void SetMark(const NodeKey& key, int mark) { fn::SetLastingNumber(Numbers(), NameOf(key), mark); }
+int MarkOf(const NodeKey& key) { return fn::LastingNumber(LastingNumbers(), NameOf(key), 0); }
+void SetMark(const NodeKey& key, int mark) { fn::SetLastingNumber(LastingNumbers(), NameOf(key), mark); }
 
 void Tell(uint32_t script, const NodeKey& key, int gain) {
     const uint32_t now = GetTickCount();
@@ -59,7 +58,7 @@ void Tell(uint32_t script, const NodeKey& key, int gain) {
 
 template<class Run> void Give(Kind kind, void* self, int message, Run run) {
     const uintptr_t node = reinterpret_cast<uintptr_t>(self), growth = Growth();
-    if (message != kFired || !growth || !Numbers() || GetCurrentThreadId() != g_thread) { run(); return; }
+    if (message != kFired || !growth || !LastingNumbers() || GetCurrentThreadId() != g_thread) { run(); return; }
     NodeKey place{};
     const bool ofLevel = script_nodes::KeyOf(node, place) && (place.flags & script_nodes::kOfLevel);
     NodeKey key = place;
@@ -123,7 +122,7 @@ void Update(coop::World& world, const coop::Peers& peers, const Now& now) {
     g_gifts.Acts(now.acted, tick);
     g_gifts.Shows(now.shown);
     const uintptr_t growth = now.playing ? Growth() : 0;
-    if (!growth || !Numbers()) return;
+    if (!growth || !LastingNumbers()) return;
     GiftEvent gift;
     while (g_gifts.Due(tick, gift)) {
         const bool pays = coop::MayPay(MarkOf(gift.node));
@@ -147,8 +146,8 @@ void Reset() { g_gifts.Reset(); }
 
 #ifdef TRCOOP_AUTOTEST
 int Heard() { return g_heard; }
-int Mark() { return g_heard && Numbers() ? MarkOf(g_heardKey) : 0; }
-void Unmark() { if (g_heard && Numbers()) SetMark(g_heardKey, 0); }
+int Mark() { return g_heard && LastingNumbers() ? MarkOf(g_heardKey) : 0; }
+void Unmark() { if (g_heard && LastingNumbers()) SetMark(g_heardKey, 0); }
 int Experience() { const uintptr_t growth = Growth(); return growth ? int(Total(growth)) : 0; }
 #endif
 

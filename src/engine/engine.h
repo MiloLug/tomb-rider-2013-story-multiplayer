@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <windows.h>
+#include "core/snapshot.h"
 #include "engine/addresses.h"
 
 // Guarded reads and shared calls of the running game, for the modules that act on the engine. Check game::Matches first.
@@ -35,6 +36,8 @@ uintptr_t LaraInstance();
 // Of an instance.
 inline uint16_t FlagsOf(uintptr_t instance) { return Get<uint16_t>(instance + 0x5e); }
 inline uintptr_t WholeOf(uintptr_t instance) { return FlagsOf(instance) & kSection ? Get<uint32_t>(instance + 0x60) : instance; }  // of a section, or itself
+inline uintptr_t LastingNumbers() { return Get<uint32_t>(Get<uint32_t>(Base() + at::kLastingValues)); }  // numbers the save keeps, 0 for none
+inline uint16_t UnitOf(uintptr_t instance) { return Get<uint16_t>(fn::StreamPart(instance) + 0x12); }  // the level unit it is in
 inline uint32_t InstanceId(uintptr_t instance) { return Get<uint32_t>(instance + 0x44); }
 inline uint64_t HandleOf(uintptr_t instance) { return Get<uint64_t>(instance + 0x50); }
 inline uint64_t PoolKey(uintptr_t instance) { return Get<uint64_t>(instance + 0xc8); }  // the handle, as the pool keeps it
@@ -107,6 +110,8 @@ template<class Visit> bool AnyUnit(Visit visit) {
     }
     return false;
 }
+
+coop::UnitOrigins Origins();  // of all loaded units
 inline uintptr_t DataOfUnit(uintptr_t unit) { return Get<uint32_t>(Get<uint32_t>(unit + 0xc) + 0x2c); }
 
 // Replaces a function pointer in the exe's read-only data. False, with nothing changed, unless the slot holds expectedRva.

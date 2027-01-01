@@ -10,9 +10,9 @@ How to work, learnt from the last task:
 
 ## Next: scenes start only together
 
-Decided by the user on 2026-12-29, before everything below: a scene is not shown to a friend who is at another point of the story. It waits until everyone connected is close and their own level script asks for the same scene; then each game plays it from its own script, and every player's own story moves on. A friend in another level, in the menu, loading or dead is waited for as well. No key ends the wait; only hanging up (F8) does. A friend who has passed the scene is not waited for. A level is left only together, too. The plan is written and reviewed, nothing of it is built. Proof still needed first: which event of the friend's own level may be fired so that the script asks.
+Coded on 2026-12-31; what is left to prove: [story-gate.md](story-gate.md#open).
 
-What this changes below: a friend at the same point has the right level pieces, rain, fire, light and things of the own story. The code that shows a scene to a friend and lends pieces, things and looks stays (decided by the user): it switches itself off when a game plays the scene from its own script, and serves the scenes that cannot wait (as a level opens, in a struggle or scripted move, right after another scene). So look at 3 and 5 again after it is built, and repair only what is still seen.
+What this changes below: a friend at the same point has the right level pieces, rain, fire, light and things of the own story. The code that shows a scene to a friend and lends pieces, things and looks stays (decided by the user): it switches itself off when a game plays the scene from its own script, and serves the scenes that cannot wait (as a level opens, in a struggle or scripted move, right after another scene). So look at 3 and 5 again, and repair only what is still seen.
 
 ## Order after that
 

@@ -30,6 +30,8 @@ coop::SceneKey Key();  // of the scene started last
 uint32_t Starts();  // so many scenes were started
 bool pending();  // asked for, first frame not shown yet
 void Release(uintptr_t scene);  // one reference to a scene
+// Loads its file; call it until it is there. Without `waits` it takes the place of a scene that plays or is about to.
+void Read(uintptr_t scene, bool waits);
 
 bool __fastcall OnReadyToPlay(void* self, void*);  // in place of the engine's SceneCanPlay
 

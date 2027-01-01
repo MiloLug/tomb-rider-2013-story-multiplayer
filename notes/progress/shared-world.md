@@ -5,14 +5,14 @@ Status 2026-12-25: written, tested on one computer with a simulated friend. Prot
 ## Rules the user set
 
 - One game decides the enemies of an area; damage and deaths count for everyone; each player loots every body once.
-- The first player to reach a scene acts, the others watch their own copy, and their buttons do nothing. If the actor dies, all restart.
+- A scene starts only when everyone connected is close and at the same point of the story ([story-gate.md](story-gate.md)). One player, picked at random, acts; the others watch their own copy, and their buttons do nothing. If the actor dies, all restart. Every player's own story goes on from the scene.
 - Every cutscene is watched by everyone. Only an event during which the acting player can walk leaves the others free, and it always does.
-- A scene waits, without a key or time limit, only while a friend can come. Lara is only kept from passing the spot.
+- A scene waits without a key or time limit, also for a friend who is behind, dead, in a menu or in another level. Only hanging up ends the wait. A friend who has passed the scene is not waited for. Lara is only kept from passing the spot.
 - Players must be within about 1.7 m of each other, 170 game units: four solid players do not fit into less.
 - Friends are solid while walking, always. They are passable only while they overlap, in cutscenes, after a respawn, and in climbs and struggles. Shots pass through friends.
 - Shared: story weapons, tools and abilities. Everything else is separate.
 - Each Lara has her own costume, picked at a camp and as worn as in that player's game. A costume this player does not own is shown as the standard one. In cutscenes everyone sees their own; in one the mod starts itself, as torn, dirty and bloody as the acting player's.
-- With three or four players the first acts and the rest watch; the lowest Steam ID wins a tie; every pair must be connected.
+- With three or four players one acts and the rest watch; every pair must be connected.
 
 ## Experiments (one computer, save slot 2 unless stated)
 

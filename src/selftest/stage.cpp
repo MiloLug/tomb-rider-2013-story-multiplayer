@@ -124,7 +124,7 @@ void AskFor(uint32_t cine, scenes::How how) { scenes::Ask(unit, cine, how); }
 static void Tell(ScenePhase phase, coop::SceneKey key, const float at[3], bool locked) {
     EventMessage m{};
     m.type = EventType::scene;
-    m.scene = {key.unit, key.cine, phase, {at[0], at[1], at[2]}, locked};
+    m.scene = {key.unit, key.cine, phase, {at[0], at[1], at[2]}, locked, 0, 0};
     simpeer::Tell(m);
 }
 void Tell(ScenePhase phase, uint32_t cine) { Tell(phase, {0xffff, cine}, lara, false); }

@@ -19,7 +19,7 @@ struct Machine {
     uint64_t id = 0;
     SceneGate gate;
     float position[3]{};
-    bool dead = false, playing = true, busy = false, linked = true, deaf = false, locked = false, paused = false, reads = true;  // reads: a scene before it plays
+    bool dead = false, playing = true, busy = false, linked = true, deaf = false, locked = false, paused = false, lost = false, hosted = false, reads = true;  // reads: a scene before it plays
     SceneKey trigger{}, asked[4]{}, running{};
     float triggerAt[3]{}, triggerRange = 60;
     bool armed = false;
@@ -30,6 +30,11 @@ struct Machine {
     struct { SceneKey key; uint32_t from, to; } shows[16]{};  // to: 0 while it runs
     int showCount = 0, letGo = 0;        // letGo: times its watching ended
     bool watched = false;
+    enum { same, behind, passed, loads } point = same;  // of her own story towards any scene a friend waits with
+    bool quick = false;   // her script can also be asked for a scene that did not wait
+    int asks = 0;         // times it was asked
+    SceneKey owed{};      // that her script asks for in a moment
+    uint32_t owedAt = 0, chance = 0, story = 1;
     SceneKey shown[16]{};  // by the mod, since she died or left
     int shownCount = 0;
     // `n` scenes were on screen, in this order, and each to its end.
@@ -52,12 +57,15 @@ struct Net {
     explicit Net(int n) : players(n) {
         for (int i = 0; i < n; ++i) { m[i].id = uint64_t(i + 1); m[i].gate.SetSelf(m[i].id); m[i].position[0] = 1000.f * float(i); }
     }
+    bool cut = false;  // between the second and the third
+    bool Gap(int i, int j) const { return m[i].lost || m[j].lost || (cut && i && j && i + j == 3); }
     SceneInput Input(int i) {
         SceneInput in{};
         Machine& me = m[i];
         in.now = now; in.playing = me.playing; in.dead = me.dead; in.busy = me.busy;
         in.running = me.runUntil > now;
         in.locked = me.locked;
+        in.hosted = me.hosted;
         in.paused = me.paused;
         const SceneKey own = me.gate.engaged() ? me.gate.scene() : me.running;
         if ((me.gate.engaged() && me.reads) || (in.running && own == me.running)) in.cast = own == kWalk ? Cast::open : Cast::taken;
@@ -66,8 +74,11 @@ struct Net {
         for (int j = 0; j < players; ++j) {
             if (j == i) continue;
             in.friends[slot++] = {m[j].linked && me.linked ? m[j].id : 0, m[j].linked && me.linked && !m[j].dead && m[j].playing && m[j].area == me.area,
-                                  {shown[j][0], shown[j][1], shown[j][2]}, false};
+                                  {shown[j][0], shown[j][1], shown[j][2]}, false,
+                                  !m[j].playing || Gap(i, j) ? Where::away : m[j].dead ? Where::dead : m[j].area != me.area ? Where::elsewhere : Where::here, Gap(i, j)};
         }
+        in.chance = me.chance;
+        in.story = me.story;
         return in;
     }
     void Close(Machine& a) { if (a.showCount && !a.shows[a.showCount - 1].to) a.shows[a.showCount - 1].to = now < a.runUntil ? now : a.runUntil; }
@@ -89,6 +100,20 @@ struct Net {
         if (!held) Start(m[i], key);
         return held;
     }
+    // A scene that cannot wait.
+    void AskNow(int i, SceneKey key) {
+        const bool busy = m[i].busy;
+        m[i].busy = true;
+        CHECK(!Ask(i, key));
+        m[i].busy = busy;
+    }
+    void Reload(int i) {
+        m[i].dead = false; m[i].runUntil = m[i].owedAt = 0;
+        m[i].gate.Reset();
+        for (int j = 0; j < players; ++j) if (j != i) m[j].gate.PeerReloaded(m[i].id);
+    }
+    int Acting() const { int n = 0; for (int i = 0; i < players; ++i) n += m[i].gate.acting(); return n; }
+    template<class Until> bool RunUntil(uint32_t ms, Until until) { for (uint32_t t = 0; t < ms && !until(); t += 50) Run(50); return until(); }
     void Trigger(SceneKey key, float x) { for (int i = 0; i < players; ++i) { m[i].armed = true; m[i].trigger = key; m[i].triggerAt[0] = x; } }
     void Run(uint32_t ms) {
         for (uint32_t t = 0; t < ms; t += 50) {
@@ -99,8 +124,15 @@ struct Net {
                 if (a.loadUntil && now >= a.loadUntil) Show(a);
                 if (a.runUntil <= now) Close(a);
                 if (a.armed && !a.dead && fabsf(a.position[0] - a.triggerAt[0]) < a.triggerRange) { a.armed = false; Ask(i, a.trigger); }
+                if (a.owedAt && now >= a.owedAt) { a.owedAt = 0; if (!a.dead && a.playing) Ask(i, a.owed); }
                 SceneOrders out;
                 a.gate.Update(Input(i), out);
+                if (out.own) {
+                    const bool may = a.point == Machine::same && (a.quick || !a.gate.follows());
+                    ++a.asks;
+                    if (a.point != Machine::loads) a.gate.OwnAnswer(out.ownKey, may ? Own::fired : a.point == Machine::passed ? Own::passed : Own::refused);
+                    if (may) { a.owed = out.ownKey; a.owedAt = now + 100; }
+                }
                 for (size_t k = 0; k < out.releaseCount; ++k) Start(a, out.release[k]);
                 if (a.dead || !a.playing) a.shownCount = 0;
                 if (out.direct) {
@@ -157,15 +189,17 @@ static void TogetherWithOneActor() {
     CHECK(n.m[0].started == 1 && n.m[1].started == 1 && !n.m[1].gate.Invited(&from));
 }
 
-static void WatchersScriptNeverAsks() {
+// Her script has not asked when the friend waits: it is asked, and then plays the scene itself.
+static void HerOwnScriptIsAsked() {
     Net n(2);
     n.m[0].position[0] = 500;
     CHECK(n.Ask(0, kBow));
     n.m[1].position[0] = 500 + 165;
-    n.Run(2500);
-    CHECK(!n.m[0].started && n.m[1].gate.watching() == 1);  // near enough; the watcher gets three seconds
-    n.Run(2000);
-    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && n.m[1].direct == 1);
+    n.Run(900);
+    CHECK(!n.m[1].asks);  // it may be about to ask by itself
+    n.Run(1600);
+    CHECK(n.m[1].asks == 1 && n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+    CHECK(n.m[0].started == 1 && n.m[1].started == 1 && n.m[1].direct == 0);
 }
 
 static void MovingTheWatcherFiresItsTrigger() {
@@ -205,72 +239,36 @@ static void AnotherStartDoesNotTakeTheWatcher() {
     const int moved = n.m[2].moved;
     n.m[0].linked = true;
     n.Run(100);
-    n.m[2].gate.Receive(1, {kWolves.unit, kWolves.cine, ScenePhase::start, {900, 0, 0}, 0}, n.now);
+    n.m[2].gate.Receive(1, {kWolves.unit, kWolves.cine, ScenePhase::start, {900, 0, 0}, 0, 0, 0}, n.now);
     n.Run(1000);
     CHECK(n.m[2].gate.watching() == 2 && n.m[2].moved == moved);
 }
 
-static void ActorDiesWhileGathering() {
+static void ActorDiesBeforeTheScene() {
     Net n(3);
     for (auto& m : n.m) m.position[0] = 500;
+    n.m[2].point = Machine::behind;
     CHECK(n.Ask(0, kBow) && n.Ask(1, kBow));
-    n.Run(500);
-    CHECK(n.m[2].gate.watching() == 1);
+    n.Run(3000);
+    CHECK(!n.m[0].started && !n.m[1].started);
     n.m[0].dead = true;
     n.m[0].gate.Reset();
-    n.Run(500);
-    CHECK(n.m[2].gate.watching() != 1 && n.m[1].gate.watching() != 1);  // the next one acts
-    n.Run(12000);
-    CHECK(n.m[1].started == 1 && n.m[2].started == 1);
+    n.m[2].point = Machine::same;
+    ++n.m[2].story;
+    n.Run(20000);
+    CHECK(!n.m[1].started && !n.m[2].started && n.m[1].gate.holding() && n.m[2].gate.holding());  // the dead one is waited for
+    n.Reload(0);
+    n.Run(3000);
+    CHECK(n.Acting() == 1 && n.m[0].started == 1 && n.m[1].started == 1 && n.m[2].started == 1);
 }
 
-// The cancel has to name the scene the friends were called to, not the one held longest.
-static void ActorOfTwoDiesWhileGathering() {
-    Net n(2);
-    CHECK(n.Ask(0, kWolves));
-    n.m[0].position[0] = 500;
-    CHECK(n.Ask(0, kBow));
-    n.m[1].position[0] = 500;
-    n.Run(500);
-    CHECK(n.m[1].gate.watching() == 1);
-    n.m[0].dead = true;
-    n.m[0].gate.Reset();
-    n.Run(500);
-    CHECK(!n.m[1].gate.watching());
-}
 
-// The third game follows the second one and does not know the first.
-static void GivingUpAGatheringIsTold() {
-    Net n(3);
-    for (auto& m : n.m) m.position[0] = 500;
-    CHECK(n.Ask(1, kBow));
-    n.Run(300);
-    CHECK(n.m[2].gate.watching() == 2);
-    n.m[1].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {500, 0, 0}, 0}, n.now);
-    bool released = false;
-    for (int k = 0; k < 8; ++k) { n.Run(50); released |= !n.m[2].gate.watching(); }
-    CHECK(released);
-}
 
-// The cancel withdraws the request, so the one who acts has to hear it again and need not wait for the time limit.
-static void AskingAgainAfterGivingUp() {
-    Net n(3);
-    n.m[1].position[0] = n.m[2].position[0] = 500;
-    CHECK(n.Ask(1, kBow));
-    n.Run(50);
-    n.m[0].position[0] = 500;  // asks before the request of the other one has arrived
-    CHECK(n.Ask(0, kBow));
-    n.Run(1000);
-    CHECK(n.m[0].started == 0 && n.m[1].gate.watching() == 1);
-    CHECK(n.Ask(2, kBow));
-    n.Run(500);
-    CHECK(n.m[0].started == 1);
-}
 
 // The others answer a request for a scene they have seen; a watcher must not take that for a scene that goes on.
 static void MissedEndWhileAnotherAsks() {
     Net n(4);
-    n.m[2].area = n.m[3].area = 1;
+    n.m[2].linked = n.m[3].linked = false;
     n.m[0].position[0] = n.m[1].position[0] = 500;
     CHECK(n.Ask(0, kBow) && n.Ask(1, kBow));
     n.Run(3000);
@@ -279,8 +277,8 @@ static void MissedEndWhileAnotherAsks() {
     n.Run(3500);
     CHECK(!n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
     n.m[1].deaf = false;
-    n.m[2].area = n.m[3].area = 0;
-    CHECK(n.Ask(2, kBow));  // held, because the fourth can come
+    n.m[2].linked = n.m[3].linked = true;
+    CHECK(n.Ask(2, kBow));  // held, because the fourth has not seen it
     n.Run(8000);
     CHECK(!n.m[1].gate.watching());
 }
@@ -289,11 +287,11 @@ static void MissedEndWhileAnotherAsks() {
 static void AskForASeenSceneMeanwhile() {
     for (bool whileActing : {false, true}) {
         Net n(3);
-        n.m[0].area = 1;
-        n.m[2].area = 2;
+        for (auto& m : n.m) m.linked = false;
         CHECK(!n.Ask(0, kWolves) && !n.Ask(2, kBow));
         n.Run(9000);
-        n.m[0].area = n.m[2].area = 0;
+        for (auto& m : n.m) m.linked = true;
+        n.m[1].gate.Passed(kWolves);
         n.m[0].position[0] = n.m[1].position[0] = 500;
         n.m[2].position[0] = 3000;
         n.m[0].started = n.m[1].started = 0;
@@ -336,21 +334,25 @@ static void BothAskAtOnce() {
     CHECK(n.m[0].gate.acting() && !n.m[0].gate.watching() && n.m[1].gate.watching() == 1);
 }
 
-static void FirstOneActsWhateverTheId() {
-    Net n(2);
-    n.m[1].position[0] = 500;
-    CHECK(n.Ask(1, kBow));
-    n.Run(1000);
-    n.m[0].position[0] = 500;
-    CHECK(n.Ask(0, kBow));
-    n.Run(1500);
-    CHECK(n.m[1].gate.acting() && n.m[0].gate.watching() == 2 && n.m[0].started == 1 && n.m[1].started == 1);
+// The lowest id draws, whoever asked first, and everyone follows the one that was drawn.
+static void TheDrawnOneActs() {
+    for (int players = 2; players <= 4; ++players) for (int drawn = 0; drawn < players; ++drawn) for (uint32_t delay : {50u, 300u}) {
+        Net n(players);
+        n.delay = delay;
+        for (auto& m : n.m) { m.position[0] = 500; m.chance = uint32_t(players + 3); }
+        n.m[0].chance = uint32_t(drawn + players);
+        CHECK(n.Ask(players - 1, kBow));
+        n.Run(3500);
+        CHECK(n.Acting() == 1 && n.m[drawn].gate.acting());
+        for (int i = 0; i < players; ++i) CHECK(n.m[i].started == 1 && !n.m[i].direct && (i == drawn || n.m[i].gate.watching() == uint64_t(drawn + 1)));
+        n.Run(9000);
+        for (int i = 0; i < players; ++i) CHECK(n.m[i].started == 1 && !n.m[i].gate.follows() && !n.m[i].gate.holding() && !n.m[i].gate.acting());
+    }
 }
 
 static void StartsAtOnce() {
     { Net n(1); CHECK(!n.Ask(0, kBow)); }
-    { Net n(2); n.m[1].dead = true; n.Run(100); CHECK(!n.Ask(0, kBow)); }
-    { Net n(2); n.m[1].playing = false; n.Run(100); CHECK(!n.Ask(0, kBow)); }
+    { Net n(2); n.m[1].linked = false; n.Run(100); CHECK(!n.Ask(0, kBow)); }
     { Net n(2); n.Run(100); CHECK(!n.Ask(0, kBow, true)); }
     { Net n(2); n.Run(100); n.m[0].busy = true; CHECK(!n.Ask(0, kBow)); CHECK(!n.m[0].moved && !n.m[1].moved); }
     { Net n(2); n.Run(100); CHECK(n.Ask(0, kBow)); CHECK(n.Ask(0, kBow)); }
@@ -376,17 +378,259 @@ static void ChainedScenesGoOn() {
     CHECK(!n.m[0].gate.acting() && !n.Ask(0, {49, 9}));
 }
 
-static void FriendWhoCannotComeReleases() {
+// Dead, in a menu or in another level: the friend is waited for, however long. Only hanging up ends it.
+static void WaitsForAFriendWhoIsAway() {
+    for (int way = 0; way < 3; ++way) for (bool hangsUp : {false, true}) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        b.dead = way == 0; b.playing = way != 1; b.area = way == 2;
+        CHECK(n.Ask(0, kBow));
+        n.Run(60000);
+        CHECK(a.gate.holding() && !a.started && !b.started && !b.asks);
+        CHECK(a.gate.WaitsFor(n.Input(0).friends[0], kBow, n.now) == (way == 0 ? Wait::dead : way == 1 ? Wait::away : Wait::elsewhere));
+        if (hangsUp) { b.linked = false; n.Run(200); CHECK(a.started == 1 && !a.gate.holding() && !b.started); continue; }
+        b.dead = false; b.playing = true; b.area = 0;
+        n.Run(2000);
+        CHECK(!a.started && a.gate.WaitsFor(n.Input(0).friends[0], kBow, n.now) == Wait::distant);
+        b.position[0] = 100;
+        n.Run(2000);
+        CHECK(a.started == 1 && b.started == 1 && !b.direct && n.Acting() == 1);
+    }
+}
+static void WaitsForAFriendWhoIsBehind() {
+    for (int way = 0; way < 6; ++way) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        a.position[0] = b.position[0] = 500;
+        b.point = Machine::behind;
+        CHECK(n.Ask(0, kBow));
+        n.Run(60000);
+        CHECK(a.gate.holding() && !a.started && !b.started && b.asks == 1 && b.gate.Behind());
+        CHECK(a.gate.WaitsFor(n.Input(0).friends[0], kBow, n.now) == Wait::behind);
+        b.point = Machine::same;
+        n.Run(5000);
+        CHECK(!a.started && b.asks == 1);  // nothing has changed for her
+        if (way == 0) ++b.story;
+        if (way == 1) { b.position[0] = 2000; n.Run(500); b.position[0] = 500; }
+        if (way == 2) { b.busy = true; n.Run(500); CHECK(b.asks == 1); b.busy = false; }
+        if (way == 3) { b.dead = true; n.Run(100); n.Reload(1); }
+        if (way == 4) { a.dead = true; n.Run(100); n.Reload(0); CHECK(n.Ask(0, kBow)); ++b.story; }
+        if (way == 5) CHECK(n.Ask(1, kBow));  // by itself
+        n.Run(3000);
+        CHECK(a.started == 1 && b.started == 1 && !b.direct && n.Acting() == 1 && b.asks == (way == 5 ? 1 : 2) && !b.gate.Behind());
+    }
+}
+static void AFriendWhoPassedItIsNotWaitedFor() {
     for (int way = 0; way < 3; ++way) {
         Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        a.position[0] = 500;
+        if (way != 1) b.gate.Passed(kBow);  // the mark in her save
+        if (way == 1) { b.point = Machine::passed; b.position[0] = 500; }
+        if (way == 2) a.gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::ended, {}, 0, 0, 0}, n.now);
+        if (way == 2) { CHECK(n.Ask(1, kBow)); n.Run(200); }  // but her own script asks for it: a checkpoint inside the scene, then a death
         CHECK(n.Ask(0, kBow));
         n.Run(2000);
-        CHECK(!n.m[0].started);
-        if (way == 0) n.m[1].linked = false;
-        if (way == 1) n.m[1].dead = true;
-        if (way == 2) n.m[1].playing = false;
+        CHECK(a.started == (way != 2) && !b.started && !b.moved && a.gate.holding() == (way == 2));
+        b.position[0] = 500;
+        n.Run(2000);
+        CHECK(a.started == 1 && b.started == (way == 2));
+    }
+}
+// Two scenes wait and two players draw in the same moment, so each of the two drawn is told to follow the other.
+static void TwoDrawnAtOnce() {
+    Net n(3);
+    for (auto& m : n.m) m.position[0] = 0;
+    n.Run(100);
+    for (int i = 1; i < 3; ++i) { n.Ask(i, kBow); n.Ask(i, kWolves); }
+    n.m[1].gate.Receive(3, {kWolves.unit, kWolves.cine, ScenePhase::start, {}, 0, 0, 3}, n.now);
+    n.m[1].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {}, 0, 0, 2}, n.now);
+    n.m[2].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {}, 0, 0, 2}, n.now);
+    n.Run(50);
+    CHECK(n.m[1].gate.acting() && n.m[2].gate.follows() == 2);
+}
+// The one drawn is linked to the first, but not to the second, who must not wait for them for ever.
+static void DrawnBeyondAGap() {
+    Net n(3);
+    for (auto& m : n.m) m.position[0] = 0;
+    n.Run(100);
+    n.Ask(1, kBow);
+    n.cut = true;
+    n.Run(100);
+    n.m[1].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {}, 0, 0, 3}, n.now);
+    n.Run(200);
+    CHECK(!n.m[1].gate.holding() && n.m[1].started == 1);
+}
+// A gap in the connection does not start the scene without her.
+static void AGapIsNoGoodbye() {
+    Net n(2);
+    Machine &a = n.m[0], &b = n.m[1];
+    b.position[0] = 3000;
+    CHECK(n.Ask(0, kBow));
+    n.Run(1000);
+    b.lost = true;
+    n.Run(20000);
+    CHECK(a.gate.holding() && !a.started);
+    b.lost = false;
+    b.position[0] = a.position[0];
+    CHECK(n.RunUntil(6000, [&] { return a.started || b.started; }));
+}
+// She came back from a gap with an older save.
+static void AGapForgetsWhatWasPlayed() {
+    Net n(2);
+    Machine &a = n.m[0], &b = n.m[1];
+    n.Run(100);
+    b.gate.Passed(kBow);
+    a.gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::ended, {}, 0, 0, 0}, n.now);
+    b.linked = false;
+    n.Run(1000);
+    b.gate.Reset();
+    b.linked = true;
+    n.Run(1000);
+    CHECK(n.Ask(0, kBow));
+}
+// A lever or a camp elsewhere is no scripted move of the held scene.
+static void ALockElsewhereReleasesNothing() {
+    for (int way = 0; way < 4; ++way) {  // a lever elsewhere, one at the place, a script's lock elsewhere, and one at the place with a pause
+        const bool atThePlace = way & 1;
+        Net n(2);
+        Machine& a = n.m[0];
+        a.hosted = way != 2;
+        n.m[1].playing = false;
+        CHECK(n.Ask(0, kBow));
+        n.Run(500);
+        if (atThePlace) a.locked = true;
+        n.Run(100);
+        if (way == 3) { a.locked = false; a.paused = true; }
+        a.position[0] += 900;
         n.Run(200);
-        CHECK(n.m[0].started == 1 && !n.m[0].gate.holding() && !n.m[1].started);
+        a.paused = false;
+        a.locked = true;
+        if (way == 2) {  // a menu closes
+            n.Run(1500);
+            a.locked = false;
+            n.Run(50);
+            a.locked = true;
+            n.Run(1500);
+            CHECK(a.gate.holding() && !a.started);
+        }
+        n.Run(2500);
+        CHECK(a.gate.holding() == (way == 0) && a.started == int(way != 0));
+    }
+}
+// She loads an older save from the menu, and no word of a reload reaches the friend.
+static void AnOlderSaveIsAskedAnew() {
+    for (bool older : {true, false}) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        b.gate.Passed(kBow);
+        a.gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::ended, {}, 0, 0, 0}, n.now);
+        b.playing = false;
+        n.Run(1000);
+        if (older) b.gate.Reset();
+        b.playing = true;
+        n.Run(1000);
+        CHECK(n.Ask(0, kBow));
+        n.Run(3000);
+        CHECK(a.gate.holding() == older && a.started == !older && !b.started);
+    }
+}
+// Every holder tells of its request, also of one it did not begin.
+static void EveryAskerIsHeard() {
+    for (int players = 2; players <= 4; ++players) for (int order = 0; order < 2; ++order) {
+        Net n(players);
+        for (auto& m : n.m) { m.position[0] = 500; m.point = Machine::behind; }
+        for (int i = 0; i < players; ++i) {
+            n.Run(1000);
+            CHECK(n.Acting() == 0 && n.Ask(order ? i : players - 1 - i, kBow));
+        }
+        n.Run(1000);
+        CHECK(n.Acting() == 1);
+        for (int i = 0; i < players; ++i) CHECK(n.m[i].started == 1);
+    }
+}
+// Asked without waiting: her script is asked at once, and what is borrowed is shown only when it says no.
+static void AStartWithoutWaitingAsksHerScriptToo() {
+    for (bool quick : {false, true}) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        a.position[0] = b.position[0] = 500;
+        b.quick = quick;
+        n.Run(100);
+        n.AskNow(0, kBow);
+        n.Run(1500);
+        CHECK(b.started == 1 && b.direct == !quick && b.asks == 1 && b.gate.watching() == 1);
+        n.Run(10000);
+        CHECK(b.started == 1 && b.asks == 1 && !b.gate.follows());  // never again once a copy has begun
+    }
+}
+// She is drawn while her copy of an event she walks through still runs: she acts at its end.
+static void DrawnDuringAWalkableEvent() {
+    Net n(2);
+    n.m[0].position[0] = n.m[1].position[0] = 500;
+    n.m[1].longs[kWalk.cine] = 9000;
+    n.Ask(0, kWalk);
+    CHECK(n.RunUntil(4000, [&] { return n.m[1].gate.loose() && n.m[1].started; }));
+    CHECK(n.RunUntil(9000, [&] { return !n.m[0].gate.engaged(); }) && n.m[1].gate.loose());
+    n.m[0].chance = 1;
+    CHECK(n.Ask(1, kBow) && n.Ask(0, kBow));
+    CHECK(n.RunUntil(9000, [&] { return n.m[1].gate.acting(); }));
+    CHECK(n.m[1].startedAt >= n.m[1].shows[0].to && n.m[1].startedAt - n.m[1].shows[0].to <= 1100);
+    n.Run(500);
+    CHECK(n.m[0].gate.watching() == 2 && n.m[0].started == 2 && n.m[1].started == 2);
+}
+// The scene's file is not there yet: that is no answer. What cannot wait is shown after a while all the same.
+static void LoadingIsNoAnswer() {
+    for (bool waits : {true, false}) {
+        Net n(2);
+        Machine &a = n.m[0], &b = n.m[1];
+        a.position[0] = b.position[0] = 500;
+        b.point = Machine::loads;
+        n.Run(100);
+        if (waits) CHECK(n.Ask(0, kBow)); else n.AskNow(0, kBow);
+        n.Run(4000);
+        const int asks = b.asks;
+        CHECK(asks > 5 && !b.gate.Behind() && a.started == !waits && b.started == !waits);
+        n.Run(1000);
+        CHECK((b.asks > asks) == waits);
+        b.point = Machine::same;
+        n.Run(10000);
+        CHECK(a.started == 1 && b.started == 1 && b.direct == !waits);
+    }
+}
+static void TheDrawnOneIsLost() {
+    for (int way = 0; way < 2; ++way) {
+        Net n(3);
+        for (auto& m : n.m) m.position[0] = 500;
+        n.m[0].chance = 1;
+        n.m[1].deaf = true;  // never hears that it was drawn
+        for (int i = 0; i < 3; ++i) CHECK(n.Ask(i, kBow));
+        CHECK(n.RunUntil(3000, [&] { return n.m[0].gate.follows() == 2 && n.m[2].gate.follows() == 2; }));
+        n.m[1].deaf = false;
+        if (way) n.m[1].linked = false;
+        n.m[0].chance = 0;
+        CHECK(n.RunUntil(8000, [&] { return n.m[0].gate.acting() && n.m[2].started; }));
+        n.Run(500);
+        CHECK(n.m[2].gate.watching() == 1 && n.m[0].started == 1 && n.m[2].started == 1 && n.m[1].started == 1);
+    }
+}
+// `playing` of the drawn one may come before the start that names it, or from one who only watches.
+static void PlayingBeforeTheStart() {
+    for (bool watcher : {false, true}) {
+        Net n(3);
+        for (auto& m : n.m) { m.position[0] = 500; m.point = Machine::behind; }
+        CHECK(n.Ask(2, kBow));
+        n.Run(200);
+        n.m[2].gate.Receive(watcher ? 1 : 2, {kBow.unit, kBow.cine, ScenePhase::playing, {500, 0, 0}, 0, 0, watcher ? 2u : 0u}, n.now);
+        CHECK(n.m[2].gate.follows() == 2);
+        n.m[2].gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::playing, {500, 0, 0}, 0, 0, 0}, n.now);
+        n.m[2].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::playing, {500, 0, 0}, 0, 0, 2}, n.now);
+        n.Run(100);
+        CHECK(n.m[2].gate.follows() == 2 && n.m[2].started == 1);
+        n.m[2].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {500, 0, 0}, 0, 0, 2}, n.now);
+        n.m[2].gate.Receive(1, {kBow.unit, kBow.cine, ScenePhase::start, {500, 0, 0}, 0, 0, 3}, n.now);  // a late draw of herself
+        n.Run(500);
+        CHECK(n.m[2].gate.follows() == 2 && n.m[2].started == 1 && !n.m[2].gate.acting());
     }
 }
 
@@ -398,14 +642,14 @@ static void FriendAlreadyPlayedIt() {
     n.Run(8000);
     n.m[1].linked = true;
     CHECK(n.Ask(1, kBow));  // the first player was not connected when it happened, so nobody told this one
-    n.m[1].gate.Reset();
+    n.Reload(1);
     n.m[1].dead = true;
     n.Run(100);
-    CHECK(!n.Ask(0, kWolves));
+    n.AskNow(0, kWolves);
     n.Run(8000);
     n.m[1].dead = false;
     n.Run(100);
-    CHECK(!n.Ask(1, kWolves));
+    n.AskNow(1, kWolves);
     CHECK(n.m[0].moved == 0);
     n.Run(200);
     n.m[0].gate.Reset();
@@ -423,12 +667,12 @@ static void TwoDifferentScenes() {
     CHECK(!n.m[0].started && !n.m[1].started);
     n.m[0].position[0] = 2010;
     n.Run(4500);
-    CHECK(n.m[1].gate.acting() && n.m[0].gate.watching() == 2 && n.m[0].running == kWolves && n.m[0].started == 1);
+    CHECK(n.Acting() == 1 && n.m[0].running == kWolves && n.m[0].started == 1);
     n.Run(9000);
     CHECK(n.m[0].gate.holding() && !n.m[1].gate.holding());
     n.m[0].position[0] = n.m[1].position[0] = 5;
     n.Run(4500);
-    CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1 && n.m[1].started == 2 && n.m[0].started == 2);
+    CHECK(n.Acting() == 1 && n.m[1].started == 2 && n.m[0].started == 2);
 }
 
 static void SameSpotTwoScenes() {
@@ -437,7 +681,7 @@ static void SameSpotTwoScenes() {
     CHECK(n.Ask(0, kBow) && n.Ask(1, kWolves));
     n.Run(4000);
     CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
-    CHECK(n.m[1].started == 1 && n.m[1].running == kBow && n.m[0].started == 1);
+    CHECK(n.m[1].started == 1 && n.m[1].running == n.m[0].running && n.m[0].started == 1);
     n.Run(20000);
     CHECK(n.m[0].started == 2 && n.m[1].started == 2 && !n.m[0].gate.holding() && !n.m[1].gate.holding());
 }
@@ -477,9 +721,8 @@ static void StartNeverFollowed() {
     Net n(2);
     n.m[0].position[0] = n.m[1].position[0] = 500;
     n.Ask(0, kBow);
-    n.Run(300);
-    CHECK(n.m[1].gate.watching() == 1);
     n.Ask(1, kBow);
+    CHECK(n.RunUntil(3000, [&] { return n.m[1].gate.watching() == 1; }) && !n.m[1].started);
     n.m[0].linked = false;  // gone between start and play
     n.Run(3000);
     CHECK(!n.m[1].gate.watching() && n.m[1].started == 1 && !n.m[1].gate.holding());
@@ -489,11 +732,11 @@ static void AbandonedStartBecomesARequest() {
     Net n(2);
     n.m[0].position[0] = n.m[1].position[0] = 500;
     n.Ask(0, kBow);
-    n.Run(300);
-    CHECK(n.m[1].gate.watching() == 1 && n.Ask(1, kBow));
+    n.Ask(1, kBow);
+    CHECK(n.RunUntil(3000, [&] { return n.m[1].gate.watching() == 1; }) && !n.m[1].started);
     n.m[0].gate.Reset();  // the acting player's script is gone, the player is still there
     n.Run(15000);
-    CHECK(n.m[1].started == 1 && n.m[0].started == 1 && !n.m[1].gate.holding());
+    CHECK(n.m[1].started == 1 && !n.m[1].gate.holding() && !n.m[0].gate.holding());
 }
 
 static void WatchersCopyRunsLonger() {
@@ -533,16 +776,17 @@ static void SceneThatNeverRuns() {
 
 static void FourPlayers() {
     Net n(4);
+    n.m[0].chance = 2;
     n.m[2].position[0] = 500;
     CHECK(n.Ask(2, kBow));
     n.m[0].position[0] = n.m[1].position[0] = 490;
     n.Run(3000);
     CHECK(!n.m[2].started);  // the fourth can come and has to
     n.m[3].position[0] = 600;
-    n.m[0].position[0] = 400;
+    n.m[1].position[0] = 400;
     n.Run(4500);
     CHECK(!n.m[2].started);  // everyone close to the first, two of them not to each other
-    n.m[0].position[0] = 500;
+    n.m[1].position[0] = 500;
     n.Run(4000);
     int watching = 0;
     for (auto& a : n.m) { CHECK(a.started == 1); watching += a.gate.watching() == 3; }
@@ -566,9 +810,10 @@ static void WalkableEventLeavesTheFriendFree() {
         n.m[0].position[0] = 500;
         n.m[1].position[0] = 600;
         CHECK(n.Ask(0, kWalk));
-        n.Run(1000);
-        CHECK(n.m[1].gate.follows() == 1 && !n.m[1].moved && (n.m[1].gate.watching() != 0) == (late != 0));  // held until it is known
-        n.Run(3500);
+        CHECK(n.RunUntil(3000, [&] { return n.m[1].gate.follows() == 1; }));
+        n.Run(100);
+        CHECK( !n.m[1].moved && (n.m[1].gate.watching() != 0) == (late != 0));  // held until it is known
+        n.Run(late ? 3400 : 1000);
         CHECK(n.m[0].started == 1 && n.m[1].started == 1 && !n.m[1].moved);
         CHECK(n.m[1].gate.loose() && !n.m[1].gate.watching() && n.m[0].gate.loose());
         n.Run(9000);
@@ -581,8 +826,7 @@ static void OtherScenesTakeTheFriend() {
     n.m[0].position[0] = 500;
     n.m[1].position[0] = 600;
     n.Ask(0, kBow);
-    n.Run(1000);
-    CHECK(n.m[1].gate.watching() == 1 && !n.m[1].moved);
+    CHECK(n.RunUntil(3000, [&] { return n.m[1].gate.watching() == 1; }) && !n.m[1].moved);
     n.Run(3500);
     CHECK(n.m[1].gate.watching() == 1 && n.m[1].moved == 1);  // read at last
 }
@@ -681,12 +925,12 @@ static void StaysFreeWhileTheEventEnds() {
 }
 static void RunningEventIsNotHeldForALateFriend() {
     Net n(3);
-    n.m[2].area = 1;
+    n.m[2].linked = false;
     n.m[0].sceneMs = 9000;
     n.m[1].position[0] = n.m[0].position[0];
     n.Ask(0, kWalk);
     n.Run(4000);
-    n.m[2].area = 0;
+    n.m[2].linked = true;
     n.m[2].deaf = true;
     n.Run(200);
     CHECK(n.m[0].gate.loose() && !n.Ask(0, kWalk) && !n.m[0].gate.holding());
@@ -698,7 +942,7 @@ static void ActorLeavesWhileTheFreeFriendHolds() {
     n.Ask(0, kWalk);
     n.Run(4000);
     CHECK(n.Ask(1, kBow));
-    n.m[0].area = 1;
+    n.m[0].linked = false;
     n.Run(500);
     CHECK(n.m[1].gate.acting() && !n.m[1].gate.follows() && n.m[1].running == kBow);
 }
@@ -752,7 +996,7 @@ static void ChainThatIsNotShownGivesTheControlsBack() {
     n.m[0].sceneMs = 60000;
     n.m[1].sceneMs = 0;
     CHECK(n.m[1].gate.watching() == 1 && !n.Ask(0, kWolves));
-    n.Run(18000);
+    n.Run(20000);
     CHECK(!n.m[1].gate.follows() && n.m[0].gate.acting());
 }
 // A request that nobody stands behind any more, as after a gap in the connection.
@@ -760,7 +1004,7 @@ static void OldRequestDoesNotNameTheActor() {
     Net n(2);
     n.Run(100);
     n.m[1].position[0] = 100;
-    n.m[0].gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::request, {0, 0, 0}, 0}, n.now);
+    n.m[0].gate.Receive(2, {kBow.unit, kBow.cine, ScenePhase::request, {0, 0, 0}, 0, 0, 0}, n.now);
     CHECK(n.Ask(0, kBow));
     n.Run(12000);
     CHECK(n.m[0].started == 1 && n.m[1].started == 1);
@@ -771,7 +1015,7 @@ static void LockedFromTheStart() {
     n.m[0].position[0] = 500;
     n.m[1].position[0] = 600;
     n.Ask(0, kWalk);
-    n.Run(1000);
+    n.Run(2000);
     CHECK(n.m[1].gate.watching() == 1 && n.m[1].moved == 1);
 }
 // Whoever asks during such an event waits for its end, then gathers the others as always.
@@ -792,7 +1036,7 @@ static void SceneAskedForDuringAWalkableEvent() {
         CHECK(n.m[asker].gate.holding() && n.m[asker].started == 1);  // the event is over, the other is far away
         n.m[1 - asker].position[0] = n.m[asker].position[0] + 50;
         n.Run(4500);
-        CHECK(n.m[0].started == 2 && n.m[1].started == 2 && n.m[1 - asker].gate.watching() == uint64_t(asker + 1));
+        CHECK(n.m[0].started == 2 && n.m[1].started == 2 && n.Acting() == 1);
     }
 }
 static void DeathDuringAWalkableEvent() {
@@ -817,7 +1061,7 @@ static void GivenUpStartGivesTheControlsBack() {
     n.Ask(0, kBow);
     n.Run(5000);
     CHECK(n.m[1].gate.watching() == 1);
-    n.Run(10500);
+    n.Run(12000);
     CHECK(!n.m[1].gate.follows() && n.m[0].gate.acting());
     n.Run(3000);
     CHECK(!n.m[1].gate.follows() && n.m[1].started == 1);  // the news of the running scene does not take it again
@@ -840,7 +1084,7 @@ static void EverySceneOfARow() {
             CHECK(!n.Ask(0, {49, cine}));
         }
         n.Run(20000 + 3 * load);
-        CHECK(a.showCount == 3 && b.Showed({2, 3, 4}) && b.direct == 3);
+        CHECK(a.showCount == 3 && b.Showed({2, 3, 4}) && b.direct == 2);
         // The friend is told of the end after a second; a gap longer than that may let her go.
         if (gap <= 900) CHECK(b.letGo == 1 && b.moved == 1);
         CHECK(!b.gate.follows() && !a.gate.acting());
@@ -1361,25 +1605,19 @@ static void NothingStaysHeldTogether(int rounds = 1000) {
     }
 }
 
-static void OnlyThoseWhoCanComeArePulledIn() {
-    for (int way = 0; way < 2; ++way) {
-        Net n(3);
-        if (way == 0) n.m[2].area = 1;
-        if (way == 1) {  // has seen it alone
-            n.m[0].dead = n.m[1].dead = true;
-            n.Run(100);
-            CHECK(!n.Ask(2, kBow));
-            n.Run(9000);
-            n.m[0].dead = n.m[1].dead = false;
-            n.Run(100);
-        }
-        n.m[0].position[0] = 500;
-        CHECK(n.Ask(0, kBow));
-        n.m[1].position[0] = 510;
-        n.Run(4500);
-        CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
-        CHECK(!n.m[2].gate.watching() && !n.m[2].moved && n.m[2].started == way);
-    }
+static void WhoHasSeenItAloneIsLeftOut() {
+    Net n(3);
+    n.m[0].linked = n.m[1].linked = false;
+    n.Run(100);
+    CHECK(!n.Ask(2, kBow));
+    n.Run(9000);
+    n.m[0].linked = n.m[1].linked = true;
+    n.m[0].position[0] = 500;
+    CHECK(n.Ask(0, kBow));
+    n.m[1].position[0] = 510;
+    n.Run(4500);
+    CHECK(n.m[0].gate.acting() && n.m[1].gate.watching() == 1);
+    CHECK(!n.m[2].gate.watching() && !n.m[2].moved && n.m[2].started == 1);
 }
 
 static void Wall() {
@@ -1458,7 +1696,7 @@ static void ActorsRequestIsGone() {
         n.Run(500);
         n.m[0].position[0] = 690;
         n.Run(5000);
-        CHECK(n.m[1].gate.acting() && n.m[1].started == 1);
+        CHECK(n.Acting() == 1 && n.m[1].started == 1 && n.m[0].started == 1);
     }
 }
 
@@ -1808,7 +2046,7 @@ static void NetCatchesHer() {
     // How often she is put to the friend within 15 s after a scene of 1 s, standing or falling as told until then.
     const auto moves = [](Try t, bool standsAfter, uint32_t* first) {
         SceneNet net;
-        SceneFriend actor{1, t.present, {t.far, 0, 0}, t.busy};
+        SceneFriend actor{1, t.present, {t.far, 0, 0}, t.busy, Where::here, false};
         float z = 0;
         int n = 0;
         for (uint32_t now = 1000; now < 17000; now += 50) {
@@ -1832,7 +2070,7 @@ static void NetCatchesHer() {
     CHECK(moves({true, false, 10, 100, true, false, false}, true, &at) == 0);  // and dives
     // She walks away on her own afterwards, and jumps off somewhere.
     SceneNet net;
-    SceneFriend actor{1, true, {0, 0, 0}, false};
+    SceneFriend actor{1, true, {0, 0, 0}, false, Where::here, false};
     bool moved = false;
     for (uint32_t now = 1000; now < 12000; now += 50) {
         const float x = now < 3000 ? 0 : float(now - 3000);
@@ -2247,11 +2485,11 @@ int main(int argc, char** argv) {
     SavedMeanwhile();
     FloorFirst();
     ForcedStarts();
-    Wall(); SeenBeforeConnecting(); ActorsRequestIsGone(); OnlyThoseWhoCanComeArePulledIn(); RequestsThatCrossed();
-    TogetherWithOneActor(); WatchersScriptNeverAsks(); MovingTheWatcherFiresItsTrigger(); ActorLeavesTheOthers();
-    SeveralAskAtOnce(); AnotherStartDoesNotTakeTheWatcher(); ActorDiesWhileGathering(); ActorOfTwoDiesWhileGathering(); GivingUpAGatheringIsTold(); AskingAgainAfterGivingUp(); MissedEndWhileAnotherAsks(); AskForASeenSceneMeanwhile();
-    BothAskAtOnce(); FirstOneActsWhateverTheId(); StartsAtOnce();
-    ChainedScenesGoOn(); FriendWhoCannotComeReleases(); FriendAlreadyPlayedIt(); TwoDifferentScenes(); SameSpotTwoScenes();
+    Wall(); SeenBeforeConnecting(); ActorsRequestIsGone(); WhoHasSeenItAloneIsLeftOut(); RequestsThatCrossed();
+    TogetherWithOneActor(); HerOwnScriptIsAsked(); MovingTheWatcherFiresItsTrigger(); ActorLeavesTheOthers();
+    SeveralAskAtOnce(); AnotherStartDoesNotTakeTheWatcher(); ActorDiesBeforeTheScene(); MissedEndWhileAnotherAsks(); AskForASeenSceneMeanwhile();
+    BothAskAtOnce(); TheDrawnOneActs(); LoadingIsNoAnswer(); TheDrawnOneIsLost(); DrawnDuringAWalkableEvent(); PlayingBeforeTheStart(); StartsAtOnce();
+    ChainedScenesGoOn(); WaitsForAFriendWhoIsAway(); WaitsForAFriendWhoIsBehind(); AFriendWhoPassedItIsNotWaitedFor(); AnOlderSaveIsAskedAnew(); TwoDrawnAtOnce(); DrawnBeyondAGap(); AGapIsNoGoodbye(); AGapForgetsWhatWasPlayed(); ALockElsewhereReleasesNothing(); EveryAskerIsHeard(); AStartWithoutWaitingAsksHerScriptToo(); FriendAlreadyPlayedIt(); TwoDifferentScenes(); SameSpotTwoScenes();
     ActorDies(); ControlComesBack(); StartNeverFollowed(); AbandonedStartBecomesARequest();
     WatchersCopyRunsLonger(); SilenceDuringAScene(); SceneThatNeverRuns(); FourPlayers(); PositionsLag();
     WalkableEventLeavesTheFriendFree(); OtherScenesTakeTheFriend(); LockedActorKeepsTheFriendWatching();

@@ -5,8 +5,8 @@
 #include <new>
 #include "core/world.h"
 
-// Decides when a requested scene starts: held while a friend who can come is too far, then started together with one
-// acting player while the others watch. No Windows calls and no engine access.
+// Decides when a requested scene starts: held until every connected friend is close and their own script has asked for it
+// too, then started together with one of them, picked by chance, acting while the others watch. No Windows calls and no engine access.
 namespace coop {
 
 // Friends must be this close to each other: wide enough for four players who are solid to each other.
@@ -14,12 +14,14 @@ constexpr float kSceneRadius = 170.f, kSceneSpotRange = 200.f;
 constexpr uint32_t kSceneSampleMs = 3000;  // a short lag must not count as "cannot come"
 constexpr uint32_t kSceneArriveMs = 500;  // a scene asked for this soon after play began opens the level: Lara may have no ground to wait on
 constexpr uint32_t kSceneChainMs = 2000, kSceneJoinMs = 3000, kSceneRepeatMs = 1000, kSceneSilentMs = 5000;
+constexpr uint32_t kSceneLockMs = 2000;  // the game's menus also lock walking, for a moment before and after the pause
 constexpr uint32_t kSceneBeginMs = 15000, kSceneSettleMs = 1000;
 constexpr float kWallWidth = 1000.f, kWallHeight = 500.f;
 constexpr float kWallStep = 100.f;  // farther past the wall than one frame's walk: a teleport, or she came round
 constexpr uint32_t kForcedBeginMs = 10000;
-constexpr uint32_t kSceneNoShowMs = 14000;  // more than the gathering and kForcedBeginMs together
-constexpr size_t kHeldMax = 4, kPlayedMax = 64, kSceneSendMax = 8, kRowMax = 4;
+constexpr uint32_t kSceneNoShowMs = 14000;  // more than kSceneJoinMs and kForcedBeginMs together
+constexpr uint32_t kOwnWayMs = 1000;  // her own trigger may be a step farther on than the friend's
+constexpr size_t kHeldMax = 4, kPlayedMax = 64, kSceneSendMax = 12, kRowMax = 4;
 constexpr uint32_t kRowOwnMs = 500;  // the own script, which played the scene before, may be about to ask for the next
 constexpr uint32_t kRowGapMs = 600;  // from the end of a scene until the friend tells of the next
 
@@ -54,11 +56,14 @@ private:
     struct Told { SceneKey key; bool used; T what; } told_[kKept]{};
     size_t next_ = 0;
 };
+enum class Where : uint8_t { away, dead, elsewhere, here };  // away: in a menu, loading or not heard of; elsewhere: in a level unit not loaded here
 struct SceneFriend {
     uint64_t id;       // 0: empty slot
     bool present;      // connected, alive, in this area, heard of within kSceneSampleMs
-    float position[3];
+    float position[3]; // in this game's coordinates unless elsewhere
     bool busy;         // climbs, struggles or is in a scene: no place to be put beside
+    Where where;
+    bool lost;  // no word for a while: still waited for, but no longer followed
 };
 // What a scene takes from the player, known once its list of actors has been read.
 enum class Cast : uint8_t { unread, taken, open };  // open: neither Lara nor the camera, so she can walk meanwhile
@@ -69,12 +74,18 @@ struct SceneInput {
     bool running;        // a scene is on screen
     bool busy;           // struggle or hosted sequence
     bool locked;         // the level's script keeps the player from walking
+    bool hosted;         // locked by a sequence alone, which she may have begun herself, not by the walking controls
     Cast cast;           // of the scene this player acts in or follows; with neither, of the one on screen
     float position[3];
     SceneFriend friends[kMaxPeers];
+    uint32_t story;   // changes with the checkpoint and the level's pieces
+    uint32_t chance;  // any number, another one each time
 };
 // Fills in the connected friends; now and playing are already there. local: the player's own state.
-void SeeFriends(const Peers& peers, const Snapshot& local, SceneInput& in);
+void SeeFriends(const Peers& peers, const Snapshot& local, const UnitOrigins& origins, SceneInput& in);
+// What a held scene waits for with one friend.
+enum class Wait : uint8_t { none, away, dead, elsewhere, distant, behind, soon };  // soon: in a scene, or their script is being asked
+enum class Own : uint8_t { fired, refused, passed };  // what came of asking the own script
 struct SceneOrders {
     SceneKey release[kHeldMax];  // held calls to let through now
     size_t releaseCount;
@@ -83,6 +94,9 @@ struct SceneOrders {
     bool die;                    // the acting player died: so does the watcher
     SceneKey scene;
     float to[3];
+    bool own;                    // ask the own script for ownKey, as ownFrom's game was asked, and answer with OwnAnswer
+    SceneKey ownKey;
+    uint64_t ownFrom;
     EventMessage send[kSceneSendMax];
     size_t sendCount;
 };
@@ -508,10 +522,15 @@ public:
     // scene events of a linked friend
     void Receive(uint64_t from, const SceneEvent& event, uint32_t now);
     void PeerReloaded(uint64_t peer);
+    void OwnAnswer(SceneKey key, Own answer);
+    void Passed(SceneKey key) { if (!Holds(key)) MarkPlayed(self_, key); }  // by the save's word
+    Wait WaitsFor(const SceneFriend& who, SceneKey key, uint32_t now) const;
+    bool Behind() const { return try_.on && try_.step == Step::refused; }  // a friend waits, and her own story has not come to it
     void Update(const SceneInput& input, SceneOrders& out);
     // The local player died or left the level: the scripts that asked are gone.
     void Reset();
 
+    bool ownWaits() const { return try_.on && try_.step == Step::waits; }  // a friend waits, and her own script is not asked yet
     bool holding() const { return heldCount_ != 0; }
     const float* spot() const { return held_[0].spot; }
     SceneKey key() const { return held_[0].key; }  // of the call held longest
@@ -532,14 +551,22 @@ public:
     bool Invited(uint64_t* from) const;
 
 private:
-    struct Held { SceneKey key; float spot[3]; uint64_t actor; uint32_t sentAt; bool sent; };
-    struct Request { uint64_t peer; SceneKey key; bool active; uint32_t at; };
+    struct Held { SceneKey key; float spot[3]; uint32_t sentAt; bool sent, stood; uint32_t freeAt; };  // stood: at the place when last free to walk, at freeAt
+    struct Request { uint64_t peer; SceneKey key; bool active; uint32_t at; float spot[3]; bool behind; uint32_t behindAt; };
+    enum class Step : uint8_t { waits, fired, refused };
+    struct Try { SceneKey key; uint64_t from; bool on; Step step; uint32_t since, toldAt, story; };
     struct Heard { uint64_t peer; uint32_t at; };  // told of a scene that plays there
     struct Played { uint64_t peer; SceneKey key; };
-    // plays: begun there, no longer gathering. gather: the friend has walked since the scene before.
+    // plays: begun there. gather: the friend has walked since the scene before.
     struct Next { SceneKey key; float to[3]; bool plays, gather, locked; };
     struct Missed { uint64_t peer; Next scene; bool over; };
-    bool CanCome(const SceneFriend& who, SceneKey key) const;
+    bool Expected(const SceneFriend& who, SceneKey key) const { return who.id && !HasPlayed(who.id, key); }
+    bool Holds(SceneKey key) const;
+    const SceneFriend* FriendOf(uint64_t peer) const;
+    bool Linked(uint64_t peer) const { const SceneFriend* f = FriendOf(peer); return f && !f->lost; }
+    void TryOwn(const SceneInput& input, SceneOrders& out);
+    bool Start(const SceneInput& input, SceneOrders& out, size_t i);
+    void Unplay(uint64_t peer, SceneKey key);
     bool HasPlayed(uint64_t peer, SceneKey key) const;
     void MarkPlayed(uint64_t peer, SceneKey key);
     bool CanJoin(uint64_t actor, SceneKey key) const;
@@ -554,37 +581,39 @@ private:
     void Miss(uint64_t peer, const Next& scene);
     static Next StartOf(const SceneEvent& e);
     Missed* MissedOf(uint64_t peer, SceneKey key);
-    bool Free() const { return !engaged() && !gathering_ && last_.playing && !last_.dead && !last_.busy; }
+    bool Free() const { return !engaged() && last_.playing && !last_.dead && !last_.busy; }
     void ShowMissed(uint64_t peer, uint32_t now);
     void Forget(uint64_t peer);
     void Forget(uint64_t peer, SceneKey key);
     size_t InRow(SceneKey key) const;
     Next TakeOut(size_t i);
     void ShowNext(uint32_t now);
-    Request* RequestOf(uint64_t peer, bool create);
+    Request* RequestOf(uint64_t peer, SceneKey key, bool create);
     void Release(size_t i, SceneOrders& out);
     void Began(SceneKey key, bool gathered, uint32_t now);
-    void Queue(SceneOrders& out, ScenePhase phase, SceneKey key, const float position[3]);
+    void Queue(SceneOrders& out, ScenePhase phase, SceneKey key, const float position[3], uint64_t actor = 0);
     void StopWatching();
-    void TakeOver(uint64_t actor);
 
     uint64_t self_;
     SceneInput last_{};  // of the latest Update
     Held held_[kHeldMax]{};
     size_t heldCount_ = 0;
-    Request requests_[kMaxPeers]{};
+    Request requests_[kMaxPeers * kHeldMax]{};
     Heard heard_[kMaxPeers]{};
     Played played_[kPlayedMax]{};
     size_t playedNext_ = 0;
+    Try try_{};
+    bool drawn_ = false;  // to act in drawnKey_
+    SceneKey drawnKey_{};
     // Acting: from the start message until the sequence is over.
-    bool gathering_ = false, acting_ = false, ran_ = false, startDue_ = false;
+    bool acting_ = false, ran_ = false, startDue_ = false;
     bool away_ = false, arrived_ = false;  // play has stopped, and begun again, as Update saw it
     uint32_t arrivedAt_ = 0;
     bool arriving_ = false;  // the scene was asked for before play began here
     SceneKey scene_{};
     Cast cast_ = Cast::unread;
     bool loose_ = false, sentLocked_ = false;
-    uint32_t gatheredAt_ = 0, beganAt_ = 0, activeAt_ = 0, sentAt_ = 0;
+    uint32_t beganAt_ = 0, activeAt_ = 0, sentAt_ = 0;
     uint32_t runningAt_ = 0, takenAt_ = 0;  // a scene was last on screen; one that took the player
     bool everRan_ = false, everTaken_ = false, cancelled_ = false, announce_ = false;
     SceneKey cancelKey_{}, announceKey_{};
@@ -598,6 +627,7 @@ private:
     bool ownScript_ = false;  // that has asked for scene_
     bool elsewhere_ = false;  // the friend is in a scene that is not shown here
     bool gone_ = false, theirsLocked_ = false;
+    bool asksOwn_ = false, ownDue_ = false;  // of scene_, before it is shown: ownDue_ until the own script has answered
     Next row_[kRowMax]{};  // scenes the friend has gone on to; scene_ is still shown here
     size_t rowCount_ = 0;
     Missed missed_[kMaxPeers * (kRowMax + 1)]{};  // scenes that began while she could not follow, in this order; she is owed them

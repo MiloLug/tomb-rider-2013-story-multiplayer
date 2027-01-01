@@ -7,6 +7,7 @@ Dated status of each project effort: what ran, what it showed, what is next. Set
 | In-game self-test (Release/Dev/Autotest modes) | `tests/ingame/run.ps1` passes end to end on this machine (exit 0, mutation gives exit 1); exit-1-after-step and stale-result paths not run | [in-game-selftest.md](in-game-selftest.md) |
 | Shared enemies, scenes, story items, costumes, weapons and hair, protocol v16 (2026-12-26) | in-game self-test passes on one computer with a simulated friend; no two-player test yet | [shared-world.md](shared-world.md) |
 | Every scene in the state of the story, protocol v17 (2026-12-29) | 133 scenes played twice; for the friend 105 the same, 1 with a fault, 6 not replayed since a repair, 21 not judged | [cutscene-story-tests.md](cutscene-story-tests.md) |
+| Scenes start only together, protocol v18 (2026-12-31) | coded; unit checks and the first game runs with a simulated friend pass; review and two-player test open | [story-gate.md](story-gate.md) |
 | Crash or hang at a level change (2026-12-25) | a double free of the game when `mountain_climb` is left; repaired by the mod | [level-change-crash.md](level-change-crash.md) |
 | Crash while a cutscene is drawn (2026-12-28) | a flaw of the game: a material of the scene outlives its shader library when the level goes; repaired | [scene-library-crash.md](scene-library-crash.md) |
 | Shared kills by placed id, protocol v4 | replaced by the row above | [shared-kills.md](shared-kills.md) |

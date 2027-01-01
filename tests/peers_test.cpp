@@ -57,20 +57,37 @@ static void FriendsForAScene() {
     }
     net.samples[2].flags |= Dead;
     net.Run();
+    UnitOrigins origins;
     auto see = [&](uint64_t id, uint32_t now, bool playing = true) {
         SceneInput in{};
         in.now = now;
         in.playing = playing;
-        SeeFriends(net.peers[0], net.samples[0], in);
+        SeeFriends(net.peers[0], net.samples[0], origins, in);
         for (const auto& f : in.friends) if (f.id == id) return f;
         return SceneFriend{};
     };
     const SceneFriend near = see(2, net.now);
-    CHECK(near.present && near.position[0] == 100);
+    CHECK(near.present && near.position[0] == 100 && near.where == Where::elsewhere);
+    // The second has loaded another unit first, so the same place has other coordinates there.
+    net.samples[1].unit = 1;
+    net.samples[1].origin[0] = 3000;
+    net.Run();
+    CHECK(see(2, net.now).where == Where::elsewhere);
+    origins.count = 1;
+    origins.units[0] = {1, {500, 7, 0}};
+    CHECK(see(2, net.now).where == Where::here && see(2, net.now).position[0] == -2400 && see(2, net.now).position[1] == 7);
+    net.samples[1].flags = 0;
+    net.Run();
+    CHECK(see(2, net.now).where == Where::away);  // in the menu
+    net.samples[1].flags = Playing;
+    net.Run();
+    CHECK(see(3, net.now).where == Where::dead && see(2, net.now + kSceneSampleMs + 100).where == Where::away);
     CHECK(see(3, net.now).id == 3 && !see(3, net.now).present);  // dead
     CHECK(see(4, net.now).id == 4 && !see(4, net.now).present);  // elsewhere
     CHECK(see(2, net.now, false).id == 2 && !see(2, net.now, false).present);
     CHECK(see(2, net.now + kSceneSampleMs - 100).present && !see(2, net.now + kSceneSampleMs + 100).present);
+    net.peers[0].Tick(net.now + kLostAfterMs + 100, false, net.samples[0]);
+    CHECK(see(2, net.now + kLostAfterMs + 100).id == 2 && see(2, net.now + kLostAfterMs + 100).lost && see(2, net.now + kLostAfterMs + 100).where == Where::away);
 }
 
 static void FourPlayers() {

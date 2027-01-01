@@ -22,6 +22,7 @@
 #include "features/scene_libraries.h"
 #include "features/models.h"
 #include "features/npcs.h"
+#include "features/own_script.h"
 #include "features/scene_looks.h"
 #include "features/scene_materials.h"
 #include "features/scene_models.h"
@@ -33,7 +34,9 @@
 #include "features/scene_props.h"
 #include "features/scenes.h"
 #include "features/script_nodes.h"
+#include "features/story_marks.h"
 #include "platform/log.h"
+#include "selftest/aftermath.h"
 #include "selftest/hands.h"
 #include "selftest/ledges.h"
 #include "selftest/sceneprobe.h"
@@ -54,7 +57,7 @@ using script::Target;
 using coop::ScenePhase;
 
 constexpr uint32_t kLevelMs = 120000, kStoryMs = 400000, kSteadyMs = 20000;
-constexpr uint32_t kFaceMs = 5000, kLookMs = 8000, kGoMs = 8000, kEnemyMs = 20000, kJoinMs = 15000, kAskMs = 30000, kRepeatMs = 500, kLackMs = 6000;
+constexpr uint32_t kFaceMs = 5000, kLookMs = 8000, kGoMs = 8000, kEnemyMs = 20000, kJoinMs = 15000, kAskMs = 30000, kRepeatMs = 500, kLackMs = 6000, kRestMs = 4000, kFirstEventMs = 8000;
 constexpr int kAimAction = 167;
 constexpr uint32_t kBow = 14, kRadio = 17;               // item types
 constexpr uint32_t kRaiseMs = 700;                      // until the weapon is up
@@ -64,6 +67,7 @@ constexpr const char* kLeftBehind = "Lara has walked on into another level";
 bool g_there, g_alive;    // Lara is in the level; and lives
 bool g_mayDie, g_mayLeave, g_leaving;  // leaving: the script asked for another level
 bool g_inStory;           // story and watch take a death or another level for an answer
+int g_ownRan, g_ownDiffers;  // of the latest own-asks, see the README of the scripts
 int g_storyRan;           // 1 by its script, 2 no script starts it, 0 not, -1 it is not in the list
 uint32_t g_arrivals;                   // times Lara came back to life or into a level
 bool g_friendActs;
@@ -209,6 +213,8 @@ const SeenValue kSeen[] = {
     {"bone-faults", [] { return double(models::BoneFaults()); }},
     {"holding", [] { return double(scenes::Current().holding); }},
     {"loose", [] { return double(scenes::Current().loose); }},
+    {"waits-for", [] { return double(scenes::Current().waits[0].why); }},
+    {"behind", [] { return double(scenes::Current().behind); }},
     {"locked", [] { return double(g_there && engine::WalkingLocked()); }},
     {"friend-loose", [] { return double(simpeer::Loose()); }},
     {"watching", [] { return double(scenes::Current().watching != 0); }},
@@ -231,6 +237,12 @@ const SeenValue kSeen[] = {
     {"own-places", [] { return double(scene_models::OwnPlaces()); }},
     {"lent-looks", [] { return double(scene_looks::Lent()); }},
     {"neighbour-pieces", [] { return double(scenery::NeighbourShows()); }},
+    {"unit", [] { return double(mod::Local().unit); }},
+    {"origins", [] {
+        const coop::UnitOrigins all = engine::Origins();
+        for (size_t i = 0; i < all.count; ++i) Log("scripted: unit %u stands at %.0f %.0f %.0f", all.units[i].unit, double(all.units[i].at[0]), double(all.units[i].at[1]), double(all.units[i].at[2]));
+        return double(all.count);
+    }},
     {"units", [] { static coop::PiecesEvent own; pieces::ReadAll(own); return double(own.count); }},
     {"pieces-sum", PiecesSum},
     {"friend-seen-units", FriendSeenUnits},
@@ -278,6 +290,9 @@ const SeenValue kSeen[] = {
     {"friend-seen-strength", [] { return FriendSeenPicture() ? double(FriendSeenPicture()->strength) * 100 : 0; }},
     {"friend-seen-fade", [] { return FriendSeenPicture() ? double(FriendSeenPicture()->fadeMs) : 0; }},
     {"story-ran", [] { return double(g_storyRan); }},
+    {"scene-passed", [] { return double(g_there && story_marks::Passed(scenes::Asked().key)); }},
+    {"own-ran", [] { return double(g_ownRan); }},
+    {"own-differs", [] { return double(g_ownDiffers); }},
     {"state-faults", [] { return double(story::Faults()); }},
     {"mod-faults", [] { return double(witness::Faults()); }},
     {"hair-shared-lost", [] { return double(hair::SharedLost()); }},
@@ -343,12 +358,18 @@ struct GameHost : script::Host {
         case Do::level: return ToLevel(line.text, line.count ? int(a) : -1, t, problem);
         case Do::story: return Story(line.text, uint32_t(a), b == 1, b == 2, t);
         case Do::watch: return Watch(line.count ? int(a) : 0, t, problem);
+        case Do::ownAsks: return OwnAsks(line.count ? int(a) : 0, line.count > 1 ? int(b) : 0, t, problem);
         case Do::friendSceneEnds: TellScene(ScenePhase::ended); g_friendActs = false; simpeer::EndScene(); return true;
         case Do::friendQuiet: if (Friend(problem)) simpeer::Quiet(uint32_t(a)); return true;
         case Do::friendWalks: if (Friend(problem)) simpeer::Walk(float(a), uint32_t(b)); return true;
         case Do::friendClimbs: if (Friend(problem)) simpeer::Climb(a != 0); return true;
         case Do::friendFollows: if (Friend(problem)) simpeer::FollowScenes(); return true;
         case Do::friendLocks: if (Friend(problem)) simpeer::Lock(a != 0); return true;
+        case Do::friendPoint: if (Friend(problem)) simpeer::Stand(simpeer::Point(a >= 0 && a <= 2 ? int(a) : 0)); return true;
+        case Do::friendAway: if (Friend(problem)) simpeer::GoAway(simpeer::Away(a >= 0 && a <= 2 ? int(a) : 0)); return true;
+        case Do::friendDraws:  // the lower id draws among itself, 0, and the other, 1
+            if (Friend(problem)) { simpeer::Draw(a != 0 ? 0 : 1); scenes::Draw(a != 0 ? 1 : 0); }
+            return true;
         case Do::friendBusy: if (Friend(problem)) simpeer::Struggle(a != 0); return true;
         case Do::friendReloads: if (Friend(problem)) simpeer::Reload(); return true;
         case Do::friendDies:
@@ -387,7 +408,7 @@ private:
         else if (checkpoint >= 0 && !story::Arrived()) *problem = "the level has no such checkpoint";
         return true;
     }
-    enum class Step { leaves, arrives, settles, fires, plays, stands, shows };
+    enum class Step { records, leaves, arrives, settles, fires, plays, stands, shows };
     const story::Entry* entry_ = nullptr;
     Step step_{};
     int try_ = 0;
@@ -416,6 +437,7 @@ private:
         if (!t) {
             entry_ = story::Find(level, cine);
             g_storyRan = -1;
+            play_ = {};
             if (!entry_ || !entry_->tries) { Log("story: scene %u of %s is not in the list", cine, level); return true; }
             g_inStory = true;
             try_ = 0;
@@ -458,9 +480,10 @@ private:
             return false;
         }
         default:
+            if (scenes::Asked().key == key && scenes::Asked().play.nodes) play_ = scenes::Asked().play;
             if (scenes::Current().holding && simpeer::Connected()) simpeer::Place(stage::lara);
             if (witness::Over()) return StoryOver(now.events || itself_ ? 1 : 2, now.events || itself_ ? "played by its script" : "played; no script starts it");
-            if (!witness::Shown() && (scenes::Current().holding || stage::now - since_ > kLackMs) && !scenes::Playing()) story::ShowActors();
+            if (!witness::Shown() && (scenes::Current().holding || stage::now - since_ > kLackMs) && !scenes::Playing()) story::ShowActors(*entry_);
             if (witness::Shown() || stage::now - since_ < kJoinMs + kAskMs) { if (stage::now - since_ < kStoryMs) return false; }
             why = "it was asked for and did not play to its end";
             story::LogMissing();
@@ -545,6 +568,153 @@ private:
         g_inStory = false;
         return true;
     }
+    // After a story: the level begins once more, and the mod fires the own event for the node that asked then.
+    // which: 0 where the scene belongs, 1 an earlier state of the level. how: see own_script::Choose; 2: fires nothing.
+    bool OwnAsks(int which, int how, uint32_t t, const char** problem) {
+        if (!t) {
+            if (!entry_ || g_storyRan < 1) { *problem = "there was no story"; return true; }
+            if (how == 6 && !Friend(problem)) return true;
+            g_inStory = true;
+            g_ownRan = g_ownDiffers = 0;
+            own_script::Choose(how);
+            // A story is over half a second after its scene; its script still works.
+            Go(Step::records);
+        }
+        const coop::SceneKey key = entry_->key;
+        const story::Try& now = entry_->at[try_];
+        const char* why = nullptr;
+        if (step_ == Step::records) {
+            const bool rests = g_alive && stage::now - g_sceneAt >= kRestMs;
+            if (!rests && stage::now - since_ < kAskMs) return false;  // some scenes run into the next, or into the next level
+            if (!rests || strcmp(mod::Local().area, entry_->level)) kept_ = {};
+            else if (!which && !(kept_ == key)) { aftermath::Keep(); kept_ = key; }
+            before_ = now.checkpoint;
+            if (which) {
+                const story::Other* earlier = nullptr;
+                for (int i = 0; i < entry_->others; ++i) if (!entry_->other[i].after) earlier = &entry_->other[i];
+                if (!earlier) return OwnOver(-1, "the level has no earlier state");
+                before_ = earlier->checkpoint;
+            }
+            asked_ = scenes::Asked().times;
+            itself_ = false;
+            own_script::Forget();
+            if (!which) witness::Control(key); else witness::Stop();
+            Go(Step::leaves);
+        }
+        if (step_ < Step::fires && scenes::Asked().times != asked_ && scenes::Asked().key == key) itself_ = true;
+        switch (step_) {
+        case Step::leaves: case Step::arrives:
+            if (!Arrive(before_, &why)) return false;
+            if (!why) { arrivals_ = g_arrivals; Go(Step::settles); return false; }
+            break;
+        case Step::settles:
+            if (!g_alive || g_arrivals != arrivals_) { why = "Lara died or the level went on"; break; }
+            if (itself_) { if (which) return OwnOver(5, "the level starts it by itself there"); Go(Step::plays); return false; }
+            story::Guard();
+            if (!which && how != 4 && stage::now - since_ >= 2000) story::GiveThings(*entry_);
+            // As long after the start as a story fires its first event: animals and what Lara holds go by that time.
+            if (stage::now - since_ < kFirstEventMs || (stage::now - g_sceneAt < kRestMs && stage::now - since_ < kLevelMs)) return false;
+            if (which) aftermath::Keep(), kept_ = {};
+            checkpoint_ = mod::Local().checkpoint;
+            asked_ = scenes::Asked().times;
+            tells_ = told_ = false;
+            approach_ = 0;
+            Go(Step::fires);
+            return false;
+        case Step::fires: {
+            if (!g_alive || g_arrivals != arrivals_) { why = "Lara died or the level went on"; break; }
+            story::Guard();
+            if (scenes::Asked().times != asked_ && scenes::Asked().key == key) {
+                Log("own asks: the own script asks for scene %u:%u, %u ms", key.unit, key.cine, stage::now - since_);
+                story::Unguard();
+                if (which) g_ownRan = 1;
+                Go(Step::plays);
+                return false;
+            }
+            // As one who has come here by playing: the parts of the way before the last event are behind her.
+            if (how == 5 && approach_ >= 0) {
+                if (stage::now - since_ < uint32_t(approach_) * 3000) return false;
+                approach_ = story::Approach(*entry_, try_, approach_) ? approach_ + 1 : -1;
+                return false;
+            }
+            if (how == 6) {  // a friend beside her waits with the scene, and the mod's own rules do the rest
+                simpeer::Place(stage::lara);
+                if (!tells_) { tells_ = true; simpeer::AskScene(key, true, &play_); }
+                if (!simpeer::SaidBehind()) { if (stage::now - since_ < kAskMs) return false; return OwnOver(6, "nothing came of the friend's waiting"); }
+                g_ownRan = 4;
+                simpeer::Reload();
+                if (!which) return OwnOver(4, "the friend was told that she is behind");
+                Go(Step::stands);
+                return false;
+            }
+            if (how == 2) tells_ = true;
+            if (!tells_) {
+                const auto result = own_script::Ask(play_, key, stage::lara);
+                if (result == own_script::Result::loading && stage::now - since_ < kAskMs) return false;
+                if (result == own_script::Result::loading) return OwnOver(6, "the file of the scene does not come");
+                if (result == own_script::Result::noSource) return OwnOver(2, "no source");
+                const bool unfired = result != own_script::Result::fired;
+                if (unfired) g_ownRan = result == own_script::Result::absent ? 3 : 7;
+                if (unfired && !which) return OwnOver(g_ownRan, "the object is not to be used");
+                tells_ = true;
+                if (unfired) { Go(Step::stands); return false; }
+            }
+            if (how != 2 && !own_script::Refused(GetTickCount())) return false;
+            if (how != 2) g_ownRan = 4;
+            if (!which) return OwnOver(4, "refused");
+            Go(Step::stands);
+            return false;
+        }
+        case Step::stands:  // the try has left nothing behind, and the way to the scene is still open
+            if (!g_alive || g_arrivals != arrivals_) { why = "Lara died or the level went on"; break; }
+            story::Guard();
+            if (stage::now - since_ < kRestMs) return false;
+            g_ownDiffers = aftermath::Compare("after the try") + (mod::Local().checkpoint != checkpoint_);
+            asked_ = scenes::Asked().times;
+            story::Begin(*entry_, try_, false);
+            Go(Step::shows);
+            return false;
+        case Step::shows: {
+            if (!g_alive || g_arrivals != arrivals_) { why = "Lara died or the level went on"; break; }
+            story::Guard();
+            const auto end = story::Fire();
+            if (end == story::End::goesOn && stage::now - since_ < kStoryMs) return false;
+            Log("own asks: afterwards the whole way %s", end == story::End::asked ? "starts the scene" : "does not start the scene");
+            story::Unguard();
+            return OwnOver(g_ownRan, end == story::End::asked ? "the way is open" : "the way is not open");
+        }
+        default:
+            if (which) return OwnOver(1, "it plays in an EARLIER state of the level");
+            if (!witness::Over()) {
+                if (!witness::Shown() && !told_ && stage::now - since_ > kLackMs / 2) { told_ = true; story::LogMissing(); }
+                if (!witness::Shown() && stage::now - since_ > kLackMs && !scenes::Playing()) story::ShowActors(*entry_);
+                if (stage::now - since_ < (witness::Shown() ? kStoryMs : kJoinMs + kAskMs)) return false;
+                why = "it was asked for and did not play to its end";
+                story::LogMissing();
+                break;
+            }
+            if (kept_ == key) {
+                if (!g_alive || stage::now - g_sceneAt < kRestMs) { if (stage::now - since_ < kStoryMs) return false; why = "the level does not come to rest"; break; }
+                g_ownDiffers = aftermath::Compare("after the scene");
+            }
+            return OwnOver(itself_ ? 5 : 1, itself_ ? "the level starts it by itself" : "played by the own script");
+        }
+        witness::Stop();
+        return OwnOver(0, why);
+    }
+    bool OwnOver(int ran, const char* how) {
+        simpeer::EndScene();
+        g_ownRan = ran;
+        g_inStory = false;
+        Log("own asks: scene %u:%u from checkpoint %u: RESULT %d, %s; differs %d, frames %d, faults %d", entry_->key.unit, entry_->key.cine, before_, ran, how, g_ownDiffers, witness::Seen(), witness::Faults());
+        return true;
+    }
+    coop::NodeKey play_{};  // that asked in the latest story
+    coop::SceneKey kept_{};
+    uint32_t before_ = 0;
+    int checkpoint_ = 0;
+    bool tells_ = false, told_ = false;
+    int approach_ = 0;
     const story::Other* other_ = nullptr;
     story::Other same_{};
     uint32_t asked_ = 0;
@@ -619,7 +789,8 @@ private:
             if (Known(a, problem) && Friend(problem)) Announce({stage::unit, uint32_t(a)});
             return true;
         case Do::friendSceneRaw: if (Friend(problem)) Announce({uint32_t(a), uint32_t(b)}); return true;
-        case Do::friendAsks: if (Known(a, problem) && Friend(problem)) simpeer::AskScene({stage::unit, uint32_t(a)}); return true;
+        case Do::friendAsks: if (Known(a, problem) && Friend(problem)) simpeer::AskScene({stage::unit, uint32_t(a)}, false); return true;
+        case Do::friendWaits: if (Known(a, problem) && Friend(problem)) simpeer::AskScene({stage::unit, uint32_t(a)}, true); return true;
         case Do::friendActorDirt: actorDirt_ = fminf(fmaxf(a, 0), 100); return true;
         case Do::actorBoneDirt: case Do::friendBoneDirt: {
             if (what == Do::actorBoneDirt && line.count > 2) g_dirtyActor = uint32_t(line.value[2]);

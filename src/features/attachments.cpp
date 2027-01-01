@@ -527,7 +527,7 @@ template<class Wanted> void AsTheirs(Body& b, uintptr_t body, const coop::GearEv
         HideOnly(b.hidden, things, hide);
         b.lends = plan.lend;
     }
-    Hang(b.parts, b.tries, kLent, body, b.lends, Get<uint16_t>(fn::StreamPart(LaraInstance()) + 0x12), now);
+    Hang(b.parts, b.tries, kLent, body, b.lends, UnitOf(LaraInstance()), now);
 }
 }  // namespace
 void AsTheirs(uintptr_t shown, coop::SceneKey key, uint64_t from, bool between) {
@@ -541,7 +541,7 @@ void AsTheirs(uintptr_t shown, coop::SceneKey key, uint64_t from, bool between) 
         const coop::GearEvent* told = body ? b.heard.Soonest(key, frame, now) : nullptr;
         if (told && hers) AsTheirs(b, body, *told, [](uintptr_t child) { return !visual::Owns(child); }, now);
         else if (told) AsTheirs(b, body, *told, OnActor, now);
-        else if (hers && between && lara) Hang(b.parts, b.tries, kLent, lara, b.lends, Get<uint16_t>(fn::StreamPart(lara) + 0x12), now);
+        else if (hers && between && lara) Hang(b.parts, b.tries, kLent, lara, b.lends, UnitOf(lara), now);
         else Return(b);
         PosesFrom(b.parts, from, b.actor);
     }

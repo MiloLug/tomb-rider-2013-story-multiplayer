@@ -148,7 +148,7 @@ uintptr_t LoadedObject(uint32_t object) { return fn::LoadedObject(int(object)); 
 // 0 when the engine refuses.
 uintptr_t Birth(uintptr_t object, const float position[3], float yaw) {
     const uintptr_t lara = LaraInstance();
-    const int unit = Get<uint16_t>(fn::StreamPart(lara) + 0x12);
+    const int unit = UnitOf(lara);
     Vector at{position[0], position[1], position[2], 0}, rotation{0, 0, yaw, 0};
     const uintptr_t born = fn::CreateNpc(object, 0, 0, unit, &at, &rotation, 0);
     if (born) KeepFromSave(born);

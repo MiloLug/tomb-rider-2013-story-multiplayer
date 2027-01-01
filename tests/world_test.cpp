@@ -231,14 +231,16 @@ static void EventWire() {
     m = {}; m.type = EventType::trait; m.trait = {255};
     CHECK(Valid(m));
     BAD(b.trait.id = 256);
-    m = {}; m.type = EventType::scene; m.scene = {49, 2, ScenePhase::request, {1, 2, 3}, 1};
+    m = {}; m.type = EventType::scene; m.scene = {49, 2, ScenePhase::request, {1, 2, 3}, 1, 0, 0};
     CHECK(Valid(m));
     BAD(b.scene.unit = 0x10000);
     BAD(b.scene.cine = 0x10000);
-    BAD(b.scene.phase = ScenePhase(0));
-    BAD(b.scene.phase = ScenePhase(7));
     BAD(b.scene.position[0] = INFINITY);
     BAD(b.scene.locked = 2);
+    m.scene.actor = 0x1100001234567890ull;
+    { EventMessage b = m, out; const size_t n = EncodeEvent(b);
+      CHECK(DecodeEvent(&b, n, out) && out.scene.actor == 0x1100001234567890ull); }
+    BAD(b.scene.reserved = 1);
     m = {}; m.type = EventType::input; m.input.count = 2; m.input.entries[1] = {208, 1, 1.f, {0, 1, 0}};
     CHECK(Valid(m) && !Valid(m, 20));
     BAD(b.input.count = kInputMax + 1);
@@ -890,12 +892,41 @@ static void FourPlayers() {
     for (auto& m : n.machines) CHECK(m.Alive() == 13 && m.births == 0);
 }
 
+static void AskGoesRoundTheWire() {
+    EventMessage m{}, out;
+    m.type = EventType::ask;
+    m.ask = {49, 2, {812, 1, 40, 39, 0xbeef}};
+    const size_t n = EncodeEvent(m);
+    CHECK(n == 8 + 20 && DecodeEvent(&m, n, out) && !memcmp(&out.ask, &m.ask, sizeof m.ask));
+    CHECK(Valid(m) && !Valid(m, 1) && !Valid(m, -1));
+#define BAD(change) do { EventMessage b = m; change; CHECK(!Valid(b)); } while (0)
+    BAD(b.ask.unit = 0x10000);
+    BAD(b.ask.cine = 0x10000);
+    BAD(b.ask.play.owner = 0x80000000u);
+    BAD(b.ask.play.index = 40);
+    BAD(b.ask.play.nodes = 0);
+#undef BAD
+    m.ask.play = {};  // a node without a key another game could find
+    CHECK(Valid(m));
+}
+
+static void UnknownPhaseIsRefused() {
+    EventMessage m{};
+    m.type = EventType::scene;
+    m.scene = {49, 2, ScenePhase::behind, {1, 2, 3}, 0, 0, 0};
+    CHECK(Valid(m));
+    m.scene.phase = ScenePhase(0);
+    CHECK(!Valid(m));
+    m.scene.phase = ScenePhase(uint32_t(ScenePhase::behind) + 1);
+    CHECK(!Valid(m));
+}
+
 static void OnlyLinkedSenders() {
     Net& n = Fresh(2);
     n.Run(2000);
     EventMessage m{}, out;
     m.type = EventType::scene;
-    m.scene = {1, 1, ScenePhase::request, {}, 0};
+    m.scene = {1, 1, ScenePhase::request, {}, 0, 0, 0};
     const size_t size = EncodeEvent(m);
     CHECK(n.machines[0].world.ReceiveEvent(n.machines[0].peers, 2, &m, size, n.now, out));
     CHECK(!n.machines[0].world.ReceiveEvent(n.machines[0].peers, 99, &m, size, n.now, out));
@@ -2244,7 +2275,7 @@ static void DeciderChangesDuringAPause() {
 }
 
 int main() {
-    NpcWire(); EventWire(); Assembly(); Claims(); Deaths();
+    NpcWire(); EventWire(); AskGoesRoundTheWire(); UnknownPhaseIsRefused(); Assembly(); Claims(); Deaths();
     SameEnemies(); TwinsKeepTheirPair(); DamageBothWays(); MissingAreCreated(); OwnEnemyTakesTheFreeOne();
     OffersComeBackToTheirOriginals(); FarApartAreDifferent(); TogetherTheyKill(); CannotCreate(); DespawnIsNoDeath();
     FollowerReloads(); DeciderReloads(); NewDeciderKillsWhatIsDead(); BothReload(); EarlierCheckpointStays();

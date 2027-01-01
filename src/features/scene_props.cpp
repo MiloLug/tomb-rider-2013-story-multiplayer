@@ -86,7 +86,7 @@ void Make(const PropEntry& entry, uint32_t stream, uint32_t now) {
     if (!g_loads.Ready(entry.object) || !object || !loads::MeshOf(entry.object, entry.model)) return;
     Vector position{};
     Read(lara, position);
-    const uintptr_t instance = attachments::Harmless(object) ? visual::Spawn(object, entry.model, position, {}, Get<uint16_t>(fn::StreamPart(lara) + 0x12)) : 0;
+    const uintptr_t instance = attachments::Harmless(object) ? visual::Spawn(object, entry.model, position, {}, UnitOf(lara)) : 0;
     if (instance) { visual::SetUp(instance); visual::SetSolid(instance, false); }
     if (!instance || !Whole(instance)) {
         if (instance) visual::Retire(instance);

@@ -1,0 +1,28 @@
+# Which scenes she has passed is kept in her save: a scene her own script played is marked, and the mark goes with an older save.
+wait 1000
+note a call no script stands behind is not marked
+ask-scene 0
+until scene = 1 20000
+wait 500
+expect scene-passed = 0
+until scene = 0 60000
+until own-pieces = 1 15000
+level ac_forest
+wait 3000
+expect unit = 2
+expect origins > 1
+story mountain_climb 0
+expect story-ran = 1
+expect scene-passed = 1
+save
+wait 3000
+die
+wait 3000
+until alive = 1 60000
+wait 2000
+expect scene-passed = 1
+note a clean start of the level, saved before the scene
+level mountain_climb 15541
+wait 3000
+expect unit = 49
+expect scene-passed = 0

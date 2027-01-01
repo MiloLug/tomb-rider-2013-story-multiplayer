@@ -4,6 +4,7 @@ friend-joins
 place 0 0
 friend-at 0 100
 friend-follows
+friend-draws 0
 wait 500
 ask-scene 4
 until scene = 1 30000
@@ -26,8 +27,10 @@ until friend-loose = 0 1500
 lock-walking 0
 until friend-loose = 1 1500
 expect locked = 0
-note the friend asks for a scene meanwhile: it comes after the event, and takes her
-friend-asks 2
+note both scripts ask for a scene meanwhile: it comes after the event, and the friend acts
+friend-draws 1
+friend-waits 2
+ask-scene-now 2
 wait 1000
 expect scene = 1
 expect loose = 1

@@ -364,7 +364,7 @@ void MakeStandIn(uint32_t bit, uint32_t now) {
     if (!g_loads.Ready(number)) return;
     const coop::HungThing* const on = level_links::Theirs(id);
     if (on && !level_links::HolderIsHere(*on)) return;
-    const uintptr_t made = attachments::Harmless(object) ? visual::Spawn(object, -1, place.at, place.turn, Get<uint16_t>(fn::StreamPart(lara) + 0x12)) : 0;
+    const uintptr_t made = attachments::Harmless(object) ? visual::Spawn(object, -1, place.at, place.turn, UnitOf(lara)) : 0;
     if (!made) { NoteOnce(bit, "cannot be shown here"); return; }
     visual::SetUp(made);
     visual::SetSolid(made, false);

@@ -267,6 +267,13 @@ STREAM_StreamFocusUnits                        (skipped during cinematics)
 
 `PlayerManager::GetPlayer` is `0x56DB10` (thiscall `(uint)`), `Instance::GetStreamComponent` `0x2F5760`.
 
+### Where a unit stands
+
+- The unit loaded first keeps its own origin. A neighbour is put beside it through the portal that joins them (`STREAM_ConnectStreamToStream` `0x3157C0`, `STREAM_RelocateUnit` `0x3182D0`). The offset of a loaded unit: `StreamUnit+0xC` level, `+0` terrain, `+0x10` its signal group, the first three floats.
+- So the same spot has other coordinates in two games that loaded different levels first. With `ac_forest` loaded first, `ac_bunker` stands at (3979, -5439, -517); measured in the game, and the same in the level files.
+- `RelocateNode` (class 319, in 26 levels) moves the world so that a unit stands at its own origin.
+- `GameTracker::baseAreaName` is the name of the current main unit. `STREAM_StreamFocusUnits` (`0x318BD0`) copies it whenever the main unit changes, also when Lara walks from one unit into the next.
+
 ### How an instance's unit is updated
 
 `cdc::StreamComponentManager::Process` (`0x30FBF0`) walks all stream components:

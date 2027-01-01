@@ -126,7 +126,7 @@ constexpr Thiscall<void(void* self, int number, void* call)> BindScriptCall{0x2c
 // Nodes of the scripts.
 constexpr Thiscall<void(void* node, int message, void* data)> RunAddAbility{0x4aeb30}, RunTimedAction{0x4b5530}, RunAlternateAction{0x4b8870},
     RunMiscInput{0x4ba410}, RunPictureOn{0x4ce640}, RunPicturePart{0x4a7650}, RunPictureOff{0x4ab8d0}, RunEffect{0x4b3b90}, RunSwapMesh{0x4a8e80}, RunHairLook{0x4c7bd0},
-    RunPiece{0x4afb10}, RunGiveAmount{0x4bc120}, RunObjective{0x4bfd00};
+    RunPiece{0x4afb10}, RunGiveAmount{0x4bc120}, RunObjective{0x4bfd00}, RunScripted{0x4a1490}, RunOnce{0x4a5c70};
 constexpr Thiscall<void(uintptr_t node, int output, const void* data, int type)> SendOutput{0x4a0810};
 
 // Lara's experience, and the numbers of the scripts in the save.
@@ -134,6 +134,8 @@ constexpr Thiscall<void(uintptr_t growth, uint32_t amount, bool silent, const ch
     AddExperience{0x55a580};
 constexpr Thiscall<int(uintptr_t numbers, LastingName, int otherwise)> LastingNumber{0x18fdf0};
 constexpr Thiscall<void(uintptr_t numbers, LastingName, int value)> SetLastingNumber{0x198860};
+constexpr Thiscall<bool(uintptr_t save, int id)> GoneForGood{0x296430};  // a placed object that broke or died: it is never made again
+constexpr Thiscall<bool(uintptr_t flag)> LastingFlag{0x1900d0};  // of a node that has read it from the save
 constexpr Thiscall<uintptr_t(uintptr_t all, uint32_t id)> ObjectiveOf{0x6abcb0};
 
 // The picture's colours, blur, fog and so on. A set has a record for every kind and priority.
@@ -185,7 +187,6 @@ constexpr Thiscall<int(void* pad)> PadMotors{0x14a670};
 constexpr Thiscall<int(void* pad, int motor)> PadMotorKind{0x14a5a0};
 constexpr Thiscall<void(void* pad, int motor, float strength)> SetPadMotor{0x14ebd0};
 constexpr Cdecl<int(int group, int allowed, bool)> LimitActions{0x1493f0};
-constexpr Thiscall<bool(uintptr_t save, int id)> IsGoneForGood{0x296430};
 constexpr Cdecl<uintptr_t(uint32_t slot)> SlotProgress{0x296f80};
 constexpr Cdecl<void()> AskToSave{0x297610};
 constexpr Cdecl<void(int sounds)> PauseWorld{0x699bb0}, EndPauseWorld{0x64f170};  // as a tutorial does
@@ -229,7 +230,6 @@ namespace at {
 
 constexpr uint32_t kDrawables = 0xc825d0, kDrawableSize = 0x110;  // one per instance slot
 constexpr uint32_t kFirstInstance = 0x1dbcff8;
-constexpr uint32_t kUnits = 0x1dc7c00, kUnitSize = 0xe4, kUnitMax = 16;
 constexpr uint32_t kGameShell = 0x107c890;
 constexpr uint32_t kInput = 0x107fa14, kActionLimits = 0x107fa38;
 constexpr uint32_t kObjects = 0x11e1ed8;
@@ -250,6 +250,7 @@ constexpr uint32_t kPicture = 0x20ccdc0;
 constexpr uint32_t kVibration = 0xb022f4;                               // the player's setting
 constexpr uint32_t kHairShared = 0x1711a5c;  // bit 0 and 1: the buffers all simulated hair shares are there
 constexpr uint32_t kHairLook = 0x1711744;                               // of all simulated hair
+constexpr uint32_t kSaveInfo = 0x1cdd540;
 constexpr uint32_t kGraphs = 0x1183870;                                 // the first script graph of those that live
 constexpr uint32_t kEffects = 0x1b15190, kEffectFrames = 0x1b15194;     // kEffectFrames: passed since the last update
 constexpr uint32_t kLights = 0x1dc1ad8, kLightCount = 0x1dc18d0, kLightSize = 0x30, kLightMax = 128;
@@ -266,6 +267,12 @@ namespace table {
 
 constexpr uint32_t kRenderMesh = 0x96f804, kMeshInstance = 0x96f854, kDrawable = 0x97b1b8, kRope = 0x992fb4;
 constexpr uint32_t kMainMenu = 0x99925c, kSaveList = 0x9992e0;
+constexpr uint32_t kTriggerPlane = 0x968794, kTriggerVolume = 0x968804;
+// Nodes of the scripts, by class. The first hears what the engine does to an object. The second passes signals to and from the
+// two ends of the object's own script.
+constexpr uint32_t kInstanceNode = 0x986998, kPlacedNode = 0x98758c, kOnce = 0x986f8c, kCondition = 0x9873b4, kConditionalRoute = 0x987818, kOnChange = 0x9884dc,
+    kBlocker = 0x988168, kHold = 0x9898fc, kHoldAll = 0x98a174, kDelay = 0x987a44, kReceiveMessage = 0x9870b0, kSendMessage = 0x98a2f8,
+    kScriptEntry = 0x987c4c, kScriptExit = 0x988158, kButtons = 0x989190, kInMovement = 0x989140, kSavedValue = 0x98a5b4;
 
 }  // namespace table
 
@@ -282,6 +289,7 @@ constexpr uint32_t kPicturePart = 0x9870c4, kPictureOff = 0x9875a4, kPictureOn =
 constexpr uint32_t kDeleteDrawnMesh = 0x96f818, kDeleteDrawnMeshFromBase = 0x96f84c;
 constexpr uint32_t kHairLook = 0x989f80, kEffect = 0x988254, kSwapMesh = 0x987244;
 constexpr uint32_t kGiveAmount = 0x989330, kObjective = 0x989668;
+constexpr uint32_t kScripted = 0x986b84;  // the nodes whose work a script type does
 constexpr uint32_t kInitSceneType = 0x9a1c98;
 // For the self-test, down to the imports from user32.
 constexpr uint32_t kPadMotors = 0x967004, kPadMotorKind = 0x967008, kSetPadMotor = 0x96700c, kPiece = 0x987dc4;

@@ -70,6 +70,19 @@ bool KnownObject(uint32_t id) {
     return id && id <= Get<uint32_t>(list) && Get<uint32_t>(list + 4 + id * 4);
 }
 
+coop::UnitOrigins Origins() {
+    coop::UnitOrigins all;
+    AnyUnit([&](uintptr_t unit) {
+        const uintptr_t level = Get<uint32_t>(unit + 0xc), terrain = level ? Get<uint32_t>(level) : 0, ground = terrain ? Get<uint32_t>(terrain + 0x10) : 0;
+        if (!ground) return false;
+        auto& one = all.units[all.count++];
+        one.unit = Get<uint32_t>(unit);
+        memcpy(one.at, reinterpret_cast<const void*>(ground), sizeof one.at);
+        return false;
+    });
+    return all;
+}
+
 bool SwapSlot(uint32_t slotRva, uint32_t expectedRva, void* replacement) {
     auto* entry = reinterpret_cast<void* volatile*>(Base() + slotRva);
     void* expected = reinterpret_cast<void*>(Base() + expectedRva);

@@ -1,4 +1,4 @@
-# trcoop story co-op prototype (protocol v17)
+# trcoop story co-op prototype (protocol v18)
 
 Up to four Tomb Raider (2013) games can connect through Steam, with three independent friend connections on each machine. A panel in the top left lists each connection; a shot turns its square blue locally and on directly connected friends' screens.
 
@@ -26,15 +26,28 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 
 ## Shared scenes
 
-- A cutscene starts when all connected, living players of the area are close together (about 1.7 m from each other). Until then the panel shows `<name> is too far: N m`, the distance between you and that friend, you keep full control, and Lara cannot walk past the spot where the scene waits. There is no key and no time limit. Hanging up (`F8`) ends the wait.
-- The first player who reached the scene plays it. The others see the same scene with their own Lara in the role, and their buttons do nothing until it ends (`Watching <name>`).
+- A cutscene starts when all connected players are close together (about 1.7 m from each other) and at the same point of the story. Until then you keep full control, and Lara cannot walk past the spot where the scene waits. There is no key and no time limit. Hanging up (`F8`) ends the wait.
+- The panel names what the scene waits for:
+
+| Panel | Meaning |
+|---|---|
+| `<name> is too far: N m` | the distance between you and that friend |
+| `<name> is behind in the story` | they have to play on to this scene in their own game |
+| `<name> is in another level`, `is not in the game`, `is dead` | they are waited for all the same; "not in the game" is a menu or a loading screen |
+| `Waiting for <name>` | their game is being asked, or they are in another scene |
+| `<name> waits for you: N m` | a friend stands at a scene; go there |
+| `<name> waits: play on to this scene` | you are there, but behind in the story |
+
+- When everyone is there, each player's own story starts the scene, so each story goes on from it. One player, picked at random, plays it. The others see it with their own Lara in the role, and their buttons do nothing until it ends (`Watching <name>`).
+- A friend who has already played a scene is not waited for. The mod keeps that in your save from this version on. For a scene passed on an older save the friend can count as behind; then `F8` is the way out.
+- About 30 scenes cannot be started for a friend. They wait until each player has reached them by playing.
 - When the story goes on from one cutscene to the next, the others are shown all of them and get their controls back after the last.
 - A cutscene can also begin without waiting, for example in the middle of a struggle. The others are then taken to the acting player and shown it, wherever they are in the area. Someone who is in a struggle or in a cutscene of their own at that time sees it once they are free, if it still runs. Someone who is dead, loading or connects in the middle misses it. Who misses a cutscene gets no experience for it.
 - Some events play around you while you can walk as usual. A friend's event of this kind leaves you where you are, with full control, unless the game keeps the acting player from walking; then you watch. A cutscene someone reaches meanwhile waits for the end of the event.
 - When the game gives experience for a cutscene, everyone who was shown it to the end gets it, each once. If you die or reload before your next save, it is gone again. If you reach the same place in your own story later, you do not get it again.
 - When a friend's scene cannot be shown in your game, your controls come back after at most 15 seconds.
 - If the acting player dies in the scene, the watching players die too, and everyone restarts from their checkpoint.
-- A scene starts at once when no friend can come, while a level loads, right after another scene, and when a friend has already played it.
+- A scene starts at once when nobody is connected, while a level loads, right after another scene, and when every friend has already played it. If a friend's story does not start it too, they are shown it, and their own story stays where it was.
 - Struggles with animals in open space stay with the attacked player.
 
 ## Shared story items
@@ -52,7 +65,7 @@ The first-camp capture fix has been tested by two players: coordinates and alive
 - `CP unit:id` reports the checkpoint identifiers observed in memory. It does **not** mean a save was transferred, committed to disk or applied to another player. Different world states can share an area name; the radar does not establish synchronized worlds.
 - Puzzles, doors and other world objects are not synchronized, and there is no shared campaign save.
 
-This is a prototype. Puzzles, ordinary loot and campaign saves remain local to each game, so all players should start from the same story point.
+This is a prototype. Puzzles, ordinary loot and campaign saves remain local to each game, so all players should start from the same story point: a scene waits for whoever is behind.
 
 Every player needs the Steam copy, DirectX 11 (the game's default on current hardware) and the same `faultrep.dll`.
 

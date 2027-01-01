@@ -598,7 +598,7 @@ void Tick() {
         if (!g_told && g_sentCount) {
             EventMessage last{};
             last.type = EventType::scene;
-            last.scene = {g_key.unit, g_key.cine, ScenePhase::ended, {g_spot[0], g_spot[1], g_spot[2]}, false};
+            last.scene = {g_key.unit, g_key.cine, ScenePhase::ended, {g_spot[0], g_spot[1], g_spot[2]}, false, 0, 0};
             Keep(g_length + 1, last);
         }
     } else Log("witness: once more, %d frames compared, %d faults", int(g_judge.seen()), Faults());

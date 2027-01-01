@@ -1,0 +1,127 @@
+# A scene waits for a friend who is in a menu, in another level, dead or behind in the story, however long, and nobody walks
+# on past its place meanwhile. Slot 2, mountain_climb.
+wait 1000
+friend-joins
+friend-follows
+friend-draws 0
+friend-at 0 0
+note the friend is in a menu
+friend-away 1
+place 0 0
+wait 2500
+walk 90 700
+ask-scene-now 4
+wait 3000
+expect holding = 1
+expect waits-for = 1
+mark
+walk 90 2500
+expect +y < 60
+expect holding = 1
+walk -90 1200
+expect +y < -60
+walk 90 2500
+expect +y < 60
+wait 2000
+expect holding = 1
+expect scene = 0
+drop-scene
+friend-away 0
+wait 2000
+note the friend is in another level
+friend-away 2
+place 0 0
+wait 2500
+walk 90 700
+ask-scene-now 4
+wait 3000
+expect holding = 1
+expect waits-for = 3
+mark
+walk 90 2500
+expect +y < 60
+expect holding = 1
+walk -90 1200
+expect +y < -60
+walk 90 2500
+expect +y < 60
+wait 2000
+expect holding = 1
+expect scene = 0
+drop-scene
+friend-away 0
+wait 2000
+note the friend is dead
+friend-dies
+place 0 0
+wait 2500
+walk 90 700
+ask-scene-now 4
+wait 3000
+expect holding = 1
+expect waits-for = 2
+mark
+walk 90 2500
+expect +y < 60
+expect holding = 1
+walk -90 1200
+expect +y < -60
+walk 90 2500
+expect +y < 60
+wait 2000
+expect holding = 1
+expect scene = 0
+drop-scene
+friend-reloads
+wait 2000
+note the friend is behind in the story
+friend-point 1
+place 0 0
+wait 2500
+walk 90 700
+ask-scene-now 4
+wait 3000
+expect holding = 1
+expect waits-for = 5
+mark
+walk 90 2500
+expect +y < 60
+expect holding = 1
+walk -90 1200
+expect +y < -60
+walk 90 2500
+expect +y < 60
+wait 60000
+expect holding = 1
+expect scene = 0
+drop-scene
+friend-point 0
+wait 2000
+note one who is behind comes back after having caught up: now their script agrees
+friend-point 1
+place 0 0
+friend-at 0 0
+wait 2500
+ask-scene 4
+until waits-for = 5 8000
+friend-point 0
+wait 4000
+expect holding = 1
+friend-at 3000 0
+wait 1500
+expect waits-for = 4
+friend-at 0 0
+until scene = 1 12000
+expect holding = 0
+until scene = 0 60000
+until own-input = 1 10000
+note one who has passed it is not waited for
+friend-point 2
+friend-at 0 0
+wait 2500
+ask-scene 0
+until scene = 1 12000
+expect watching = 0
+until scene = 0 60000
+until own-input = 1 10000
+expect alive = 1

@@ -186,7 +186,7 @@ static void Snapshots() {
     Pair p;
     p.Connect();
     Snapshot s{};
-    s.flags = Playing; s.instance = 123; s.position[0] = 100; s.yaw = 1.25f;
+    s.flags = Playing; s.instance = 123; s.position[0] = 100; s.yaw = 1.25f; s.unit = 67; s.origin[1] = 5439;
     strcpy(s.area, "village");
     p.now += 100;
     p.a.Tick(p.now, false, s);
@@ -195,6 +195,7 @@ static void Snapshots() {
     p.Deliver();
     CHECK(p.b.peerSnapshot(p.now));
     CHECK(p.b.peerSnapshot(p.now)->position[0] == 100);
+    CHECK(p.b.peerSnapshot(p.now)->unit == 67 && p.b.peerSnapshot(p.now)->origin[1] == 5439);
     CHECK(!p.b.peerSnapshot(p.now + kSnapshotFreshMs + 1));
     // Replayed packets must not refresh stale coordinates, including while lost.
     p.b.Receive(A, &packet, sizeof packet, p.now + 600);
@@ -210,6 +211,9 @@ static void Snapshots() {
     p.b.Receive(A, &packet, sizeof packet, p.now + 4002);
     CHECK(p.b.peerSnapshot(p.now + 4002)->position[0] == 200);
     packet.snapshot.position[0] = 300; memset(packet.snapshot.area, 'a', 128);
+    p.b.Receive(A, &packet, sizeof packet, p.now + 4003);
+    CHECK(p.b.peerSnapshot(p.now + 4003)->position[0] == 200);
+    packet.seq++; memset(packet.snapshot.area, 0, 128); strcpy(packet.snapshot.area, "village"); packet.snapshot.unit = 0x10000;
     p.b.Receive(A, &packet, sizeof packet, p.now + 4003);
     CHECK(p.b.peerSnapshot(p.now + 4003)->position[0] == 200);
     packet.snapshot = {}; packet.seq++;

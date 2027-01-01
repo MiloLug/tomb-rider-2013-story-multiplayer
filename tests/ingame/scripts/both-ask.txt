@@ -1,33 +1,46 @@
-# Both games ask at once, first for different scenes, then for the same one: one plays, the own pieces return, the other follows.
-# The friend's scene switches off the piece that holds actor 10832 of scene 2, so the scene finds a leftover of him.
+# Both games ask, first for different scenes, then for the same one. The first plays once the friend's script has asked for it
+# too; the friend's own one waits until Lara's script asks for it. Then the friend is drawn, and Lara follows.
+# Scene 3 switches off the piece that holds actor 10832 of scene 2, so the scene finds a leftover of him.
 wait 1000
 friend-joins
-friend-at 3000 0
+friend-at 0 0
+friend-draws 0
 mark
+friend-waits 3
+wait 200
+friend-at 3000 0
 ask-scene 2
 wait 500
 expect holding = 1
-friend-asks 3
+expect waits-for = 4
 friend-at 0 0
-until watching = 1 8000
-until scene = 1 20000
-until scene-frame > 30 15000
-until scene = 0 300000
-friend-scene-ends
-until watching = 0 10000
-note this game's own scene is still wanted
-until scene = 1 30000
+until scene-number = 2 20000
+expect watching = 0
 until scene-frame > 30 15000
 until scene = 0 300000
 until own-pieces = 1 15000
 until own-input = 1 5000
+note Lara's script does not ask for the friend's: she counts as behind
+until behind = 1 10000
+expect scene = 0
+friend-draws 1
+ask-scene 3
+until scene-number = 3 20000
+expect watching = 1
+until scene-frame > 30 15000
+until scene = 0 300000
+friend-scene-ends
+until watching = 0 10000
+until own-pieces = 1 15000
+until own-input = 1 5000
+expect behind = 0
 expect +missing-actors = 0
 mark
 wait 2500
 place 0 0
 friend-at 3000 0
 ask-scene 0
-friend-asks 0
+friend-waits 0
 friend-at 0 0
 until scene = 1 20000
 until scene-frame > 30 15000

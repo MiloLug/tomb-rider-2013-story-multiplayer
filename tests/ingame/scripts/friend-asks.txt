@@ -5,6 +5,7 @@ show ammo
 expect attached = 0
 friend-joins
 friend-at 0 0
+friend-draws 0
 mark
 note the friend asks: this game follows
 friend-asks 1
@@ -29,21 +30,25 @@ until friend-scene-word = 4 3000
 until scene = 0 300000
 until own-pieces = 1 15000
 expect own-input = 1
-note a friend who dies is not waited for
+note a friend who dies is waited for, and comes back
 friend-at 3000 0
 wait 2500
 ask-scene 4
 wait 1000
 expect holding = 1
 friend-dies
-until holding = 0 5000
+wait 5000
+expect holding = 1
+expect waits-for = 2
+friend-reloads
+wait 3000
+expect holding = 1
+friend-at 0 0
+until holding = 0 8000
 until scene = 1 20000
 until scene-frame > 30 15000
 until scene = 0 300000
 until own-input = 1 10000
-friend-reloads
-wait 3000
-friend-at 0 0
 note a friend who falls silent while acting does not keep the controls
 friend-scene 3
 until scene = 1 20000

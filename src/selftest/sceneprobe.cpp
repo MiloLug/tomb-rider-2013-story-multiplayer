@@ -75,7 +75,7 @@ void Describe(uintptr_t handler, int actors) {
     for (int a = 0; a < actors; ++a) {
         const uintptr_t s = ActorEntry(handler, a), instance = scene_models::Playing(handler, a);
         const int id = Get<int>(s), sceneBones = Get<int>(s + 8), mapped = Get<int>(s + 0xb0);
-        const bool dead = save && id >= 0 && fn::IsGoneForGood(save, id);
+        const bool dead = save && id >= 0 && fn::GoneForGood(save, id);
         const bool saved = save && id >= 0 && fn::SavedActor(save, id);
         const uintptr_t object = instance ? Get<uint32_t>(instance + 0x40) : 0;
         const uintptr_t mesh = MeshEntry(instance);

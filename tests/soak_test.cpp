@@ -29,6 +29,9 @@ struct Machine {
     size_t count = 0;
     uint32_t nextId, runUntil = 0, backAt = 0, aloneSince = 0, watchedAlone = 0, facingSince = 0;
     bool locked = false;
+    enum { same, behind, passed } point = same;  // of her own story, towards any scene a friend waits with
+    uint32_t story = 1, owedAt = 0;
+    SceneKey owed{};  // that her own script asks for in a moment
 
     Machine(Net* n, int i);
     bool playing() const { return sample.flags & Playing; }
@@ -119,6 +122,8 @@ void Machine::Load() {
     sample.flags = Playing | Checkpoint;
     sample.instance = 7;
     sample.checkpoint = 1;
+    sample.unit = 1;
+    owedAt = 0;
     strcpy(sample.area, "forest");
     count = 0;
     runUntil = 0;
@@ -148,36 +153,43 @@ SceneInput Machine::Input() {
     in.locked = locked;
     if (gate.engaged()) in.cast = gate.scene().cine == 1 ? Cast::open : Cast::taken;  // one of them leaves the players free
     memcpy(in.position, sample.position, sizeof in.position);
-    for (int i = 0; i < kMaxPeers; ++i) {
-        const auto& link = peers.at(i);
-        if (link.state() != State::connected) continue;
-        in.friends[i].id = link.peer();
-        const auto* remote = link.peerSnapshot(net->now, kSceneSampleMs);
-        in.friends[i].present = in.playing && remote && SameArea(sample, *remote) && !(remote->flags & Dead);
-        if (remote) memcpy(in.friends[i].position, remote->position, sizeof remote->position);
-    }
+    in.story = story;
+    in.chance = Random(1000);
+    UnitOrigins origins;
+    origins.count = 1;
+    origins.units[0] = {1, {0, 0, 0}};
+    SeeFriends(peers, sample, origins, in);
     return in;
 }
 void Machine::Scenes() {
     static SceneOrders o;
     const SceneInput in = Input();
     if (gap.Left(in.playing, in.now)) gate.Reset();
+    if (owedAt && int32_t(net->now - owedAt) >= 0) {
+        owedAt = 0;
+        if (in.playing && !in.dead && !gate.Ask(owed, false, in)) runUntil = net->now + 3000;
+    }
     gate.Update(in, o);
+    if (o.own) {
+        gate.OwnAnswer(o.ownKey, point == same ? Own::fired : point == passed ? Own::passed : Own::refused);
+        if (point == same) { owed = o.ownKey; owedAt = net->now + 100; }
+    }
     if (o.releaseCount || o.direct) runUntil = net->now + 3000;
     if (o.move) memcpy(sample.position, o.to, sizeof o.to);
     if (o.die && playing()) sample.flags |= Dead;
     for (size_t i = 0; i < o.sendCount; ++i) world.SendToAll(peers, o.send[i]);
     if (in.dead) gate.Reset();
-    // At any moment: nobody is stuck in a scene of someone who is not there. Two held scenes start one after the other.
+    // At any moment: nobody waits when nobody is linked, or is stuck in a scene of someone who is not there. Two held scenes
+    // start one after the other.
     bool someone = false, actor = false;
-    for (const auto& f : in.friends) { someone |= f.id && f.present; actor |= f.id && f.id == gate.follows(); }
+    for (const auto& f : in.friends) { someone |= f.id != 0; actor |= f.id && f.id == gate.follows(); }
     const bool follows = gate.follows() && net->m[gate.follows() - 1].gate.acting();
     if (!gate.holding() || someone || follows || in.running || gate.acting() || !in.playing || in.dead) aloneSince = net->now;
     if (!gate.follows() || actor) watchedAlone = net->now;
     CHECK(net->now - aloneSince <= 2000);
     CHECK(net->now - watchedAlone <= 1000);
     const uint64_t actorId = gate.follows();
-    if (!actorId || net->m[actorId - 1].gate.follows() != uint64_t(index + 1) || in.running) facingSince = net->now;
+    if (!actorId || net->m[actorId - 1].gate.follows() != uint64_t(index + 1) || in.running || net->m[actorId - 1].gate.loose()) facingSince = net->now;
     CHECK(net->now - facingSince <= 1000);  // two who wait for each other; each may be shown the scene of the other that it missed
 }
 
@@ -191,7 +203,7 @@ static void Session(int players) {
         const int i = int(Random(uint32_t(players))), j = (i + 1 + int(Random(uint32_t(players - 1)))) % players;
         Machine& a = n.m[i];
         const bool up = a.playing() && !a.dead();
-        switch (Random(13)) {
+        switch (Random(15)) {
         case 0: case 1:
             if (up && a.count) { auto& npc = a.npcs[Random(uint32_t(a.count))]; if (npc.hp > 0) npc.hp -= int(10 + Random(60)); if (npc.hp <= 0) npc.hp = -1; }
             break;
@@ -213,6 +225,8 @@ static void Session(int players) {
         case 10: if (up) a.sample.flags ^= Paused; break;
         case 11: if (up) ++a.savedAt; break;
         case 12: a.locked = !a.locked; break;
+        case 13: a.point = Random(3) == 0 ? Machine::behind : Random(4) == 0 ? Machine::passed : Machine::same; break;
+        case 14: ++a.story; break;
         case 9: n.loss = Random(4) * 10; n.delay = Random(4) * 80; break;
         }
         n.Run(200 + Random(2500));
@@ -224,6 +238,26 @@ static void Session(int players) {
         for (int i = 0; i < players; ++i) if (!n.m[i].playing() || n.m[i].dead()) { n.m[i].sample = {}; n.m[i].count = 0; n.m[i].backAt = n.now + 1500; }
         for (int i = 0; i < players; ++i) for (int j = i + 1; j < players; ++j) if (n.m[i].peers.connected() < players - 1) n.Link2(i, j);
         n.Run(8000);
+    }
+    // Linked, alive, and at the same point of the story: whatever still waits starts within ten seconds of everyone's coming.
+    for (int i = 0; i < players; ++i) { n.m[i].point = Machine::same; ++n.m[i].story; n.m[i].locked = false; }
+    for (int visit = 0; visit < 16; ++visit) {
+        int holder = -1;
+        for (int i = 0; i < players; ++i) if (n.m[i].gate.holding()) holder = i;
+        if (holder < 0) break;
+        const SceneKey key = n.m[holder].gate.key();
+        float spot[3];
+        memcpy(spot, n.m[holder].gate.spot(), sizeof spot);
+        n.Run(8000);  // a scene of before comes to its end
+        for (int i = 0; i < players; ++i) memcpy(n.m[i].sample.position, spot, sizeof spot);
+        const auto held = [&] { const auto& g = n.m[holder].gate; return g.holding() && g.key() == key; };
+        for (uint32_t idle = 0; held() && idle <= 10000;) {
+            n.Run(50);
+            idle += 50;
+            for (int i = 0; i < players; ++i) if (n.m[i].gate.engaged()) idle = 0;  // another scene goes first
+        }
+        CHECK(!held());
+        CHECK(visit < 15);
     }
     for (int i = 0; i < players; ++i) n.m[i].sample.position[0] = 3500.f + 300.f * float(i);  // too far apart for a scene, near enough to create any enemy
     n.Run(12000);
@@ -258,7 +292,7 @@ int main(int argc, char** argv) {
     const uint32_t first = argc > 1 ? uint32_t(atoi(argv[1])) : 1, last = argc > 2 ? uint32_t(atoi(argv[2])) : argc > 1 ? first : 2000;
     for (session = first; session <= last && failures < 10; ++session) {
         g_seed = session * 7919;
-        Session(session % 2 ? 2 : 4);
+        Session(2 + int(session % 3));
     }
     printf(failures ? "soak_test: FAILED\n" : "soak_test: ok\n");
     return failures != 0;

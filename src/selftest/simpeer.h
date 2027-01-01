@@ -32,7 +32,14 @@ void Climb(bool on);  // or stops climbing
 void Walk(float angle, uint32_t ms);  // at her pace, until it touches Lara as this friend sees her
 void Reload();  // from the checkpoint; its NPCs stay as they are
 // Its level script asks for the scene. From then on this friend holds, starts and watches scenes by the mod's own rules.
-void AskScene(coop::SceneKey key);
+// waits: for the others; else it starts at once. play: the node that asked, which Lara's game then looks for in its own script.
+void AskScene(coop::SceneKey key, bool waits, const coop::NodeKey* play = nullptr);
+enum class Point { same, behind, passed };  // where its story stands towards a scene Lara waits with
+void Stand(Point point);
+void Draw(uint32_t number);  // whom it picks to act when it is the one that picks
+enum class Away { no, menu, level };
+void GoAway(Away where);
+bool SaidBehind();  // Lara's game told it so since the latest AskScene
 void FollowScenes();  // from now on it holds, starts and watches scenes by the mod's own rules, as after AskScene
 void EndScene();  // the scene it acts in is over
 // What it wears; without this the same as Lara. object 0: the same again.
